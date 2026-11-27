@@ -76,4 +76,4 @@ async function callContext({ quo, phone, phoneNumberId }) {
   }
 }
 
-module.exports = { spokenLines, lastConversationAt, missedCall, callContext, isMissed };
+module.exports = { spokenLines, lastConversationAt, missedCall, callContext, isMissed, isTollFree };
