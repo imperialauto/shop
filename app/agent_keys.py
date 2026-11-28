@@ -31,7 +31,7 @@ SCOPES = {
     "appointments:read": "See the appointment calendar",
     "appointments:write": "Book tentative appointments, and cancel or complete visits (nothing sent to customers)",
     "appointments:confirm": "Confirm an appointment when you say so (adds it to your calendar and reminders)",
-    "board": "See and update the shop TV: to-do list, timers, cars here and job clocks",
+    "board": "See and update the shop TV (to-do list, timers, cars here, job clocks) and your Questions queue",
     "estimates:send": "Text a customer their estimate approval link from the shop line (logged on the job)",
     "changes:read": "See which dashboard and website changes you approved or set aside on the Changes page",
 }
