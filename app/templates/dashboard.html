@@ -204,6 +204,15 @@
 
   <div class="h-cols">
     <div class="h-stack">
+      {% if questions and questions.count %}
+      {% include "_question_styles.html" %}
+      <section class="h-card" id="questions" aria-label="Questions for you">
+        <h2>Questions for you <a href="/questions">{{ questions.count }} · See all →</a></h2>
+        {% if read_only %}<p class="h-warn" style="margin-bottom:8px;">The system is read-only. Answers won't save.</p>{% endif %}
+        {% for q in questions["items"] %}{% set back = "/dashboard" %}{% include "_question.html" %}{% endfor %}
+        {% if questions.count > questions["items"]|length %}<a class="h-more" href="/questions">See {{ questions.count - questions["items"]|length }} more →</a>{% endif %}
+      </section>
+      {% endif %}
       <section class="h-card" id="queue" aria-label="Needs you">
         <h2>Needs you <a href="/dashboard/inbox">{% if queue_total %}{{ queue_total }} · {% endif %}See all →</a></h2>
         {% if not dispatch_ready %}
