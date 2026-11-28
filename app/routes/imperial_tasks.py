@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.next_action import days_since
 from app.database import get_db
-from app.imperial_task_model import BACKLOG_CATEGORY, BOARD_CATEGORY, PERSONAL_CATEGORY, PROBLEM_CATEGORY, SHOP_CATEGORY, ImperialTask, ImperialTaskAudit
+from app.imperial_task_model import BACKLOG_CATEGORY, BOARD_CATEGORY, PERSONAL_CATEGORY, PROBLEM_CATEGORY, QUESTION_CATEGORY, SHOP_CATEGORY, ImperialTask, ImperialTaskAudit
 from app.routes.internal_messaging import require_internal_key
 
 router = APIRouter()
@@ -103,7 +103,7 @@ def owner_dashboard_tasks(db: Session, role: str) -> dict:
     try:
         rows = db.query(ImperialTask).filter(
             ImperialTask.status.in_(("open", "in_progress", "blocked")),
-            ImperialTask.category.notin_((PROBLEM_CATEGORY, BOARD_CATEGORY)),
+            ImperialTask.category.notin_((PROBLEM_CATEGORY, BOARD_CATEGORY, QUESTION_CATEGORY)),
         ).order_by(ImperialTask.id.desc()).limit(12).all()
     except Exception:
         # Do not expose database exception detail through the dashboard.
@@ -128,7 +128,7 @@ def open_owner_tasks(
         raise HTTPException(status_code=422, detail="Limit must be between 1 and 25.")
     rows = db.query(ImperialTask).filter(
         ImperialTask.status.in_(("open", "in_progress", "blocked")),
-        ImperialTask.category.notin_((PROBLEM_CATEGORY, BACKLOG_CATEGORY)),
+        ImperialTask.category.notin_((PROBLEM_CATEGORY, BACKLOG_CATEGORY, QUESTION_CATEGORY)),
     ).order_by(ImperialTask.id.desc()).limit(limit).all()
     return {"tasks": [task_record(task) for task in rows],
             "coverage": "Imperial internal tasks only; Quo and GitHub tasks may be separate."}
@@ -150,6 +150,8 @@ def change_task(db, task_id, change, actor):
     ).first()
     if prior:
         return task_record(task)
+    if task.category == QUESTION_CATEGORY:
+        raise HTTPException(422, "Answer this on the Questions page.")
     if task.category == PROBLEM_CATEGORY and change.operation not in ("complete", "reopen"):
         raise HTTPException(422, "Use the Fix list to manage this report.")
     if change.operation in ("defer", "personal", "shop"):
