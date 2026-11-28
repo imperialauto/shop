@@ -372,8 +372,9 @@ class PublicBooking(unittest.TestCase):
     def test_two_mobile_visits_leave_drive_admin_and_drive_between(self):
         first = weekday_at(10)  # 30 minute visit, 10:00 to 10:30
         first_id = self.slot(first)
-        too_soon = self.slot(first + timedelta(minutes=120))   # 10:30 + 30 back + 30 admin = 11:30, then 30 out = 12:00
-        on_time = self.slot(first + timedelta(minutes=150))
+        # 10:30 + 30 back + 30 admin = 11:30, then 30 out: the next visit can start at 12:00, not before.
+        too_soon = self.slot(first + timedelta(minutes=105))
+        on_time = self.slot(first + timedelta(minutes=120))
         self.assertEqual(self.client.post('/site/book', data=self.mobile_form(first_id), follow_redirects=False).status_code, 303)
         page = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
         self.assertNotIn(f'value="{too_soon}"', page)
