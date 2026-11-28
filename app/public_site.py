@@ -175,6 +175,8 @@ class BookableService:
     def price_label(self) -> str:
         if self.price is None:
             return "Price coming soon"
+        if self.price == 0 and self.price_type == "exact" and not self.per:
+            return "Free"
         amount = f"${self.price:,.2f}".removesuffix(".00")
         label = f"From {amount}" if self.price_type == "starting" else amount
         return f"{label} per {self.per}" if self.per else label
@@ -304,8 +306,28 @@ class MobileRules:
     needs_approval: bool = True  # online mobile bookings wait for the owner's Confirm
 
 
+# "How did you find us?" on online bookings, so the owner can see which ads and listings bring work in.
+FOUND_US_OPTIONS = ("Google search", "Google Maps", "Facebook or Instagram", "TikTok", "Yelp", "Apple Maps",
+                    "Friend or family", "Drove by", "Returning customer", "Other")
+
+
+def found_us(choice, utm_source=None) -> str:
+    """The customer's answer, or the ad tag on the link they came from. Anything else is dropped."""
+    picked = next((o for o in FOUND_US_OPTIONS if o == (choice or "").strip()), "")
+    tag = "".join(c for c in (utm_source or "").strip().lower() if c.isalnum() or c in "-_.")[:40]
+    return "; ".join(p for p in (picked, f"link tag {tag}" if tag else "") if p)
+
+
+def deposit_due(total, percent: int):
+    """Deposit for a mobile visit, rounded to the cent, or None when there is no deposit."""
+    if not percent or total is None or total <= 0:
+        return None
+    return round(float(total) * percent / 100, 2)
+
+
 def mobile_rules() -> MobileRules:
-    """PUBLIC_MOBILE_RULES: {"admin_minutes": 30, "daily_limit": 2, "last_start": "15:00", "needs_approval": true}.
+    """PUBLIC_MOBILE_RULES: {"admin_minutes": 30, "daily_limit": 2, "last_start": "15:00", "needs_approval": true,
+    "deposit_percent": 0}.
     Missing or bad values fall back to these defaults, never to looser ones."""
     default = MobileRules()
     try:
@@ -320,6 +342,8 @@ def mobile_rules() -> MobileRules:
             rules["admin_minutes"] = int(data.get("admin_minutes", default.admin_minutes))
         if 0 <= int(data.get("daily_limit", default.daily_limit)) <= 10:
             rules["daily_limit"] = int(data.get("daily_limit", default.daily_limit))
+        if 0 <= int(data.get("deposit_percent", 0)) <= 100:
+            rules["deposit_percent"] = int(data.get("deposit_percent", 0))
     except (TypeError, ValueError):
         pass
     try:

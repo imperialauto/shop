@@ -66,6 +66,7 @@
 
       {% if forms_open and ready %}
       {% if zone and total is not none %}<p class="alert alert-info">Mobile service fee: ${{ '%.2f'|format(zone.fee) }}. {{ 'Starting total' if service.price_type == 'starting' else 'Total' }}: ${{ '%.2f'|format(total) }}.</p>{% elif zone %}<p class="alert alert-info">Mobile service fee: to be confirmed.</p>{% endif %}
+      {% if deposit %}<p class="alert alert-info">A {{ deposit_percent }}% deposit (${{ '%.2f'|format(deposit) }}) is due when we confirm your visit. Nothing is charged online.</p>{% endif %}
       <form class="form" id="customer-booking-form" method="post" action="/site/book" style="margin-top:18px">
         <input type="hidden" name="service" value="{{ service.slug }}">
         <input type="hidden" name="where" value="{{ where }}">
@@ -127,6 +128,15 @@
           {% set require_make = true %}
           {% include "site/_person_vehicle.html" %}
           {% if referral_box %}{% include "site/_referral_code.html" %}{% endif %}
+          <fieldset>
+            <legend>How did you find us?</legend>
+            <label for="found_us">Optional</label>
+            <select id="found_us" name="found_us">
+              <option value="">Choose one</option>
+              {% for option in found_us_options %}<option value="{{ option }}" {% if values.found_us == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+            </select>
+            {% if utm_source %}<input type="hidden" name="utm_source" value="{{ utm_source }}">{% endif %}
+          </fieldset>
           <fieldset>
             <legend>Anything we should know?</legend>
             <label for="notes">Notes <span class="hint">Optional. Symptoms, warning lights or questions.</span></label>
