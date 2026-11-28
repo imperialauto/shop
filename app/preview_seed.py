@@ -50,6 +50,7 @@ def seed() -> bool:
         if owner is not None:  # lets a test password be replaced without rebuilding the data
             owner.password_hash = hash_password(password)
             db.commit()
+            seed_uhaul()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
@@ -71,4 +72,39 @@ def seed() -> bool:
                 start = day.replace(hour=hour)
                 db.add(BookingSlot(resource_id="bay-1", starts_at=start, ends_at=start + timedelta(hours=1)))
         db.commit()
+    seed_uhaul()
     return True
+
+
+_UHAUL_SAMPLES = (
+    ("U-Haul Customer Pat Example needs roadside assistance!",
+     "Can you help? Made-up preview offer, no link."),
+    ("U-Haul Down Equipment RPO 478-00888BA",
+     "RPO: 478-00888BA\nEstimated amount: $ 150\n\nNotes:\n\nAC blowing hot air\n\nEquipment Info\n"
+     "Equipment #: 5108 DC 9999X\nYear/Make/Model: 2018 / Ford / E450\nVin: 1FDXE4FS5JDC99999 | Plate: ZZ11111\n"
+     "Repair By: 12/19/2026\n\nLocation Info\nMADE-UP DEALER LLC\n100 N EXAMPLE AVE / PHOENIX, AZ. 85037\n\n"
+     "Reason Down\n( A/C ) Made-up preview request, blows hot air.\nRepair Dispatch Contact Info\n"),
+    ("U-Haul Repair Purchase Order 478-007777Z Needs Review",
+     "This has been resent to you because of the following reason :\n\nMade-up preview: please bill out if done\n\n"
+     "U-Haul Repair Purchase Order: 478-007777Z\nIssued On: 11/20/2026\nCause: Transmission Issues\n"
+     "Remarks: FROM ROADSIDE - made-up preview\nHotLine Ref #: 3000001\nEquipment #: JH0000C\n"
+     "VIN#: 1FDNF6CN2MDF99999\nYear: 2021\nMake: FRD\nPlate #: ZZ22222\n"),
+)
+
+
+def seed_uhaul() -> int:
+    """Preview only, and only when the U-Haul page is switched on and has no requests yet: files a few made-up
+    U-Haul emails through the normal intake, so the page can be tried. Nothing reaches U-Haul."""
+    from app import uhaul
+    if not preview_mode() or not uhaul.enabled():
+        return 0
+    now = datetime.now(PHOENIX)
+    with SessionLocal() as db:
+        if db.query(uhaul.UhaulRequest).count():
+            return 0
+        for n, (subject, body) in enumerate(_UHAUL_SAMPLES, 1):
+            uhaul.receive(db, {"message_id": f"preview-{n}", "thread_id": f"preview-thread-{n}",
+                               "from": "U-Haul <noreply@uhaul.com>", "subject": subject, "body": body,
+                               "date": (now - timedelta(minutes=5 * (len(_UHAUL_SAMPLES) - n) + 2)).isoformat()})
+        db.commit()
+    return len(_UHAUL_SAMPLES)

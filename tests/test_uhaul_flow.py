@@ -328,3 +328,20 @@ class FlowTests(_Setup):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreviewSeedTests(_Setup):
+    def test_preview_files_made_up_requests_once_and_only_in_preview(self):
+        from app import preview_seed
+        with patch.object(preview_seed, "SessionLocal", self.Session), \
+                patch.dict(os.environ, {"UHAUL_ENABLED": "true"}):
+            with patch.object(preview_seed, "preview_mode", return_value=False):
+                self.assertEqual(preview_seed.seed_uhaul(), 0)
+            with patch.object(preview_seed, "preview_mode", return_value=True):
+                self.assertEqual(preview_seed.seed_uhaul(), 3)
+                self.assertEqual(preview_seed.seed_uhaul(), 0)
+        with self.Session() as db:
+            rows = db.query(UhaulRequest).order_by(UhaulRequest.id).all()
+            self.assertEqual([r.kind for r in rows], ["roadside", "rpo", "rpo"])
+            self.assertTrue(all(not r.offer_url for r in rows))
+            self.assertEqual(rows[2].review_reason, "Made-up preview: please bill out if done")
