@@ -21,8 +21,31 @@ def is_open(ro) -> bool:
 FINISH_FROM = frozenset(("diagnosing", "approval_received", "in_progress", "waiting_parts", "complete"))
 
 
-def status_error(ro: RepairOrder, target: str, role: str) -> tuple[int, str] | None:
-    """Return (HTTP code, user-facing explanation) or None if permitted."""
+NO_DEPOSIT = "Record the customer's deposit before ordering parts. The owner can override this on the job page."
+
+
+def has_deposit(ro) -> bool:
+    """Money is on file for the job: a deposit that wasn't removed, or a payment on its invoice.
+    Records without deposit or invoice lists (older callers' stand-ins) count as having none."""
+    if any(getattr(d, "removed_at", None) is None and (getattr(d, "amount", 0) or 0) > 0
+           for d in (getattr(ro, "deposits", None) or [])):
+        return True
+    return any(inv.status != "void" and (getattr(inv, "paid_total", 0) or 0) > 0
+               for inv in (getattr(ro, "invoices", None) or []))
+
+
+def deposit_override_ok(ro: RepairOrder, role: str) -> bool:
+    """The owner may move a job with no deposit to Parts ordered on purpose (a fleet account, a customer who
+    pays at pickup). Only offered when the missing deposit is the one thing in the way."""
+    return (role == "owner" and ro.status != "waiting_parts"
+            and status_error(ro, "waiting_parts", role) == (409, NO_DEPOSIT)
+            and status_error(ro, "waiting_parts", role, deposit_override=True) is None)
+
+
+def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool = False) -> tuple[int, str] | None:
+    """Return (HTTP code, user-facing explanation) or None if permitted.
+
+    deposit_override: the owner chose to order parts with no deposit on file. Ignored for anyone else."""
     if target == ro.status:
         return None
 
@@ -56,6 +79,10 @@ def status_error(ro: RepairOrder, target: str, role: str) -> tuple[int, str] | N
     # parts-hold status must have at least one approved item on file.
     if target in ("in_progress", "waiting_parts") and not approved:
         return 409, "Approve at least one quoted repair before starting work or waiting for repair parts."
+
+    # Owner's rule, Nov 28: no parts get ordered until the customer has put money down.
+    if target == "waiting_parts" and not has_deposit(ro) and not (deposit_override and role == "owner"):
+        return 409, NO_DEPOSIT
 
     if target == "complete" and unresolved and not approved:
         return 409, "No quoted work has been approved. Resolve the estimate before completing repairs."

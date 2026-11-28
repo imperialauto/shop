@@ -186,14 +186,22 @@ def _arrived(order, marks) -> datetime | None:
 
 
 def open_orders(db: Session) -> list:
-    """Open jobs, one per vehicle (the newest), so a duplicate job doesn't show a car twice."""
+    """Open jobs, one per vehicle, so a duplicate job doesn't show a car twice.
+
+    A car keeps its approved work on the board: a repair order or invoice is never hidden by a newer quote
+    for the same car (Richard's lifter estimate hid his unpaid injector job, Nov 28). The quote still shows
+    alongside it, since it is its own thing to chase. Among jobs of the same kind the newest wins.
+    """
+    from app import job_stage
     orders = db.query(RepairOrder).filter(RepairOrder.status.notin_(CLOSED_STATUSES)).order_by(RepairOrder.id.desc()).all()
-    out, cars = [], set()
+    out, seen = [], set()
     for order in orders:
-        if order.vehicle_id in cars:
+        key = (order.vehicle_id, job_stage.is_work(order))
+        if key in seen:
             continue
-        cars.add(order.vehicle_id)
+        seen.add(key)
         out.append(order)
+    out.sort(key=lambda o: o.id, reverse=True)
     return out
 
 
