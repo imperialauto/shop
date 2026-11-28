@@ -361,6 +361,17 @@ class PublicBooking(unittest.TestCase):
         with SessionLocal() as db:
             self.assertIn('Deposit due when the visit is confirmed: $22.50 (50%). Not collected online.', db.query(RepairOrder).one().concern)
 
+    def test_tiered_mobile_service_shows_the_zone_fee_before_vehicle_type(self):
+        self.slot(weekday_at(12), minutes=120)
+        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
+        catalog['brake-pads-rotors']['mobile'] = True
+        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
+            business_settings.clear_cache()
+            page = self.client.get('/site/book?service=brake-pads-rotors&where=mobile&zip=85000').text
+        business_settings.clear_cache()
+        self.assertIn('Mobile service fee: $5.00, added to the price for your vehicle.', page)
+        self.assertNotIn('to be confirmed', page)
+
     def test_dashboard_jobs_block_online_times(self):
         start = weekday_at(11)
         inside = self.slot(start + timedelta(minutes=30))
