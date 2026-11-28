@@ -1,0 +1,19 @@
+{# One question for the owner, with tap-to-answer buttons and a box for his own words.
+   Needs: q (owner_questions.to_json), back ("/questions" or "/dashboard"). #}
+<div class="q-item" id="question-{{ q.question_id }}">
+  <div class="q-text">{{ q.question }}</div>
+  <div class="q-meta">{% if q.about %}{{ q.about }} · {% endif %}asked {{ q.waiting }}{% if q.days_waiting and q.days_waiting >= 1 %} <b class="q-late">waiting {{ q.days_waiting }} day{{ 's' if q.days_waiting != 1 }}</b>{% endif %}</div>
+  <form method="post" action="/questions/{{ q.question_id }}" class="q-form">
+    <input type="hidden" name="back" value="{{ back }}">
+    {% if q.options %}
+    <div class="q-opts">
+      {% for option in q.options %}<button class="{{ 'btn-primary' if loop.first else 'btn-secondary' }} q-opt" name="answer" value="{{ option }}">{{ option }}</button>{% endfor %}
+    </div>
+    {% endif %}
+  </form>
+  <form method="post" action="/questions/{{ q.question_id }}" class="q-form q-own">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input name="answer" maxlength="2000" required class="form-input" placeholder="{{ 'Or type your answer' if q.options else 'Type your answer' }}" aria-label="Your answer to: {{ q.question }}">
+    <button class="btn-secondary">Send</button>
+  </form>
+</div>
