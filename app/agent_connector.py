@@ -43,7 +43,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLS
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app import agent_keys, board_agent, change_review, shop_board, website_alerts
+from app import agent_keys, board_agent, change_review, question_agent, shop_board, website_alerts
 from app.auth import get_current_user
 from app.config import SECRET_KEY
 from app.database import get_db
@@ -450,7 +450,8 @@ TOOLS = {
                         _CustomerUpdate, _call_update_customer, False),
     "add_vehicle": ("customers:write", "Add a vehicle to a customer. A VIN already on that customer returns the existing vehicle.",
                     _Vehicle, _call_vehicle, False),
-    "get_job": ("estimates:read", "One job (repair order) with its estimate lines.", _Job,
+    "get_job": ("estimates:read", "One job (repair order) with its estimate lines and its parts PO number. A PO "
+                "like IAC-PO-0021 on a parts receipt is job 21.", _Job,
                 lambda db, key, a: agent_api.get_job(a.job_id, db, key), True),
     "start_estimate": ("estimates:write", "Start a job with draft estimate lines. Nothing is sent to the customer.",
                        agent_api.EstimateIn, lambda db, key, a: agent_api.create_estimate(a, db, key), False),
@@ -526,6 +527,23 @@ TOOLS = {
     "set_board_todo": ("board", "Tick a shop TV to-do off (it moves to Completed) or put it back, by todo_id or task_key. "
                        "Ticking off a customer alert also clears it from Needs attention; alerts can't be put back.",
                        board_agent.BoardSet, lambda db, key, a: board_agent.set_todo(db, key, a), False),
+    "ask_owner_question": ("board", "Put a question for the owner in his Questions queue (dashboard Home and the "
+                           "Questions page), oldest first, with tap-to-answer buttons. Use it every time you ask him "
+                           "something a task waits on, so it can't go stale. Read his answer with "
+                           "list_owner_questions. Nothing is sent to anyone.", question_agent.QuestionAsk,
+                           lambda db, key, a: question_agent.ask(db, key, a), False),
+    "list_owner_questions": ("board", "The owner's Questions queue: questions still waiting on him (oldest first, "
+                             "with how long), and answers he gave that you haven't picked up yet. Act on each answer, "
+                             "then mark_answer_picked_up. Read only.", question_agent.QuestionList,
+                             lambda db, key, a: question_agent.list_questions(db, a), True),
+    "mark_answer_picked_up": ("board", "Mark the owner's answer as picked up once you've acted on it, so the "
+                              "Questions page shows Claude has it. By question_id or task_key. If he changes his "
+                              "answer later it comes back to list_owner_questions.", question_agent.QuestionRef,
+                              lambda db, key, a: question_agent.pick_up(db, key, a), False),
+    "withdraw_owner_question": ("board", "Take a question off the owner's queue when it no longer holds (it already "
+                                "happened, or he answered it somewhere else). By question_id or task_key.",
+                                question_agent.QuestionWithdraw,
+                                lambda db, key, a: question_agent.withdraw(db, key, a), False),
     "list_board_timers": ("board", "Countdown timers showing on the shop TV, soonest first, with time left; one that "
                           "ran out shows as time up for a while.", _Empty,
                           lambda db, key, a: board_agent.list_timers(db), True),
@@ -544,7 +562,8 @@ TOOLS = {
                      "only the TV, never the job.", board_agent.CarHere,
                      lambda db, key, a: board_agent.set_here(db, key, a), False),
     "set_job_clock": ("board", "Start or stop the work clock on a job, so the TV shows time worked against book time. "
-                      "Changes only the TV, never the job.", board_agent.JobClock,
+                      "Starting it on an approved job that hasn't started moves the job to In progress; stopping "
+                      "changes only the clock.", board_agent.JobClock,
                       lambda db, key, a: board_agent.set_clock(db, key, a), False),
     "update_job_notes": ("estimates:write", "Add a dated line to a job's tech notes and/or set its concern, as on the "
                          "job page. Nothing is sent to anyone.", _JobNotes, _call_job_notes, False),
