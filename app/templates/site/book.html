@@ -6,7 +6,7 @@
     <div class="eyebrow">Book online</div>
     <h1>Book a service</h1>
     {% if forms_open %}
-    <p>Pick a standard service and an open time. If the time is available, it is confirmed right away. Complex repairs go through an <a href="/site/estimate">estimate request</a>.</p>
+    <p>Pick a standard service and an open time. If the time is available, it is confirmed right away. Visits at your location are confirmed by us first. Complex repairs go through an <a href="/site/estimate">estimate request</a>.</p>
     {% else %}
     <p>Review standard services and pricing before contacting the shop.</p>
     {% endif %}
@@ -132,7 +132,7 @@
             <label for="notes">Notes <span class="hint">Optional. Symptoms, warning lights or questions.</span></label>
             <textarea id="notes" name="notes" maxlength="2000">{{ values.notes or '' }}</textarea>
           </fieldset>
-          <p class="hint">Times are Arizona time. Your booking is confirmed on the next screen. Additional repairs are quoted and need your approval.</p>
+          <p class="hint">Times are Arizona time. {% if zone %}We hold the time you pick and contact you to confirm your visit before we head out.{% else %}Your booking is confirmed on the next screen.{% endif %} Additional repairs are quoted and need your approval.</p>
           {% include "site/_legal_note.html" %}
       <button class="btn btn-purple" type="submit">Book this time</button>
           </div>
