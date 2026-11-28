@@ -690,7 +690,8 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
                                     + launch_offer.note(offer_line),
                                     vehicle_text=" ".join(str(p) for p in (vehicle_details["year"], vehicle_details["make"], vehicle_details["model"]) if p),
                                     review=service.price_type == "starting")
-        lead_lifecycle.intake_from_website(db, order, item, appointment)
+        # A held mobile request stays an open lead; Confirm on the calendar books it.
+        lead_lifecycle.intake_from_website(db, order, item, None if pending else appointment)
         texted = False
         if not pending:  # Confirm adds the reminder for a mobile request; nothing tells the customer it's booked yet
             appointment_followup.add_reminder(db, appointment, "website")

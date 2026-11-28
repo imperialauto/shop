@@ -21,7 +21,6 @@ os.environ.pop('PUBLIC_BOOKING_SERVICES', None)
 os.environ['PUBLIC_SERVICE_CATALOG'] = json.dumps({
     'diagnostic': {'price': 10, 'minutes': 60}, 'oil-service': {'price': 20, 'minutes': 60},
     'pre-purchase': {'price': 30, 'price_type': 'starting', 'minutes': 90, 'mobile': True},  # shop only all the same
-    'ac-check': {'price': 25, 'minutes': 60, 'mobile': True},  # needs the A/C machine: shop only all the same
     'battery-charging': {'price': 40, 'minutes': 30, 'mobile': True},
     'brake-pads-rotors': {'tiers': {'sedan': 300, 'suv': 350, 'pickup': 400}, 'minutes': 120}})
 os.environ['PUBLIC_MOBILE_ZONES'] = json.dumps({'85000': {'fee': 5, 'travel_minutes': 30}})
@@ -392,9 +391,10 @@ class PublicBooking(unittest.TestCase):
         self.assertNotIn(f'value="{third}"', page)
         self.assertEqual(self.client.post('/site/book', data=self.mobile_form(third)).status_code, 409)
 
-    def test_ac_and_pre_purchase_are_shop_only(self):
+    def test_pre_purchase_is_shop_only(self):
+        # A/C is shop only too (see test_mobile_booking_rules); here it has no price, so it can't be booked at all.
         slot_id = self.slot(weekday_at(12))
-        for service in ('ac-check', 'pre-purchase'):
+        for service in ('pre-purchase',):
             page = self.client.get(f'/site/book?service={service}&where=mobile&zip=85000').text
             self.assertNotIn('At my location', page, service)
             response = self.client.post('/site/book', data=self.form(slot_id, service=service, where='mobile', zip='85000', street='100 Test St'))
