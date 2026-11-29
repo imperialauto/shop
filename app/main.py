@@ -20,6 +20,7 @@ from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import uhaul as uhaul_routes
 from app.routes import port_times as port_times_routes
+from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
 from app import agent_keys, agent_connector, appointment_feed
@@ -69,6 +70,7 @@ app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
 app.include_router(ro_evidence.public_router, tags=["public"])
