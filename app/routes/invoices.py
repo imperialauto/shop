@@ -210,9 +210,10 @@ SHOP_TAX_RATE = 0.092  # 7915 N Glen Harbor Blvd: AZTaxes address lookup Nov 24 
 
 
 def totals_for(billable) -> tuple[float, float, float, float]:
-    """(subtotal, tax rate, tax on parts, total), rounded to cents."""
+    """(subtotal, tax rate, tax on taxable parts, total), rounded to cents."""
+    from app import money_rules
     subtotal = round(sum(li.total for li in billable), 2)
-    tax_amount = round(sum(li.total for li in billable if li.item_type == "part") * SHOP_TAX_RATE, 2)
+    tax_amount = money_rules.tax_on(billable)
     return subtotal, SHOP_TAX_RATE, tax_amount, round(subtotal + tax_amount, 2)
 
 
@@ -225,18 +226,59 @@ def refresh_draft(db, invoice, ro) -> None:
         [li for li in ro.line_items if li.billable])
 
 
+OWED_ROLES = ("owner", "admin")
+
+
+@router.get("/owed", response_class=HTMLResponse)
+def money_owed_page(request: Request, db: Session = Depends(get_db)):
+    """Finished work with money left on it, oldest first. Reads only."""
+    from app import money_owed
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in ("owner", "admin", "office"):
+        raise HTTPException(403, "Office access required.")
+    return templates.TemplateResponse("invoices/owed.html", {
+        "request": request, "user": user, "can_text": user.role in OWED_ROLES,
+        "note": request.query_params.get("note", "")[:200], **money_owed.rows(db)})
+
+
+@router.post("/{invoice_id}/text-balance")
+def text_balance(request: Request, invoice_id: int, db: Session = Depends(get_db), confirm: str = Form(default="")):
+    """The owner's tap on Text balance. Queues one text with the balance and how to pay; nothing else sends it."""
+    from app import money_owed
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in OWED_ROLES:
+        raise HTTPException(403, "Only the owner can text a customer their balance.")
+    if confirm != "send":
+        raise HTTPException(400, "Press Text balance and confirm to send.")
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None:
+        raise HTTPException(404)
+    outcome, note = money_owed.queue_text(db, invoice, user.username)
+    db.commit()
+    return RedirectResponse(f"/invoices/owed?note={quote(note)}", status_code=303)
+
+
 @router.post("/create/{ro_id}")
 def create_invoice(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
-    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    # Lock the job so a double tap on Create invoice can't make two invoices.
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).with_for_update().first()
     if not ro:
         raise HTTPException(status_code=404)
 
     existing = db.query(Invoice).filter(Invoice.repair_order_id == ro_id, Invoice.status != "void").first()
     if existing:
         return RedirectResponse(f"/invoices/{existing.id}", status_code=303)
+    from app import money_rules
+    blocked = money_rules.invoice_block(ro)
+    if blocked:
+        return RedirectResponse(f"/ro/{ro_id}?invoice_error={blocked}", status_code=303)
     if not any(li.billable for li in ro.line_items):
         return RedirectResponse(f"/ro/{ro_id}", status_code=303)
     next_visit.apply(db, ro, user.username)  # 10% off labor from their last paid job, when on
@@ -404,7 +446,8 @@ def mark_sent(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     if not user:
         return RedirectResponse("/login", status_code=302)
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if invoice:
+    # Only a draft becomes "sent"; this must never bring a paid or void invoice back to life.
+    if invoice and invoice.status == "draft":
         invoice.status = "sent"
         db.commit()
     return RedirectResponse(f"/invoices/{invoice_id}", status_code=302)

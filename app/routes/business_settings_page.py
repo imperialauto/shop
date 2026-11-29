@@ -9,10 +9,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import business_settings as store
+from app import shop_supplies
 from app.auth import get_current_user
 from app.database import get_db
 from app import oil_reminders, pricing, review_requests
-from app.public_site import BOOKABLE_SERVICES, VEHICLE_CLASSES
+from app.public_site import BOOKABLE_SERVICES, MOBILE_OK_SERVICES, VEHICLE_CLASSES
 from app.routes.invoices import METHOD_LABELS, enabled_methods
 
 router = APIRouter()
@@ -72,6 +73,7 @@ def current() -> dict:
         "automatic_diag_credit_reminder": (store.raw("automatic_diag_credit_reminder") or "").strip().lower() == "true",
         "automatic_declined_reminder": (store.raw("automatic_declined_reminder") or "").strip().lower() == "true",
         "automatic_snap_link": (store.raw("automatic_snap_link") or "").strip().lower() == "true",
+        "shop_supplies": shop_supplies.rules(),
         "buffer": store.raw("shop_buffer_minutes") or "60",
         "lead": store.raw("booking_lead_minutes") or "120",
         "payment_methods": [{"key": k, "label": label, "on": k in enabled_methods()} for k, label in METHOD_LABELS.items()],
@@ -173,6 +175,16 @@ def parse(form) -> dict:
         alerts["automatic_diag_credit_reminder"] = str(form.get("automatic_diag_credit_reminder") == "on").lower()
     if "automatic_snap_link_shown" in form:
         alerts["automatic_snap_link"] = str(form.get("automatic_snap_link") == "on").lower()
+    if "shop_supplies_shown" in form:
+        saved_rule = shop_supplies.rules()
+        alerts["shop_supplies_rules"] = {
+            "on": form.get("shop_supplies_on") == "on",
+            "rate": _number(form.get("shop_supplies_percent", "").strip().rstrip("%"), "Shop supplies percent",
+                            0.5, 50, whole=False) / 100,
+            "cap": _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
+                           0, 1000, whole=False),
+            "waived": saved_rule["waived"],
+        }
     if any(k.startswith("pay_") for k in form.keys()) or form.get("payment_methods_shown") == "1":
         methods = [k for k in METHOD_LABELS if form.get(f"pay_{k}") == "on"]
         if not methods:
@@ -196,7 +208,7 @@ def page(request: Request, db: Session, user, status: int = 200, **extra):
             referral_report = referrals.report(db)
         except SQLAlchemyError:  # the referral tables are not created yet
             db.rollback()
-    return templates.TemplateResponse("business_settings.html", {"request": request, "user": user, "settings": current(), "vehicle_classes": VEHICLE_CLASSES,
+    return templates.TemplateResponse("business_settings.html", {"request": request, "user": user, "settings": current(), "vehicle_classes": VEHICLE_CLASSES, "mobile_ok": MOBILE_OK_SERVICES,
                                       "history": history, "referral_report": referral_report, **extra}, status_code=status)
 
 

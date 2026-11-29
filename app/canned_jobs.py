@@ -10,7 +10,7 @@ rate. Nothing here texts or sends anything.
 Default prices, owner-approved Nov 25 2026:
 - Oil change special $79.99 plus tax: quarts used at the per-quart price ($10.99 full synthetic) plus
   the filter as its own line ($12.99), plus a labor line that brings 5 quarts to $79.99.
-- Front brake job, published prices sedan $419, SUV $379, pickup $439: 1.5 hours labor at the $150
+- Front brake job, published prices sedan $419, SUV $449, pickup $499 (owner, Nov 28 2026, matches online booking): 1.5 hours labor at the $150
   shop rate ($225, the brake labor minimum per axle on the price sheet) plus the pads and rotors.
 - Diagnostic $150 (the full diagnostic).
 """
@@ -43,8 +43,8 @@ DEFAULTS = [
                _line("Oil filter", "part", 1, 12.99),
                _line("Oil change labor", "labor", 1, 12.05)]},
     _brake("brakes-front-sedan", "sedan", 419.0),
-    _brake("brakes-front-suv", "SUV", 379.0),
-    _brake("brakes-front-pickup", "pickup", 439.0),
+    _brake("brakes-front-suv", "SUV", 449.0),
+    _brake("brakes-front-pickup", "pickup", 499.0),
     {"key": "diagnostic", "name": "Diagnostic",
      "lines": [_line("Diagnostic (full, in-shop)", "labor", 1, 150.0)]},
 ]

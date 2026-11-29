@@ -66,8 +66,8 @@ class CannedJobTests(unittest.TestCase):
         by_key = {p["key"]: canned_jobs.totals(p) for p in canned_jobs.packages()}
         self.assertEqual(by_key["oil-change"], {"subtotal": 79.99, "tax": 6.25, "total": 86.24})  # tax on 67.94 of parts
         self.assertEqual(by_key["brakes-front-sedan"]["subtotal"], 419.0)
-        self.assertEqual(by_key["brakes-front-suv"]["subtotal"], 379.0)
-        self.assertEqual(by_key["brakes-front-pickup"]["subtotal"], 439.0)
+        self.assertEqual(by_key["brakes-front-suv"]["subtotal"], 449.0)
+        self.assertEqual(by_key["brakes-front-pickup"]["subtotal"], 499.0)
         self.assertEqual(by_key["brakes-front-sedan"]["tax"], 17.85)  # $194 parts at 9.2%
         self.assertEqual(by_key["diagnostic"], {"subtotal": 150.0, "tax": 0.0, "total": 150.0})
 
@@ -90,7 +90,7 @@ class CannedJobTests(unittest.TestCase):
         client = self.sign_in()
         client.post("/ro/5/add-package", data={"package": "brakes-front-suv"})
         self.assertEqual(self.lines(), [("Front brake pads and rotors labor", "labor", 1.5, 150.0, None),
-                                        ("Front brake pads and rotors (parts)", "part", 1.0, 154.0, None)])
+                                        ("Front brake pads and rotors (parts)", "part", 1.0, 224.0, None)])
         bad = client.post("/ro/5/add-package", data={"package": "nope"})
         self.assertIn("package_error=1", bad.headers["location"])
         self.assertEqual(len(self.lines()), 2)

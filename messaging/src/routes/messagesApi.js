@@ -247,6 +247,11 @@ router.post("/conversations/:id/send", asyncHandler(async (req, res) => {
     }
   }
 
+  // STOP ALL on the dashboard stops this Send too. Checked last, right before the text goes.
+  if (await shopClient.sendingPaused()) {
+    return res.status(409).json({ error: "Texting is stopped (STOP ALL). Turn sending back on before sending." });
+  }
+
   // TODO: derive `from` (shop's Quo number) from your phone-number config
   // if you run more than one line; quoClient defaults to QUO_DEFAULT_FROM_NUMBER.
   const sent = await quo.sendMessage({ to: conversation.customerPhone, content: body });
