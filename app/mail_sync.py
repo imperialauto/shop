@@ -8,7 +8,7 @@ customer, and these never do either; the owner replies from the Email page.
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app import mail_gmail, mail_parse, mail_sort
@@ -215,11 +215,25 @@ def _apply_history(db: Session, acct: MailAccount, client, records: list) -> int
     return count
 
 
+# One mailbox check at a time across every worker: Check now taps and the minute timer share it.
+SYNC_LOCK_KEY = 7261_2025
+
+
+def _claim_sync_lock(db: Session) -> bool:
+    """Postgres advisory lock held until the caller commits or rolls back. Other databases: always yes."""
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    return bool(db.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": SYNC_LOCK_KEY}).scalar())
+
+
 def sync(db: Session, acct: MailAccount | None = None) -> dict:
-    """One check of the mailbox. Commits nothing; the caller commits. Errors are saved on the account."""
+    """One check of the mailbox. Commits nothing; the caller commits. Errors are saved on the account.
+    Returns mode "busy" without touching anything when another check is already running."""
     acct = acct or account(db)
     if acct is None or acct.status == "disconnected":
         return {"ok": False, "reason": "not connected"}
+    if not _claim_sync_lock(db):
+        return {"ok": True, "mode": "busy", "new": 0}
     try:
         client = mail_gmail.client_for(acct)
         if not acct.history_id:

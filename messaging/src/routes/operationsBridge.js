@@ -93,6 +93,8 @@ function createOperationsBridge({prisma,quo,generateDraftReply,shopClient,comple
  const {requestId,body,actor}=req.body||{};
  if(!/^[a-f0-9-]{36}$/i.test(requestId||'')||typeof body!=='string'||!body.trim()||body.length>1600)return res.status(400).json({error:'A unique request and 1–1600 character message are required.'});
  if(req.body.confirmed!==true)return res.status(400).json({error:'Review and confirm this message before sending.'});
+ // STOP ALL on the dashboard stops this path too. A switch that can't be read counts as on.
+ if(typeof shopClient?.sendingPaused!=='function'||await shopClient.sendingPaused())return res.status(409).json({state:'not_sent',error:'Texting is stopped (STOP ALL). Nothing was sent.'});
  const id='operations-'+requestId;
  let existing=await prisma.message.findUnique({where:{id},include:{conversation:true}});
  if(existing){
