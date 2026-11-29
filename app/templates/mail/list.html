@@ -6,10 +6,11 @@
 {% set qs = '&q=' ~ (q|urlencode) if q else '' %}
 {% set box_names = {'inbox': 'Inbox', 'starred': 'Starred', 'sent': 'Sent', 'all': 'All mail'} %}
 <div class="page-body ml-shell">
-  <header class="ml-top">
+  <header class="ml-top ml-hero">
     <div class="ml-top-title">
-      <h1>{{ box_names.get(box, 'Email') }}</h1>
-      <div class="ml-sub"><i class="ml-live{% if acct.status == 'error' %} bad{% endif %}" aria-hidden="true"></i><span>{{ acct.address }}{% if acct.last_sync_at %} · checked {{ acct.last_sync_at|mail_when }}{% endif %}</span></div>
+      <div class="ml-kicker">Imperial · Mail</div>
+      <h1 class="imp-shimmer">{{ box_names.get(box, 'Email') }}</h1>
+      <div class="ml-sub"><i class="ml-live{% if acct.status == 'error' %} bad{% endif %}" aria-hidden="true"></i><span>{{ acct.address }}{% if acct.last_sync_at %} · checked {{ acct.last_sync_at|mail_when }}{% endif %}</span>{% if unread_all %}<b class="ml-unread">{{ unread_all }} new</b>{% endif %}</div>
     </div>
     <div class="ml-tools">
       <form method="post" action="/mail/sync" onsubmit="var b=this.querySelector('button');b.disabled=true;b.title='Checking…';b.setAttribute('aria-label','Checking…');" style="margin:0;"><input type="hidden" name="next" value="{{ request.url.path }}?{{ request.url.query }}"><button class="ml-ibtn" title="Check now" aria-label="Check now">{{ ic.i('refresh') }}</button></form>
