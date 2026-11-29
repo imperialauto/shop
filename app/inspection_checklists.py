@@ -7,7 +7,8 @@ is kept in Business settings too (key "inspection_checklist_picks", {job id: lis
 table or column. Nothing here texts anyone or changes a price.
 
 The car list is the same 10 areas every job had before, so cars look the same as they did.
-The other lists are drafts for the owner to edit (Nov 29 2026).
+The other lists are drafts for the owner to edit (Nov 29 2026). The owner okayed the diesel list and said gas vehicles
+must never get diesel options (Nov 29 2026): a list marked diesel is never picked for, or offered on, a gas vehicle.
 """
 import json
 import re
@@ -25,13 +26,13 @@ CAR = ("Tires and tread", "Brakes", "Fluids and leaks", "Belts and hoses", "Batt
 
 DEFAULTS = [
     {"key": "car", "name": "Car and light truck", "items": list(CAR)},
-    {"key": "diesel", "name": "Diesel pickup", "items": [
+    {"key": "diesel", "name": "Diesel pickup", "diesel": True, "items": [
         "Tires and tread", "Brakes", "Steering, front end and suspension", "Engine oil and coolant",
         "Fuel filters and water separator", "Air filter and intake", "Turbo and boost leaks",
         "Injectors and fuel leaks", "Cooling system and EGR cooler", "Exhaust, DPF and DEF",
         "Belts and hoses", "Battery and charging", "Glow plugs or grid heater",
         "Transmission fluid and leaks", "Lights and wipers", "Warning lights and codes"]},
-    {"key": "sprinter", "name": "Sprinter and European van", "items": [
+    {"key": "sprinter", "name": "Sprinter and European van", "diesel": True, "items": [
         "Tires and tread", "Brakes", "Steering and suspension", "Engine oil and coolant",
         "Fuel filter and fuel leaks", "Injector seals", "Intake, EGR and boost leaks",
         "Exhaust, DPF and AdBlue/DEF", "Glow plugs", "Belts and hoses", "Battery and charging",
@@ -41,7 +42,7 @@ DEFAULTS = [
         "Belts and hoses", "Battery and charging", "Lights and reflectors", "Mirrors, glass and wipers",
         "Horn, seat belts and doors", "Cargo box, roll-up door and ramp", "Hitch, wiring and trailer plug",
         "A/C and heat", "Exhaust", "Warning lights and codes"]},
-    {"key": "semi", "name": "Semi / 18-wheeler", "items": [
+    {"key": "semi", "name": "Semi / 18-wheeler", "diesel": True, "items": [
         "Steer, drive and trailer tires", "Wheels, lug nuts and hubs", "Brakes, chambers and slack adjusters",
         "Air system, lines and compressor", "Steering, kingpins and drag link", "Springs, air bags and shocks",
         "Fifth wheel and locks", "Engine oil, coolant and leaks", "Fuel filters and fuel leaks",
@@ -50,7 +51,7 @@ DEFAULTS = [
 ]
 
 UHAUL_RE = re.compile(r"u[\s-]?haul", re.I)
-SPRINTER_RE = re.compile(r"sprinter|metris|transit\s*connect|promaster|crafter|\bvito\b", re.I)
+SPRINTER_RE = re.compile(r"sprinter|crafter", re.I)
 SEMI_MAKES = re.compile(r"freightliner|kenworth|peterbilt|\bmack\b|international|navistar|western\s*star", re.I)
 DIESEL_RE = re.compile(r"diesel|power\s*stroke|cummins|duramax|ecodiesel|\btdi\b|\bcdi\b|\bom6\d\d|\bdsl\b|turbo\s*d\b", re.I)
 
@@ -86,7 +87,7 @@ def clean(lists) -> list[dict]:
         while key in keys:
             key = f"{key}-2"
         keys.add(key)
-        out.append({"key": key, "name": name, "items": items})
+        out.append({"key": key, "name": name, "items": items, "diesel": bool(row.get("diesel"))})
     return out[:MAX_LISTS]
 
 
@@ -103,6 +104,26 @@ def by_key(key: str) -> dict | None:
     return next((c for c in lists() if c["key"] == key), None)
 
 
+def is_gas(ro) -> bool:
+    """True when the vehicle's engine is filled in and isn't a diesel (2.0L I4, 6.2L V8, EcoBoost...).
+    A blank engine is unknown, not gas, so every list stays on offer."""
+    vehicle = getattr(ro, "vehicle", None)
+    engine = ((getattr(vehicle, "engine", None) or "") if vehicle else "").strip()
+    model = " ".join(filter(None, [getattr(vehicle, "model", None), getattr(vehicle, "trim", None)])) if vehicle else ""
+    if DIESEL_RE.search(f"{engine} {model}"):
+        return False
+    return bool(engine) and engine.casefold() not in ("unknown", "none", "n/a")
+
+
+def choices_for(ro) -> list[dict]:
+    """The lists staff can pick on this job: no diesel lists on a gas vehicle."""
+    available = lists()
+    if is_gas(ro):
+        gas_only = [c for c in available if not c.get("diesel")]
+        return gas_only or available[:1]
+    return available
+
+
 def auto_key(ro) -> str:
     """Which list fits the job's vehicle: U-Haul by the customer, then Sprinter, semi, diesel, else car."""
     customer = getattr(ro, "customer", None)
@@ -114,6 +135,8 @@ def auto_key(ro) -> str:
     engine = (getattr(vehicle, "engine", None) or "") if vehicle else ""
     if UHAUL_RE.search(who):
         return "uhaul"
+    if is_gas(ro):
+        return "car"
     if SPRINTER_RE.search(model):
         return "sprinter"
     if SEMI_MAKES.search(make) or (re.search(r"volvo", make, re.I) and re.search(r"\bv(nl|nr|hd|nm)", model, re.I)):
@@ -134,7 +157,7 @@ def _picks() -> dict:
 def for_job(ro) -> dict:
     """The list the job uses: staff's pick if it still exists, else the auto pick, else the first list.
     Adds "auto" (the key the vehicle points to) and "picked" (True when staff switched it)."""
-    available = lists()
+    available = choices_for(ro)
     keys = {c["key"]: c for c in available}
     auto = auto_key(ro)
     picked = _picks().get(str(ro.id))
@@ -147,8 +170,8 @@ def for_job(ro) -> dict:
 
 def pick(db, ro, key: str, actor: str) -> bool:
     """Switches the job to a list; picking the list the vehicle points to clears the switch. Caller commits."""
-    if key not in {c["key"] for c in lists()}:
-        raise Invalid("Pick one of the checklists.")
+    if key not in {c["key"] for c in choices_for(ro)}:
+        raise Invalid("Pick one of the checklists. Diesel lists aren't offered on a gas vehicle.")
     picks = _picks()
     if key == auto_key(ro):
         picks.pop(str(ro.id), None)
@@ -170,7 +193,8 @@ def parse_form(form) -> list[dict]:
                 raise Invalid(f"{name} needs at least one area.")
             if clean_items(items) and not name:
                 raise Invalid("Give each checklist a name.")
-            rows.append({"key": form.get(f"key_{i}") or name, "name": name, "items": items})
+            rows.append({"key": form.get(f"key_{i}") or name, "name": name, "items": items,
+                         "diesel": bool(form.get(f"diesel_{i}"))})
         i += 1
     value = clean(rows)
     if not value:

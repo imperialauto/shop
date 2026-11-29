@@ -289,7 +289,7 @@ def _checklist_context(ro) -> dict:
     from app import inspection_checklists
     checklist = inspection_checklists.for_job(ro)
     return {"inspection_areas": checklist["items"], "checklist": checklist,
-            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.lists()]}
+            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.choices_for(ro)]}
 
 
 def _evidence():
