@@ -40,6 +40,8 @@ KEYS = {
     "alert_rules": "ALERT_RULES_JSON",
     "labor_rates": "LABOR_RATES_JSON",
     "booking_auto_times": "PUBLIC_AUTO_TIMES",
+    # Online mobile visits: admin/cleanup minutes, visits a day, latest start, owner approval (app/public_site.py).
+    "mobile_booking_rules": "PUBLIC_MOBILE_RULES",
     "security_controls": "SECURITY_CONTROLS_JSON",
     "payment_methods": "PAYMENT_METHODS",
     "legal_review": "LEGAL_REVIEW_JSON",

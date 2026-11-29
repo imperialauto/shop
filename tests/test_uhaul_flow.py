@@ -351,6 +351,52 @@ class FlowTests(_Setup):
         page = self.owner.get(f"/uhaul/{rid}").text
         self.assertEqual(page.count("$180.00"), 1)
 
+    def test_uhaul_job_orders_parts_without_a_customer_deposit(self):
+        from app import ro_status_policy
+        self.post(rpo_mail(1, "rpo_dispatch.txt", "U-Haul Repair 5108 DC 9999X RPO: 478-00888BA"))
+        [row] = self.rows()
+        self.owner.post(f"/uhaul/{row.id}/take")
+        ro_id = self.rows()[0].repair_order_id
+        with self.Session() as db:
+            db.add(LineItem(repair_order_id=ro_id, description="Blower motor", item_type="labor", quantity=1,
+                            unit_price=150, approval="approved"))
+            db.commit()
+            ro = db.get(RepairOrder, ro_id)
+            self.assertTrue(ro_status_policy.paid_by_uhaul(ro))
+            self.assertIsNone(ro_status_policy.status_error(ro, "waiting_parts", "tech"))
+            c = Customer(first_name="Pat", last_name="Example", phone="+15555550100", customer_type="fleet",
+                         fleet_name="Other Fleet Co")
+            db.add(c); db.flush()
+            v = Vehicle(customer_id=c.id, year=2015, make="Ford", model="Transit")
+            db.add(v); db.flush()
+            other = RepairOrder(customer_id=c.id, vehicle_id=v.id, concern="Brakes", status="approval_received")
+            db.add(other); db.flush()
+            db.add(LineItem(repair_order_id=other.id, description="Pads", item_type="labor", quantity=1,
+                            unit_price=150, approval="approved"))
+            db.flush()
+            db.refresh(other)
+            self.assertFalse(ro_status_policy.paid_by_uhaul(other))
+            self.assertEqual(ro_status_policy.status_error(other, "waiting_parts", "tech"),
+                             (409, ro_status_policy.NO_DEPOSIT))
+
+    def test_paid_uhaul_job_leaves_money_owed(self):
+        from app import money_owed
+        rid = self._start()
+        with self.Session() as db:
+            req = db.get(UhaulRequest, rid)
+            ro = db.get(RepairOrder, req.repair_order_id)
+            db.add(LineItem(repair_order_id=ro.id, description="Battery", item_type="labor", quantity=1,
+                            unit_price=150, approval="approved", completed_at=datetime.now(timezone.utc)))
+            ro.status = "complete"
+            req.status = "submitted"
+            db.commit()
+            jobs = [r["job_id"] for r in money_owed.rows(db)["not_invoiced"]]
+            self.assertIn(ro.id, jobs)  # submitted, not paid yet: still owed
+            req.status = "paid"
+            db.commit()
+            jobs = [r["job_id"] for r in money_owed.rows(db)["not_invoiced"]]
+            self.assertNotIn(ro.id, jobs)
+
     def test_ordinary_job_still_offers_the_approval_text(self):
         with self.Session() as db:
             c = Customer(first_name="Pat", last_name="Example", phone="+15555550100")

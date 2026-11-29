@@ -43,7 +43,7 @@
         {% endfor %}
         <span class="text-sm text-stone-400">starting price per {{ s.per }}</span>
         <label><input name="minutes_{{ s.slug }}" inputmode="numeric" value="{{ s.minutes }}" class="form-input" style="width:80px"> minutes</label>
-        <label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>
+        {% if s.slug in mobile_ok %}<label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>{% else %}<span class="text-sm text-stone-400">Shop only</span>{% endif %}
       </div>
       {% else %}
       <div class="flex flex-wrap items-center gap-3 mt-2">
@@ -53,7 +53,7 @@
           <option value="starting" {% if s.price_type == 'starting' %}selected{% endif %}>Starting price</option>
         </select>
         <label><input name="minutes_{{ s.slug }}" inputmode="numeric" value="{{ s.minutes }}" class="form-input" style="width:80px"> minutes</label>
-        <label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>
+        {% if s.slug in mobile_ok %}<label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>{% else %}<span class="text-sm text-stone-400">Shop only</span>{% endif %}
       </div>
       {% endif %}
     </div>

@@ -58,7 +58,7 @@
 
 <div class="flex items-start justify-between mb-4">
   <div>
-    <h1 class="text-2xl font-bold text-yellow-400">RO #{{ ro.id }}</h1>
+    <h1 class="text-2xl font-bold text-yellow-400">RO #{{ ro.id }}{% if job_stage %} <span id="job-stage" class="badge-status bg-gray-700 text-gray-200 align-middle text-sm font-semibold">{{ job_stage }}</span>{% endif %}</h1>
     <p class="text-sm mt-0.5"><span class="text-stone-400">Parts PO</span> <span class="font-mono text-gold-300 select-all" id="job-po">{{ ro.po_number }}</span>
       <button type="button" class="text-xs text-stone-400 underline" style="min-height:32px" onclick="navigator.clipboard && navigator.clipboard.writeText('{{ ro.po_number }}').then(function(){ this.textContent = 'Copied'; }.bind(this))">Copy</button>
       {% if request.query_params.get('po_found') %}<span class="text-xs text-green-400" role="status">Found by PO</span>{% endif %}</p>
@@ -72,6 +72,13 @@
         {% endfor %}
       </select>
     </form>
+    {% if deposit_override_ok %}
+    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit"
+          onsubmit="return confirm('No deposit is recorded on this job. Order parts anyway?')">
+      <input type="hidden" name="status" value="waiting_parts"><input type="hidden" name="deposit_override" value="1">
+      <button type="submit" class="btn-secondary" title="Parts ordered is locked until a deposit is recorded">Parts ordered, no deposit</button>
+    </form>
+    {% endif %}
     <a href="/appointments/calendar?ro={{ ro.id }}" class="btn-secondary">Schedule</a>
     {% if open_invoice %}
     <a href="/invoices/{{ open_invoice.id }}" class="btn-primary">View Invoice</a>

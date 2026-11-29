@@ -30,6 +30,8 @@ class Jinja2Templates(_Base):
         self.env.globals["car_here"] = _car_here  # the job's car is at the shop, as the TV board counts it
         from app import uhaul
         self.env.globals["uhaul_on"] = uhaul.enabled  # the U-Haul page shows in the menu once switched on
+        from app import mail_model
+        self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
         if args and isinstance(args[0], str):

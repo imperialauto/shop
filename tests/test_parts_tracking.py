@@ -8,7 +8,7 @@ from test_agent_api import PASSWORD, _Setup
 from app import parts_tracking
 from app.auth import hash_password
 from app.dispatch_model import DispatchAudit, DispatchOutbound
-from app.models import Communication, Customer, LineItem, PartsOrder, RepairOrder, User, Vehicle
+from app.models import Communication, Customer, JobDeposit, LineItem, PartsOrder, RepairOrder, User, Vehicle
 from app.permissions import allowed
 
 
@@ -144,6 +144,7 @@ class PartsTrackingTests(_Setup):
     def test_hold_for_parts_is_offered_not_forced(self):
         with self.Session() as db:
             db.get(RepairOrder, self.ro_id).status = "approval_received"
+            db.add(JobDeposit(repair_order_id=self.ro_id, amount=90, method="cash", recorded_by="owner"))
             db.commit()
         self.add()
         self.assertEqual(self.job_status(), "approval_received")

@@ -12,7 +12,7 @@ from app import business_settings as store
 from app.auth import get_current_user
 from app.database import get_db
 from app import oil_reminders, pricing, review_requests
-from app.public_site import BOOKABLE_SERVICES, VEHICLE_CLASSES
+from app.public_site import BOOKABLE_SERVICES, MOBILE_OK_SERVICES, VEHICLE_CLASSES
 from app.routes.invoices import METHOD_LABELS, enabled_methods
 
 router = APIRouter()
@@ -193,7 +193,7 @@ def page(request: Request, db: Session, user, status: int = 200, **extra):
             referral_report = referrals.report(db)
         except SQLAlchemyError:  # the referral tables are not created yet
             db.rollback()
-    return templates.TemplateResponse("business_settings.html", {"request": request, "user": user, "settings": current(), "vehicle_classes": VEHICLE_CLASSES,
+    return templates.TemplateResponse("business_settings.html", {"request": request, "user": user, "settings": current(), "vehicle_classes": VEHICLE_CLASSES, "mobile_ok": MOBILE_OK_SERVICES,
                                       "history": history, "referral_report": referral_report, **extra}, status_code=status)
 
 

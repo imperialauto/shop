@@ -1,6 +1,7 @@
 from html import escape
 from fastapi import APIRouter, Request, Depends, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from app import job_stage
 from app.ro_status_policy import CLOSED_STATUSES
 from app.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -213,7 +214,9 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     return templates.TemplateResponse("repair_orders/detail.html", {
         "uhaul_job": uhaul_job,
         "request": request, "user": user, "ro": ro, "techs": techs,
-        "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES), "subtotal": subtotal, "comms": comms,
+        "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES),
+        "deposit_override_ok": ro_status_policy.deposit_override_ok(ro, user.role),
+        "job_stage": job_stage.label(ro), "subtotal": subtotal, "comms": comms,
         "sourced_parts": sourced_parts,
         "texts": job_texts.for_job(db, ro),
         "next_step": next_action.for_job(db, ro, user.role),
@@ -291,6 +294,7 @@ def update_status(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     status: str = Form(...),
+    deposit_override: str = Form(default=""),
 ):
     user = require_user(request, db)
     if not user:
@@ -301,10 +305,16 @@ def update_status(
 
     if status not in dict(RO_STATUSES):
         raise HTTPException(status_code=422, detail="Unknown status.")
-    blocked = ro_status_policy.status_error(ro, status, user.role)
+    override = deposit_override == "1" and user.role == "owner" and status == "waiting_parts"
+    overridden = override and ro_status_policy.deposit_override_ok(ro, user.role)
+    blocked = ro_status_policy.status_error(ro, status, user.role, deposit_override=override)
     if blocked:
         code, reason = blocked
         raise HTTPException(status_code=code, detail=reason)
+    if overridden:
+        from app.dispatch_model import DispatchAudit
+        db.add(DispatchAudit(item_id=None, actor=(user.username or "owner")[:64], action="parts_without_deposit",
+                             detail=f"job {ro.id} {ro.status} -> waiting_parts with no deposit on file (owner override)"[:255]))
     prev_status = ro.status
     ro.status = status
     if status != "intake":
