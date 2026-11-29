@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, or_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import mail_gmail, mail_parse, mail_sync
@@ -39,7 +40,8 @@ STARTERS = (
 )
 NOTES = {
     "sent": "Sent.", "archived": "Archived.", "moved": "Moved.", "linked": "Linked.", "unlinked": "Unlinked.",
-    "synced": "Checked for new mail.", "connected": "Mailbox connected. The last 30 days are coming in now.",
+    "synced": "Checked for new mail.", "connected": "Mailbox connected. Tap Check now to bring in the last 30 days.",
+    "busy": "Already checking for mail. Give it a minute, then refresh.",
     "disconnected": "Mailbox disconnected. Nothing was deleted from Gmail.", "unread": "Marked unread.",
     "restored": "Moved back to the inbox.", "starred": "Starred.", "unstarred": "Star removed.",
 }
@@ -564,7 +566,8 @@ def settings(request: Request, error: str = "", db: Session = Depends(get_db)):
         return _off(request, user)
     acct = _account_or_none(db)
     errors = {"state": "That sign-in link was old or from another tab. Try Connect again.",
-              "denied": "Google sign-in was cancelled. Nothing changed.", "google": request.session.pop("mail_error", "")}
+              "denied": "Google sign-in was cancelled. Nothing changed.", "google": request.session.pop("mail_error", ""),
+              "sync": "The mail check hit a snag and saved nothing. Tap Check now again."}
     stats = {}
     if acct:
         stats = {"threads": db.query(MailThread).filter_by(account_id=acct.id).count(),
@@ -621,8 +624,15 @@ def sync_now(request: Request, next: str = Form(""), db: Session = Depends(get_d
     acct = _account_or_none(db)
     if acct is None:
         return RedirectResponse("/mail/settings", status_code=303)
-    result = mail_sync.sync(db, acct)
-    db.commit()
+    try:
+        result = mail_sync.sync(db, acct)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        print(f"[Mail] Check now skipped: {exc.__class__.__name__}")
+        return RedirectResponse("/mail/settings?error=sync", status_code=303)
+    if result.get("mode") == "busy":
+        return _back(_safe_next(next, "/mail"), "busy")
     if not result.get("ok"):
         request.session["mail_error"] = result.get("reason", "")
         return RedirectResponse("/mail/settings?error=google", status_code=303)
