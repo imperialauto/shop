@@ -181,3 +181,12 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(203,176,107,
 .finance-fine { margin-top: 18px; font-size: .75rem; color: #9c8dab; }
 .finance-fine p { margin: 0 0 6px; }
 @media (max-width: 640px) { .finance-strip-actions { width: 100%; } .finance-strip-actions .btn { flex: 1; } }
+/* Owner-approved price list on a service page (customs). Stacks on phones. */
+.price-rows { display: grid; gap: 12px; margin-top: 8px; }
+.price-row { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.price-row h3 { margin: 0 0 .25em; }
+.price-row p { color: var(--muted); margin: 0 0 .6em; }
+.price-row dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+.price-row dt { font-size: .78rem; color: var(--muted); }
+.price-row dd { margin: 0; font-weight: 700; color: var(--gold-dark); font-size: 1.1rem; }
+@media (max-width: 560px) { .price-row dl { grid-template-columns: 1fr; } .price-row dl div { display: flex; justify-content: space-between; } }
