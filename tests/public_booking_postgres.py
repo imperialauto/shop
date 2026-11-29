@@ -350,6 +350,19 @@ class PublicBooking(unittest.TestCase):
         self.assertIn('Mobile service fee: $5.00, added to the price for your vehicle.', page)
         self.assertNotIn('to be confirmed', page)
 
+    def test_found_us_and_referrer_are_kept_on_the_job(self):
+        slot_id = self.slot(weekday_at(11))
+        page = self.client.get('/site/book?service=diagnostic&utm_source=meta').text
+        self.assertIn('How did you find us?', page)
+        self.assertIn('Who referred you?', page)
+        self.assertEqual(self.client.post('/site/book', data=self.form(slot_id, found_us='Friend or family', utm_source='meta',
+                                                                      referred_by='Maria Lopez 602-555-0101'),
+                                          follow_redirects=False).status_code, 303)
+        with SessionLocal() as db:
+            concern = db.query(RepairOrder).one().concern
+        self.assertIn('Found us: Friend or family; link tag meta.', concern)
+        self.assertIn('Referred by: Maria Lopez 602-555-0101.', concern)
+
     def test_free_battery_test_is_free_at_the_shop_and_37_50_plus_the_fee_at_your_location(self):
         catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
         catalog['battery-charging']['price'] = 0

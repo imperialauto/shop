@@ -128,6 +128,17 @@
           {% include "site/_person_vehicle.html" %}
           {% if referral_box %}{% include "site/_referral_code.html" %}{% endif %}
           <fieldset>
+            <legend>How did you find us?</legend>
+            <label for="found_us">Optional</label>
+            <select id="found_us" name="found_us">
+              <option value="">Choose one</option>
+              {% for option in found_us_options %}<option value="{{ option }}" {% if values.found_us == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+            </select>
+            <label for="referred_by">Who referred you? <span class="hint">Optional. Their name or phone number.</span></label>
+            <input id="referred_by" name="referred_by" maxlength="80" autocomplete="off" value="{{ values.referred_by or '' }}">
+            {% if utm_source %}<input type="hidden" name="utm_source" value="{{ utm_source }}">{% endif %}
+          </fieldset>
+          <fieldset>
             <legend>Anything we should know?</legend>
             <label for="notes">Notes <span class="hint">Optional. Symptoms, warning lights or questions.</span></label>
             <textarea id="notes" name="notes" maxlength="2000">{{ values.notes or '' }}</textarea>

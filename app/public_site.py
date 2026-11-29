@@ -324,6 +324,24 @@ class MobileRules:
     needs_approval: bool = True  # online mobile bookings wait for the owner's Confirm
 
 
+# "How did you find us?" on online bookings, so the owner can see which ads and listings bring work in.
+FOUND_US_OPTIONS = ("Google search", "Google Maps", "Facebook or Instagram", "TikTok", "Yelp", "Apple Maps",
+                    "Friend or family", "Drove by", "Returning customer", "Other")
+
+
+def found_us(choice, utm_source=None) -> str:
+    """The customer's answer, or the ad tag on the link they came from. Anything else is dropped."""
+    picked = next((o for o in FOUND_US_OPTIONS if o == (choice or "").strip()), "")
+    tag = "".join(c for c in (utm_source or "").strip().lower() if c.isalnum() or c in "-_.")[:40]
+    return "; ".join(p for p in (picked, f"link tag {tag}" if tag else "") if p)
+
+
+def referred_by(value) -> str:
+    """Name or phone number of the person who sent the customer, one line, 80 characters at most."""
+    text = " ".join(str(value or "").replace("<", " ").replace(">", " ").split())
+    return text[:80].strip()
+
+
 def mobile_rules() -> MobileRules:
     """PUBLIC_MOBILE_RULES: {"admin_minutes": 30, "daily_limit": 2, "last_start": "15:00", "needs_approval": true}.
     Missing or bad values fall back to these defaults, never to looser ones."""
