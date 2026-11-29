@@ -1,78 +1,26 @@
 """Automatic leave, on-site and back-at-shop times for U-Haul jobs, from the tech's phone. Phase 1.
 
 - Leaving the shop and getting back: an iPhone Shortcuts automation (Leave and Arrive at the shop) posts to
-  the tech's private phone link. The dashboard stamps Leaving now or Back at shop only when exactly one U-Haul
-  job fits, and says so in the answer the Shortcut shows.
+  the tech's private phone link. The links and that logic live in app.port_times, which covers every mobile
+  job, U-Haul trips included.
 - On site: while the U-Haul page is open on the phone with location allowed ("While using"), the page stamps
   On site once the phone is within ARRIVE_METERS of the unit's address.
 
 Only the stamped times are kept, plus which of them the phone stamped. No trail of where anyone went is
 stored. Every time stays editable on the bill-out sheet, and Undo clears a wrong stamp.
 """
-import hashlib
-import hmac
 import math
-import secrets
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
-from sqlalchemy.orm import Session, relationship
 
 from app import uhaul
-from app.database import Base
 
 ARRIVE_METERS = 250          # within this of the unit's address counts as on site
 WORST_ACCURACY = 300         # a phone fix vaguer than this (meters) is ignored
 LEAVE_WITHIN = timedelta(hours=12)  # a job taken longer ago than this isn't the one being left for
 BACK_WITHIN = timedelta(hours=18)   # a trip that left longer ago than this isn't the one coming back
 GEOCODER = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
-
-
-class UhaulPhoneLink(Base):
-    """A private link one phone's Shortcuts automations post to. Only a hash of it is stored."""
-    __tablename__ = "uhaul_phone_links"
-    id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    label = Column(String(64))
-    token_hash = Column(String(64), unique=True, nullable=False)
-    created_by = Column(String(64))
-    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
-    last_used_at = Column(DateTime(timezone=True))
-    last_said = Column(String(200))
-    revoked_at = Column(DateTime(timezone=True))
-
-    user = relationship("User")
-
-
-# ---------------------------------------------------------------- phone links
-
-def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-def new_link(db: Session, user, label: str, who: str) -> tuple[UhaulPhoneLink, str]:
-    """Makes a link for one person's phone. The token is shown once and never stored."""
-    token = secrets.token_urlsafe(24)
-    link = UhaulPhoneLink(user_id=user.id, label=(label or user.full_name or user.username)[:64],
-                          token_hash=_hash(token), created_by=who[:64])
-    db.add(link)
-    db.flush()
-    return link, token
-
-
-def find_link(db: Session, token: str) -> UhaulPhoneLink | None:
-    token = (token or "").strip()
-    if len(token) < 20:
-        return None
-    link = db.query(UhaulPhoneLink).filter(UhaulPhoneLink.token_hash == _hash(token)).first()
-    if link is None or link.revoked_at is not None or not hmac.compare_digest(link.token_hash, _hash(token)):
-        return None
-    return link
-
-
-def links(db: Session) -> list:
-    return db.query(UhaulPhoneLink).order_by(UhaulPhoneLink.revoked_at.isnot(None), UhaulPhoneLink.id.desc()).all()
 
 
 # ---------------------------------------------------------------- which steps the phone stamped
@@ -90,59 +38,10 @@ def unmark(req, stage: str) -> None:
     req.auto_steps = ",".join(sorted(left)) or None
 
 
-def _who(link) -> str:
-    user = link.user
-    return ((user.full_name or user.username) if user else link.label or "phone")[:64]
-
-
 def _name(req) -> str:
     if req.kind == "roadside":
         return f"the roadside call for {req.customer_name or 'a U-Haul customer'}"
     return f"repair PO {req.rpo_number}"
-
-
-def phone_leave(db: Session, link: UhaulPhoneLink, now: datetime | None = None) -> str:
-    """The phone left the shop. Stamps Leaving now on the one U-Haul job that was taken and not started."""
-    now = now or datetime.now(timezone.utc)
-    waiting = [r for r in db.query(uhaul.UhaulRequest).filter(uhaul.UhaulRequest.status == "accepted").all()
-               if r.decided_at and now - uhaul._aware(r.decided_at) <= LEAVE_WITHIN]
-    if not waiting:
-        said = "No U-Haul job is waiting to leave, so nothing changed."
-    elif len(waiting) > 1:
-        said = f"{len(waiting)} U-Haul jobs are waiting. Tap Leaving now on the one you're going to."
-    else:
-        req = waiting[0]
-        uhaul.step(req, "en_route", now)
-        mark(req, "en_route")
-        said = f"Left the shop for {_name(req)} at {uhaul._local(now, '%I:%M %p').lstrip('0')}."
-    _used(link, said, now)
-    return said
-
-
-def phone_back(db: Session, link: UhaulPhoneLink, now: datetime | None = None) -> str:
-    """The phone got back to the shop. Stamps Back at shop on the one U-Haul trip whose work is done."""
-    now = now or datetime.now(timezone.utc)
-    recent = lambda r: r.en_route_at and now - uhaul._aware(r.en_route_at) <= BACK_WITHIN
-    rows = db.query(uhaul.UhaulRequest).filter(uhaul.UhaulRequest.status.in_(("en_route", "on_site", "done"))).all()
-    done = [r for r in rows if r.status == "done" and recent(r)]
-    still_out = [r for r in rows if r.status in ("en_route", "on_site") and recent(r)]
-    if len(done) == 1:
-        req = done[0]
-        uhaul.step(req, "back", now)
-        mark(req, "back")
-        said = f"Back at the shop from {_name(req)} at {uhaul._local(now, '%I:%M %p').lstrip('0')}."
-    elif len(done) > 1:
-        said = f"{len(done)} U-Haul trips are done. Tap Back at shop on the right one."
-    elif still_out:
-        said = "The U-Haul job isn't marked Work done yet. Tap Work done, then Back at shop."
-    else:
-        said = "No U-Haul trip is out, so nothing changed."
-    _used(link, said, now)
-    return said
-
-
-def _used(link, said: str, now: datetime) -> None:
-    link.last_used_at, link.last_said = now, said[:200]
 
 
 # ---------------------------------------------------------------- the unit's place on the map

@@ -42,7 +42,7 @@ def seed() -> bool:
     password = os.getenv("PREVIEW_OWNER_PASSWORD", "")
     if not preview_mode() or len(password) < 12:
         return False
-    from app import business_settings, lead_model  # noqa: F401  register every table for the preview
+    from app import business_settings, lead_model, port_times  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
     add_missing_columns()
     with SessionLocal() as db:
@@ -51,6 +51,7 @@ def seed() -> bool:
             owner.password_hash = hash_password(password)
             db.commit()
             seed_uhaul()
+            seed_mobile()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
@@ -73,6 +74,7 @@ def seed() -> bool:
                 db.add(BookingSlot(resource_id="bay-1", starts_at=start, ends_at=start + timedelta(hours=1)))
         db.commit()
     seed_uhaul()
+    seed_mobile()
     return True
 
 
@@ -108,3 +110,35 @@ def seed_uhaul() -> int:
                                "date": (now - timedelta(minutes=5 * (len(_UHAUL_SAMPLES) - n) + 2)).isoformat()})
         db.commit()
     return len(_UHAUL_SAMPLES)
+
+
+def seed_mobile() -> int:
+    """Preview only, with port to port switched on: one made-up mobile job booked for today, so the Port to port
+    card and the phone links can be tried. Its job site is Glendale City Hall, a public building."""
+    from app import port_times
+    from app.appointment_model import Appointment
+    if not preview_mode() or not port_times.enabled():
+        return 0
+    today = datetime.now(PHOENIX).replace(hour=14, minute=0, second=0, microsecond=0)
+    with SessionLocal() as db:
+        booked = (db.query(Appointment).filter(Appointment.location == "mobile",
+                                               Appointment.starts_at >= today.replace(hour=0),
+                                               Appointment.starts_at < today.replace(hour=0) + timedelta(days=1)).count())
+        if booked:
+            return 0
+        customer = Customer(first_name="Robin", last_name="Sample", phone="(602) 555-0199", email="robin@example.com",
+                            address="5850 W Glendale Ave, Glendale, AZ 85301")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2014, make="Chevrolet", model="Silverado", vin="TESTVIN0000000099")
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="approval_received",
+                            concern="Made-up preview mobile job: no start at the customer's place.",
+                            public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        db.add(Appointment(repair_order_id=order.id, resource_id="mobile-1", starts_at=today, ends_at=today + timedelta(hours=2),
+                           status="confirmed", location="mobile", travel_before_minutes=30))
+        db.commit()
+    return 1

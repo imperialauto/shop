@@ -4,7 +4,7 @@
 <div class="page-header">
   <div style="min-width:0;">
     <div class="page-title">Phone times</div>
-    <div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">Optional. Tapping Leaving now and Back at shop on the job page is enough; this is a backup so a tech's iPhone marks them if they forget. Only the times are kept, never where anyone went.</div>
+    <div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">Port to port with no taps: the iPhone marks Left shop when it leaves the shop and Back at shop when it gets back, on mobile jobs and U-Haul trips. Tapping on the job page still works. Only the times are kept, never where anyone went.</div>
   </div>
   <div style="margin-left:auto;"><a href="/settings" class="btn-secondary">← Settings</a></div>
 </div>
@@ -23,7 +23,7 @@
 {% if new_url %}
 <section class="card" style="border-color:rgba(234,210,114,.6);" role="status">
   <h2>{{ new_for }}'s phone links. Shown this once</h2>
-  <p class="text-sm text-stone-300" style="margin:0 0 8px;">Set these up on {{ new_for }}'s iPhone now. Anyone with these links can stamp U-Haul times, so keep them off texts and email. Lose one? Turn it off below and make a new one.</p>
+  <p class="text-sm text-stone-300" style="margin:0 0 8px;">Set these up on {{ new_for }}'s iPhone now. Anyone with these links can mark trip times, so keep them off texts and email. Lose one? Turn it off below and make a new one.</p>
   <div class="uh-row"><b style="min-width:110px;">Leaving shop</b><code class="select-all">{{ new_url }}/leave</code><button type="button" class="copy" data-copy="{{ new_url }}/leave">Copy</button></div>
   <div class="uh-row"><b style="min-width:110px;">Back at shop</b><code class="select-all">{{ new_url }}/back</code><button type="button" class="copy" data-copy="{{ new_url }}/back">Copy</button></div>
 </section>
@@ -38,14 +38,14 @@
     <li>Add the action Get Contents of URL. Paste the Leaving shop link, tap Show More and set Method to POST.</li>
     <li>Optional: add Show Notification and pick Contents of URL, so the phone says what it marked.</li>
     <li>Make a second automation the same way with Arrive and the Back at shop link.</li>
-    <li>On the U-Haul job page in Safari, allow location When Using, so On site marks itself at the unit.</li>
+    <li>On the job page in Safari, allow location When Using, so On site marks itself at the job site.</li>
   </ol>
-  <p class="text-xs text-stone-500" style="margin:8px 0 0;">A link only marks a U-Haul job when exactly one fits: Leaving shop needs one job taken in the last 12 hours, and Back at shop needs one trip marked Work done. Otherwise it changes nothing and says why. Every time stays editable on the bill-out sheet, and Undo clears a wrong one.</p>
+  <p class="text-xs text-stone-500" style="margin:8px 0 0;">A link only marks a job when exactly one fits. Leaving shop needs one mobile job booked for today (or one U-Haul job taken in the last 12 hours) that hasn't left. Back at shop needs one trip that's out (a U-Haul trip must be marked Work done first). Otherwise it changes nothing and says why. Every time stays editable on the job, and Undo clears a wrong one.</p>
 </section>
 
 <section class="card">
   <h2>Make links for a phone</h2>
-  <form method="post" action="/uhaul/phone" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+  <form method="post" action="/settings/phone-times" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
     <div style="flex:1 1 200px;"><label class="form-label" for="p-user">Whose phone</label>
       <select id="p-user" name="user_id" class="form-input" style="min-height:44px;" required>
         <option value="">Pick a person</option>
@@ -64,7 +64,7 @@
       <b>{{ l.label }}</b>{% if l.revoked_at %} <span class="text-xs text-stone-500">turned off {{ local(l.revoked_at) }}</span>{% endif %}
       <div class="text-xs text-stone-500" style="margin-top:2px;">{% if l.last_used_at %}Last used {{ local(l.last_used_at) }}: {{ l.last_said }}{% else %}Not used yet{% endif %}</div>
     </div>
-    {% if not l.revoked_at %}<form method="post" action="/uhaul/phone/{{ l.id }}/revoke" style="margin:0;"><button class="btn-secondary" type="submit" style="min-height:44px;">Turn off</button></form>{% endif %}
+    {% if not l.revoked_at %}<form method="post" action="/settings/phone-times/{{ l.id }}/revoke" style="margin:0;"><button class="btn-secondary" type="submit" style="min-height:44px;">Turn off</button></form>{% endif %}
   </div>
   {% else %}<p class="text-sm text-stone-500" style="margin:0;">No phones set up yet.</p>{% endfor %}
 </section>

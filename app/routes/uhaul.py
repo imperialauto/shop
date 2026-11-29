@@ -4,7 +4,6 @@ Nothing on these pages acts at U-Haul. Accepting a roadside offer happens on U-H
 offer button); "I took it" here records that and opens the job. Submitting the bill-out happens in the
 vendor portal; "I submitted it" here records that. Nothing texts, calls or emails anyone.
 """
-import os
 import json
 from datetime import date, datetime, timezone
 
@@ -143,76 +142,6 @@ def detail_page(request, db, user, req, error="", status=200):
         "today": datetime.now(PHOENIX).date().isoformat(),
         "by_phone": uhaul_location.by_phone(req), "arrive_meters": uhaul_location.ARRIVE_METERS,
     }, status_code=status)
-
-
-# ---------------------------------------------------------------- phone links for automatic times (owner)
-
-def _owner(request: Request, db: Session):
-    return _user(request, db, ("owner",))
-
-
-def _here(request: Request) -> str:
-    """This dashboard's own address as the phone sees it (https behind Railway's proxy)."""
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
-    if os.getenv("RAILWAY_ENVIRONMENT"):
-        proto = "https"
-    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
-    return f"{proto}://{host}"
-
-
-def _phone_page(request, db, user, new_url="", new_for="", error="", status=200):
-    from app.models import User
-    staff = db.query(User).filter(User.role.in_(uhaul.STAFF)).order_by(User.full_name, User.username).all()
-    base = _here(request)
-    return templates.TemplateResponse("uhaul/phone.html", {
-        "request": request, "user": user, "links": uhaul_location.links(db), "staff": staff,
-        "new_url": new_url, "new_for": new_for, "error": error,
-        "local": lambda d: uhaul._local(d, "%a %b %d, %I:%M %p") if d else "", "base": base,
-    }, status_code=status)
-
-
-@router.get("/phone", response_class=HTMLResponse)
-def phone_links(request: Request, db: Session = Depends(get_db)):
-    user = _owner(request, db)
-    if user is None:
-        return RedirectResponse("/login", status_code=302)
-    if not uhaul.ready(db):
-        raise HTTPException(503, "U-Haul isn't switched on yet.")
-    return _phone_page(request, db, user)
-
-
-@router.post("/phone", response_class=HTMLResponse)
-async def phone_link_new(request: Request, db: Session = Depends(get_db)):
-    """Makes one phone's private link and shows it once. Nothing is sent to the phone."""
-    from app.models import User
-    user = _owner(request, db)
-    if user is None:
-        return RedirectResponse("/login", status_code=302)
-    if not uhaul.ready(db):
-        raise HTTPException(503, "U-Haul isn't switched on yet.")
-    form = await request.form()
-    try:
-        person = db.get(User, int(str(form.get("user_id", "0"))))
-    except ValueError:
-        person = None
-    if person is None or person.role not in uhaul.STAFF:
-        return _phone_page(request, db, user, error="Pick who carries the phone.", status=422)
-    link, token = uhaul_location.new_link(db, person, str(form.get("label", "")).strip(), user.username)
-    db.commit()
-    url = f"{_here(request)}/webhooks/uhaul-phone/{token}"
-    return _phone_page(request, db, user, new_url=url, new_for=link.label)
-
-
-@router.post("/phone/{link_id}/revoke")
-def phone_link_revoke(link_id: int, request: Request, db: Session = Depends(get_db)):
-    user = _owner(request, db)
-    if user is None:
-        return RedirectResponse("/login", status_code=302)
-    link = db.get(uhaul_location.UhaulPhoneLink, link_id)
-    if link is not None and link.revoked_at is None:
-        link.revoked_at = datetime.now(timezone.utc)
-        db.commit()
-    return RedirectResponse("/uhaul/phone", status_code=303)
 
 
 @router.get("/{req_id}", response_class=HTMLResponse)
@@ -504,26 +433,3 @@ async def intake(request: Request, db: Session = Depends(get_db)):
         db.rollback()
         return JSONResponse({"error": "database"}, status_code=503)
     return JSONResponse({"outcome": outcome, "id": req.id if req else None})
-
-
-# ---------------------------------------------------------------- the phone's Shortcuts automations
-
-@intake_router.post("/uhaul-phone/{token}/{event}")
-def phone_event(token: str, event: str, db: Session = Depends(get_db)):
-    """An iPhone Shortcuts automation: leave (left the shop) or back (got back to the shop).
-    The token in the address is the phone's private link. The answer is what the Shortcut shows."""
-    if event not in ("leave", "back") or not uhaul.ready(db):
-        raise HTTPException(404)
-    link = uhaul_location.find_link(db, token)
-    if link is None:
-        raise HTTPException(404)
-    try:
-        said = (uhaul_location.phone_leave if event == "leave" else uhaul_location.phone_back)(db, link)
-        db.commit()
-    except ValueError as exc:
-        db.rollback()
-        said = str(exc)
-    except SQLAlchemyError:
-        db.rollback()
-        return JSONResponse({"said": "The dashboard couldn't save that. Tap the step on the job."}, status_code=503)
-    return JSONResponse({"said": said})

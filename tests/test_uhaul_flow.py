@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from test_agent_api import PASSWORD, _Setup
 
-from app import uhaul
+from app import port_times, uhaul
 from app.auth import hash_password
 from app.models import Customer, LineItem, PartsOrder, RepairOrder, User, Vehicle
 from app.uhaul import UhaulPayment, UhaulRequest
@@ -456,39 +456,44 @@ class PhoneTimesTests(_Flow):
         super().setUp()
         self.geo = patch("app.uhaul_location.geocode", return_value=self.SHOP)
         self.geo.start()
+        self.penv = patch.dict(os.environ, {"PORT_TIMES_ENABLED": "true"})
+        self.penv.start()
+        port_times._ready.clear()
 
     def tearDown(self):
+        self.penv.stop()
+        port_times._ready.clear()
         self.geo.stop()
         super().tearDown()
 
     def _link(self, user_id=3):
-        page = self.owner.post("/uhaul/phone", data={"user_id": str(user_id), "label": "Test phone"})
+        page = self.owner.post("/settings/phone-times", data={"user_id": str(user_id), "label": "Test phone"})
         self.assertEqual(page.status_code, 200)
         import re
-        found = re.search(r"/webhooks/uhaul-phone/([A-Za-z0-9_-]{20,})/leave", page.text)
+        found = re.search(r"/webhooks/phone/([A-Za-z0-9_-]{20,})/leave", page.text)
         self.assertIsNotNone(found)
         return found.group(1)
 
     def phone(self, token, event):
-        return self.client.post(f"/webhooks/uhaul-phone/{token}/{event}")
+        return self.client.post(f"/webhooks/phone/{token}/{event}")
 
     def test_phone_page_is_owners_only_and_shows_the_link_once(self):
-        self.assertEqual(self.owner.get("/uhaul/phone").status_code, 200)
-        self.assertIn('href="/uhaul/phone"', self.owner.get("/settings").text)
-        self.assertNotIn('href="/uhaul/phone"', self.owner.get("/uhaul").text)
-        self.assertNotIn('href="/uhaul/phone"', self.sign_in("tech").get("/settings").text)
-        self.assertNotEqual(self.sign_in("tech").get("/uhaul/phone").status_code, 200)
-        self.assertNotEqual(self.sign_in("tech").post("/uhaul/phone", data={"user_id": "3"}).status_code, 200)
+        self.assertEqual(self.owner.get("/settings/phone-times").status_code, 200)
+        self.assertIn('href="/settings/phone-times"', self.owner.get("/settings").text)
+        self.assertNotIn("phone-times", self.owner.get("/uhaul").text)
+        self.assertNotIn('href="/settings/phone-times"', self.sign_in("tech").get("/settings").text)
+        self.assertNotEqual(self.sign_in("tech").get("/settings/phone-times").status_code, 200)
+        self.assertNotEqual(self.sign_in("tech").post("/settings/phone-times", data={"user_id": "3"}).status_code, 200)
+        self.assertNotEqual(self.sign_in("office").get("/settings/phone-times").status_code, 200)
         token = self._link()
-        again = self.owner.get("/uhaul/phone").text
+        again = self.owner.get("/settings/phone-times").text
         self.assertNotIn(token, again)
         self.assertIn("Test phone", again)
         with self.Session() as db:
-            from app.uhaul_location import UhaulPhoneLink
-            [link] = db.query(UhaulPhoneLink).all()
+            [link] = db.query(port_times.PhoneLink).all()
             self.assertNotEqual(link.token_hash, token)  # only a hash is kept
-        self.assertEqual(self.owner.post("/uhaul/phone", data={"user_id": "999"}).status_code, 422)
-        shown = self.owner.post("/uhaul/phone", data={"user_id": "3"}, headers={"X-Forwarded-Proto": "https"}).text
+        self.assertEqual(self.owner.post("/settings/phone-times", data={"user_id": "999"}).status_code, 422)
+        shown = self.owner.post("/settings/phone-times", data={"user_id": "3"}, headers={"X-Forwarded-Proto": "https"}).text
         self.assertIn("https://", shown)  # the phone must post to https, or the redirect drops the POST
         self.assertNotIn("http://testserver/webhooks", shown)
 
@@ -508,6 +513,9 @@ class PhoneTimesTests(_Flow):
         row = self.rows()[0]
         self.assertEqual((row.status, row.auto_steps), ("back", "back,en_route"))
         self.assertIn("by phone", self.owner.get(f"/uhaul/{rid}").text)
+        job = row.repair_order_id  # U-Haul trips keep their times on the U-Haul page, not the job's trip card
+        self.assertNotIn('id="trip"', self.owner.get(f"/ro/{job}").text)
+        self.assertEqual(self.owner.post(f"/ro/{job}/trip/step", data={"to": "left"}).status_code, 409)
 
     def test_leave_changes_nothing_with_no_job_or_two(self):
         token = self._link()
@@ -516,7 +524,7 @@ class PhoneTimesTests(_Flow):
         self.post(mail(2, subject="U-Haul Customer Lee Example needs roadside assistance!"))
         for row in self.rows():
             self.owner.post(f"/uhaul/{row.id}/take")
-        self.assertIn("2 U-Haul jobs", self.phone(token, "leave").json()["said"])
+        self.assertIn("2 mobile jobs", self.phone(token, "leave").json()["said"])
         self.assertEqual({r.status for r in self.rows()}, {"accepted"})
 
     def test_bad_wrong_or_turned_off_links_do_nothing(self):
@@ -525,13 +533,12 @@ class PhoneTimesTests(_Flow):
         self.assertEqual(self.phone("x" * 32, "leave").status_code, 404)
         self.assertEqual(self.phone(token, "arrive").status_code, 404)
         with self.Session() as db:
-            from app.uhaul_location import UhaulPhoneLink
-            link_id = db.query(UhaulPhoneLink).one().id
-        self.assertEqual(self.owner.post(f"/uhaul/phone/{link_id}/revoke").status_code, 303)
+            link_id = db.query(port_times.PhoneLink).one().id
+        self.assertEqual(self.owner.post(f"/settings/phone-times/{link_id}/revoke").status_code, 303)
         self.assertEqual(self.phone(token, "leave").status_code, 404)
         self.assertEqual(self.rows()[0].status, "accepted")
-        with patch.dict(os.environ, {"UHAUL_ENABLED": "false"}):
-            uhaul._ready.clear()
+        with patch.dict(os.environ, {"PORT_TIMES_ENABLED": "false"}):
+            port_times._ready.clear()
             self.assertEqual(self.phone(token, "leave").status_code, 404)
 
     def test_on_site_only_when_the_phone_is_at_the_unit(self):

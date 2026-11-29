@@ -153,7 +153,7 @@ class UhaulPayment(Base):
 # ---------------------------------------------------------------- switched on?
 
 _ready: dict = {}
-TABLES = ("uhaul_requests", "uhaul_payments", "uhaul_phone_links")
+TABLES = ("uhaul_requests", "uhaul_payments")
 
 
 def enabled() -> bool:

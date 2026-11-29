@@ -167,6 +167,8 @@
   </div>
 </div>
 
+{% if trip %}{% include 'repair_orders/_trip.html' %}{% endif %}
+
 <!-- Customer Concern -->
 {% if ro.concern %}
 <div class="card mb-4">

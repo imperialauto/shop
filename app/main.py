@@ -18,6 +18,7 @@ from app.routes import owner_questions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import uhaul as uhaul_routes
+from app.routes import port_times as port_times_routes
 from app.routes import mail as mail_routes
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_scheduler
@@ -89,6 +90,8 @@ app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(uhaul_routes.intake_router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(uhaul_routes.router, prefix="/uhaul", tags=["uhaul"])
+app.include_router(port_times_routes.hook_router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(port_times_routes.router, tags=["port_times"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
 # Internal service-to-service API for the standalone messaging module (see
@@ -196,7 +199,7 @@ async def preview_gate(request: Request):
     # it cannot complete the browser-only preview access-code challenge.
     if (not code or request.url.path in ("/healthz", "/readyz")
             or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
-                                             "/webhooks/uhaul-phone/"))):
+                                             "/webhooks/phone/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
@@ -680,17 +683,17 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_uhaul_phone(db, user), **extra})
+        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
 
 
-def _uhaul_phone(db: Session, user: User) -> dict:
-    """Owner-only Settings link to the U-Haul phone-times setup. It's a backup for a tech who forgets to tap
-    Leaving now, so it sits here rather than on the U-Haul page."""
+def _phone_times(db: Session, user: User) -> dict:
+    """Owner-only Settings link to the phone-times setup: a tech's iPhone marks Left shop and Back at shop on
+    mobile jobs and U-Haul trips. It's a backup for a forgotten tap, so it sits in Settings."""
     if user.role != "owner":
         return {}
-    from app import uhaul
+    from app import port_times
     try:
-        return {"uhaul_phone_on": uhaul.ready(db)}
+        return {"phone_times_on": port_times.ready(db)}
     except Exception:
         db.rollback()
         return {}

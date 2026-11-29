@@ -17,6 +17,7 @@ def database_audit(include_counts=True):
     agent_api_enabled = os.getenv("AGENT_API_ENABLED", "").strip().lower() == "true"
     referrals_enabled = os.getenv("REFERRALS_ENABLED", "").strip().lower() == "true"
     uhaul_enabled = os.getenv("UHAUL_ENABLED", "").strip().lower() == "true"
+    port_times_enabled = os.getenv("PORT_TIMES_ENABLED", "").strip().lower() == "true"
     from app import mail_model
     if leads_enabled:
         from app import lead_model  # noqa: F401; only audit new tables after enablement
@@ -45,8 +46,10 @@ def database_audit(include_counts=True):
                     continue  # Assistant key tables are uncreated until separately approved migration
                 if not referrals_enabled and name in ("referral_codes", "referrals", "customer_credits"):
                     continue  # Referral tables are uncreated until separately approved migration
-                if not uhaul_enabled and name in ("uhaul_requests", "uhaul_payments", "uhaul_phone_links"):
+                if not uhaul_enabled and name in ("uhaul_requests", "uhaul_payments"):
                     continue  # U-Haul tables are uncreated until separately approved migration
+                if not port_times_enabled and name in ("job_trips", "phone_links"):
+                    continue  # Port-to-port tables are uncreated until separately approved migration
                 if not mail_model.enabled() and name in mail_model.TABLES:
                     continue  # Email inbox tables are uncreated until separately approved migration
                 if name not in existing:
