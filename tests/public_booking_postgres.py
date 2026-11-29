@@ -34,6 +34,7 @@ from app.appointment_model import Appointment, BookingSlot
 from app.auth import hash_password
 from app.lead_model import ServiceLead, ServiceLeadAudit
 from app.routes import public_site as public_routes
+from app import business_settings
 
 MIGRATIONS = ('migrations/20261031_appointments.sql', 'migrations/20261102_live_overlay.sql', 'migrations/20261102_dispatcher.sql',
               'migrations/20261102_dispatch_draft.sql', 'migrations/20261102_dispatch_contact.sql', 'migrations/20261103_dispatch_call.sql',
