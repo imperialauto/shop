@@ -627,7 +627,7 @@ class CloseOutIn(BaseModel):
     approved_line_ids: list[int] = Field(default_factory=list, description=(
         "Lines the customer agreed to in person or by phone. Lines not listed that were never agreed are "
         "marked not agreed and aren't billed. Lines already approved stay approved."))
-    picked_up: bool = Field(default=True, description="True: the car is picked up. False: done, waiting for pickup.")
+    picked_up: bool = Field(default=False, description="True: the car is picked up (refused while billable work has no invoice). False: done, waiting for pickup.")
     source: str = Field(default="in_person", description="in_person or phone.")
     note: str | None = Field(default=None, max_length=200)
 

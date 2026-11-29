@@ -141,11 +141,13 @@ class InPersonApprovalTests(unittest.TestCase):
         with self.Session() as db:
             db.query(LineItem).filter(LineItem.description == "Valve covers").one().approval = "declined"
             db.commit()
+        # Lines added after the estimate went out and never answered hold the invoice back.
+        r = self.owner.post(f"/invoices/create/{self.job}")
+        self.assertIn("invoice_error=unsent", r.headers["location"])
+        self.assertIn("approved_in_person=2", self.approve(self.owner, self.ids("Headlight labor", "H11 bulb")).headers["location"])
         self.invoice()
         self.assertIn("approve_error=invoiced", self.approve(self.owner, self.ids("Valve covers")).headers["location"])
         self.assertEqual(self.lines()["Valve covers"][0], "declined")
-        # Lines already on the invoice can still get their record.
-        self.assertIn("approved_in_person=1", self.approve(self.owner, self.ids("Headlight labor")).headers["location"])
 
     # ── Payments and waivers ───────────────────────────────────────────────
 
@@ -220,6 +222,7 @@ class InPersonApprovalTests(unittest.TestCase):
         self.assertEqual(_shop_day(datetime(2026, 11, 21, 5, 0)), datetime(2026, 11, 20).date())
 
     def test_same_day_back_dated_duplicate_is_refused(self):
+        self.approve(self.owner, self.ids("Headlight labor", "H11 bulb", "Valve covers"))
         invoice_id = self.invoice()
         day = (_shop_day(datetime.utcnow()) - timedelta(days=2)).isoformat()
         self.owner.post(f"/invoices/{invoice_id}/add-payment", data={"amount": 100, "method": "zelle", "paid_on": day})

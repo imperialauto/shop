@@ -38,13 +38,37 @@ def add_missing_columns() -> list[str]:
     return added
 
 
+def seed_costs(text: str | None = None) -> int:
+    """Preview only: loads recurring costs pasted into PREVIEW_COSTS (one cost a line, the Costs page's paste
+    format) when the preview has none yet. Keeps real figures out of the code: they live in the preview's
+    settings. Returns how many were added."""
+    if not preview_mode():
+        return 0
+    text = os.getenv("PREVIEW_COSTS", "") if text is None else text
+    if not text.strip():
+        return 0
+    from app.cost_model import RecurringCost
+    from app.cost_plan import parse_paste
+    from app.routes.costs import _add_entry
+    added = 0
+    with SessionLocal() as db:
+        if db.query(RecurringCost).count():
+            return 0
+        entries, _problems = parse_paste(text.replace("\\n", "\n"), datetime.now(PHOENIX).date())
+        for entry in entries:
+            added += 1 if _add_entry(db, entry, "preview-seed")[0] else 0
+        db.commit()
+    return added
+
+
 def seed() -> bool:
     password = os.getenv("PREVIEW_OWNER_PASSWORD", "")
     if not preview_mode() or len(password) < 12:
         return False
-    from app import business_settings, lead_model, port_times  # noqa: F401  register every table for the preview
+    from app import business_settings, cost_model, lead_model, port_times  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
     add_missing_columns()
+    seed_costs()
     with SessionLocal() as db:
         owner = db.query(User).filter(User.username == "preview-owner").first()
         if owner is not None:  # lets a test password be replaced without rebuilding the data

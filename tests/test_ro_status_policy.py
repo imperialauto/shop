@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import hash_password
 from app.database import Base, get_db
 from app.main import app
-from app.models import Customer, LineItem, RepairOrder, User, Vehicle
+from app.models import Customer, Invoice, LineItem, RepairOrder, User, Vehicle
 from app.ro_status_policy import manual_status_options, status_error
 
 PASSWORD = "fixture-password-1"
@@ -146,9 +146,18 @@ class StatusRouteTests(unittest.TestCase):
                                         data={"status": "complete"}).status_code, 302)
         self.assertEqual(self.tech.post("/ro/5/update-status",
                                         data={"status": "delivered"}).status_code, 403)
+        # $150 of work and no invoice: picked up would drop the money off every owed list.
+        self.assertEqual(self.owner.post("/ro/5/update-status",
+                                         data={"status": "delivered"}).status_code, 409)
+        self.invoice()
         self.assertEqual(self.owner.post("/ro/5/update-status",
                                          data={"status": "delivered"}).status_code, 302)
         self.assertEqual(self.status(), "delivered")
+
+    def invoice(self):
+        with self.Session() as db:
+            db.add(Invoice(repair_order_id=5, subtotal=150, tax_rate=0.092, tax_amount=0, total=150, status="sent"))
+            db.commit()
 
     def test_dropdown_excludes_unsafe_choices(self):
         initial = self.owner.get("/ro/5").text
@@ -156,6 +165,8 @@ class StatusRouteTests(unittest.TestCase):
         self.assertNotIn('value="delivered"', initial)
         self.assertNotIn('value="in_progress"', initial)
         self.mutate(approval="approved", status="complete")
+        self.assertNotIn('value="delivered"', self.owner.get("/ro/5").text)  # no invoice yet
+        self.invoice()
         page = self.owner.get("/ro/5").text
         self.assertIn('value="delivered"', page)
 
