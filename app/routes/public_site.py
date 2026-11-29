@@ -37,7 +37,7 @@ from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
 from app.public_site import (visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, deposit_due, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, deposit_due, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
 from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
@@ -379,16 +379,19 @@ def form_values(form) -> dict:
 
 
 # ── Online booking ───────────────────────────────────────────────────────────
-def package_price(service, vehicle_class: str = "", axles: int = 1) -> float | None:
-    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price."""
+def package_price(service, vehicle_class: str = "", axles: int = 1, mobile: bool = False) -> float | None:
+    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price,
+    or their mobile price at the customer's location."""
     if service.tiers:
         tier = service.tier(vehicle_class)
         return None if tier is None else tier[2] * max(1, min(axles, 2))
+    if mobile and service.price is not None and service.mobile_price is not None:
+        return service.mobile_price
     return service.price
 
 
 def total_price(service, zone, vehicle_class: str = "", axles: int = 1) -> float | None:
-    price = package_price(service, vehicle_class, axles)
+    price = package_price(service, vehicle_class, axles, mobile=zone is not None)
     if price is None or (zone and zone.fee is None):
         return None
     return price + (zone.fee if zone else 0)
@@ -618,6 +621,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         vehicle_details = vehicle_fields(form)
         notes = clean_text(form.get("notes"), TEXT_LIMIT)
         source = found_us(form.get("found_us"), form.get("utm_source"))
+        referrer = referred_by(form.get("referred_by"))
         where = values.get("where", "shop")
         zone, street = None, ""
         if where == "mobile":
@@ -678,6 +682,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             f"Price shown: {service.price_label}." + (f" {'Starting total' if service.price_type == 'starting' else 'Total'} shown: ${total:,.2f}." if total is not None else " No final price yet."),
             f"Customer notes: {notes}" if notes else "",
             f"Found us: {source}." if source else "",
+            f"Referred by: {referrer}." if referrer else "",
             f"Deposit due when the visit is confirmed: ${deposit:,.2f} ({mobile_rules().deposit_percent}%). Not collected online." if deposit else "",
             f"Mileage given: {vehicle_details['mileage']:,}" if vehicle_details["mileage"] else "",
             referral_note,
@@ -713,8 +718,9 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
         raise
-    shown = package_price(service, vehicle_class, axles)
-    price_text = service.price_label if not service.tiers else (
+    shown = package_price(service, vehicle_class, axles, mobile=zone is not None)
+    price_text = (f"${shown:,.2f}".removesuffix(".00") if zone and not service.tiers and shown is not None
+                  else service.price_label) if not service.tiers else (
         f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({VEHICLE_CLASSES[vehicle_class].lower()})".replace(".00", ""))
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",

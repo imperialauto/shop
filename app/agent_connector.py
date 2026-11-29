@@ -338,6 +338,10 @@ class _LineRemove(BaseModel):
     line_id: int = Field(gt=0, description="The line's id from get_job.")
 
 
+class _LineApproval(agent_api.LineApprovalIn):
+    job_id: int = Field(gt=0)
+
+
 class _Deposit(agent_api.DepositIn):
     job_id: int = Field(gt=0)
 
@@ -485,6 +489,14 @@ TOOLS = {
                              "removed until they next answer. Totals come back recalculated and the removal is logged "
                              "on the job. Nothing is sent to anyone.", _LineRemove,
                              lambda db, key, a: agent_api.remove_line(a.job_id, a.line_id, db, key), False),
+    "set_line_approval": ("estimates:write", "Only when the owner says so: record the customer's answer on estimate "
+                          "lines: approved, declined, or waiting (back to waiting on them). source is how the customer "
+                          "told the owner (in_person or phone). Same limits as the job page: not on a finished, picked-up "
+                          "or closed job, not while it has an invoice, and not on discount lines or lines marked done. "
+                          "Declined lines drop out of the totals and the deposit. Logged on the job as recorded by the "
+                          "assistant on the owner's word. Nothing is sent to anyone.", _LineApproval,
+                          lambda db, key, a: agent_api.set_line_approval(a.job_id, agent_api.LineApprovalIn(
+                              line_ids=a.line_ids, decision=a.decision, source=a.source, note=a.note), db, key), False),
     "close_out_job": ("estimates:write", "Only when the owner says a job is done: record the customer's in-person "
                       "or phone approval of the listed lines, mark the work done, and move the job to Complete, or "
                       "Picked up when picked_up is true. Unlisted lines that were never agreed are marked not agreed "

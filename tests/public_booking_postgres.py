@@ -340,13 +340,40 @@ class PublicBooking(unittest.TestCase):
     def mobile_form(self, slot_id, **changes):
         return self.form(slot_id, service='battery-charging', where='mobile', zip='85000', street='100 Test St', **changes)
 
-    def test_found_us_answer_is_kept_on_the_job(self):
+    def test_tiered_mobile_service_shows_the_zone_fee_before_vehicle_type(self):
+        self.slot(weekday_at(12), minutes=120)
+        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
+        catalog['brake-pads-rotors']['mobile'] = True
+        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
+            business_settings.clear_cache()
+            page = self.client.get('/site/book?service=brake-pads-rotors&where=mobile&zip=85000').text
+        business_settings.clear_cache()
+        self.assertIn('Mobile service fee: $5.00, added to the price for your vehicle.', page)
+        self.assertNotIn('to be confirmed', page)
+
+    def test_found_us_and_referrer_are_kept_on_the_job(self):
         slot_id = self.slot(weekday_at(11))
-        self.assertIn('How did you find us?', self.client.get('/site/book?service=diagnostic&utm_source=meta').text)
-        self.assertEqual(self.client.post('/site/book', data=self.form(slot_id, found_us='Google Maps', utm_source='meta'),
+        page = self.client.get('/site/book?service=diagnostic&utm_source=meta').text
+        self.assertIn('How did you find us?', page)
+        self.assertIn('Who referred you?', page)
+        self.assertEqual(self.client.post('/site/book', data=self.form(slot_id, found_us='Friend or family', utm_source='meta',
+                                                                      referred_by='Maria Lopez 602-555-0101'),
                                           follow_redirects=False).status_code, 303)
         with SessionLocal() as db:
-            self.assertIn('Found us: Google Maps; link tag meta.', db.query(RepairOrder).one().concern)
+            concern = db.query(RepairOrder).one().concern
+        self.assertIn('Found us: Friend or family; link tag meta.', concern)
+        self.assertIn('Referred by: Maria Lopez 602-555-0101.', concern)
+
+    def test_free_battery_test_is_free_at_the_shop_and_37_50_plus_the_fee_at_your_location(self):
+        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
+        catalog['battery-charging']['price'] = 0
+        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
+            business_settings.clear_cache()
+            shop = self.client.get('/site/book?service=battery-charging').text
+            mobile = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+        business_settings.clear_cache()
+        self.assertIn('Free at the shop, $37.50 at your location', shop)
+        self.assertIn('at your location: $37.50. Mobile service fee: $5.00. Total: $42.50.', mobile)
 
     def test_mobile_deposit_shows_only_when_set_and_is_never_charged(self):
         slot_id = self.slot(weekday_at(12))
@@ -360,17 +387,6 @@ class PublicBooking(unittest.TestCase):
         business_settings.clear_cache()
         with SessionLocal() as db:
             self.assertIn('Deposit due when the visit is confirmed: $22.50 (50%). Not collected online.', db.query(RepairOrder).one().concern)
-
-    def test_tiered_mobile_service_shows_the_zone_fee_before_vehicle_type(self):
-        self.slot(weekday_at(12), minutes=120)
-        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
-        catalog['brake-pads-rotors']['mobile'] = True
-        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
-            business_settings.clear_cache()
-            page = self.client.get('/site/book?service=brake-pads-rotors&where=mobile&zip=85000').text
-        business_settings.clear_cache()
-        self.assertIn('Mobile service fee: $5.00, added to the price for your vehicle.', page)
-        self.assertNotIn('to be confirmed', page)
 
     def test_dashboard_jobs_block_online_times(self):
         start = weekday_at(11)
