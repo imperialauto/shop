@@ -1,4 +1,5 @@
 {# Parts card: context key `parts_card` from app.parts_tracking.card(). Nothing here texts anyone. #}
+{% from "_part_thumb.html" import part_thumb %}
 {% set pc = parts_card %}
 {% if pc and (pc.rows or pc.can_edit) %}
 {% set note = request.query_params.get('parts') %}{% set perr = request.query_params.get('parts_error') %}
@@ -13,6 +14,7 @@
   {% if note == 'moved' %}<p class="text-sm text-green-400 mb-2">All parts are here, so the job moved to In Progress. Nobody was texted.</p>
   {% elif note == 'arrived' %}<p class="text-sm text-green-400 mb-2">Marked arrived.</p>
   {% elif note == 'held' %}<p class="text-sm text-green-400 mb-2">Job is now waiting on parts. It moves on by itself when they all arrive.</p>
+  {% elif note == 'nopic' %}<p class="text-sm text-amber-300 mb-2">Saved. That store's page didn't share a picture, so the link is kept and opens from the part. To see the picture here, open the link, press and hold the part's picture, copy its address and paste that instead.</p>
   {% elif note in ('added', 'saved', 'ordered', 'returned') %}<p class="text-sm text-green-400 mb-2">Saved.</p>{% endif %}
   {% if perr %}<p class="text-sm text-red-400 mb-2">{{ perr }}</p>{% endif %}
   {% if pc.stuck %}<p class="text-sm text-amber-300 mb-2">Flag: this job is waiting on parts, but no part is on order here. Add the part or move the job on.</p>{% endif %}
@@ -21,6 +23,7 @@
   <ul class="divide-y divide-stone-800">
     {% for p in pc.rows %}
     <li class="py-2 flex flex-wrap items-center justify-between" style="gap:8px;">
+      {% if p.picture %}{{ part_thumb(p.picture, p.description) }}{% endif %}
       <div style="min-width:0; flex:1 1 220px;">
         <div class="text-sm text-stone-200">{{ p.description }}{% if p.quantity > 1 %} <span class="text-stone-400">×{{ p.quantity }}</span>{% endif %}</div>
         <div class="text-xs text-stone-400">
@@ -56,6 +59,8 @@
           <input name="quantity" type="number" min="1" max="999" class="form-input" value="{{ p.quantity }}" aria-label="Qty">
           <input name="cost" type="number" step="0.01" min="0" class="form-input" value="{{ '%.2f'|format(p.cost) }}" aria-label="Cost">
           <input name="eta" type="date" class="form-input" value="{{ p.eta_iso }}" aria-label="ETA">
+          <input type="hidden" name="picture_shown" value="1">
+          <input name="picture" type="url" class="form-input" maxlength="2000" inputmode="url" placeholder="Picture or product link" value="{{ p.image_url }}" aria-label="Picture or product link">
           <button type="submit" class="btn-secondary text-xs" style="min-height:44px">Save</button>
         </form>
       </details>
@@ -82,6 +87,7 @@
       <div><label class="form-label">Qty</label><input name="quantity" type="number" min="1" max="999" value="1" class="form-input"></div>
       <div><label class="form-label">Cost</label><input name="cost" type="number" step="0.01" min="0" class="form-input"></div>
       <div><label class="form-label">ETA</label><input name="eta" type="date" class="form-input"></div>
+      <div><label class="form-label">Picture or product link</label><input name="picture" type="url" class="form-input" maxlength="2000" inputmode="url" placeholder="https://"></div>
       <div><button type="submit" class="btn-primary" style="min-height:44px">Add as ordered</button></div>
     </form>
   </details>

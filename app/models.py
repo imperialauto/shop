@@ -140,6 +140,10 @@ class LineItem(Base):
     # Technician completion. Separate from customer approval, invoicing and payment.
     completed_at = Column(DateTime(timezone=True))
     completed_by = Column(String(64))
+    # Part lines: the supplier product link or picture link the office pasted, and the picture found
+    # from it (app/part_images.py). Shop only; never shown to the customer.
+    part_image_url = Column(Text)
+    part_link = Column(Text)
 
     repair_order = relationship("RepairOrder", back_populates="line_items")
 
@@ -198,6 +202,8 @@ class PartsOrder(Base):
     ordered_at = Column(DateTime, default=datetime.utcnow)
     received_at = Column(DateTime)
     eta = Column(Date)  # supplier's expected arrival day (shop's local day); see app/parts_tracking.py
+    image_url = Column(Text)  # picture of the part (https), carried from its part line; app/part_images.py
+    part_link = Column(Text)  # the product page or picture link the office pasted (kept even with no picture)
 
 
 class Communication(Base):
