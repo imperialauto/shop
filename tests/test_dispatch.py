@@ -524,6 +524,88 @@ class QueueWorkflowTests(unittest.TestCase):
         with self.Session() as db:
             self.assertEqual(db.query(DispatchOutbound).filter_by(dedupe_key="dashboard:50:m9").one().status, "skipped")
 
+    def test_texts_queued_while_stopped_are_held_at_resume(self):
+        """A pickup or review text queued during STOP ALL never goes out on RESUME by itself."""
+        self.stop()
+        with self.Session() as db:
+            db.add(DispatchItem(id=51, quo_conversation_id="PICKUP7", customer_phone="+16025550100", summary="x",
+                                category="pickup_text", urgency="normal", status="approved", draft_reply="Ready", last_message_id="m9"))
+            db.add(DispatchOutbound(dedupe_key="pickup:7:51:m9", kind=dispatch.DASHBOARD_REPLY, item_id=51, status="queued"))
+            db.commit()
+        self.assertIn("1 customer texts queued while stopped were held", self.start_again()["ownerReply"])
+        self.assertEqual(self.tick()["customerReplies"], [])
+        with self.Session() as db:
+            self.assertEqual(db.query(DispatchOutbound).filter_by(dedupe_key="pickup:7:51:m9").one().status, "skipped")
+            self.assertEqual(db.get(DispatchItem, 51).status, "needs_owner")  # back on the list for a fresh Send
+            self.assertTrue(db.query(DispatchAudit).filter_by(item_id=51, action="held_by_stop_all").first())
+        self.assertNotIn("held", self.start_again("go2")["ownerReply"])  # a RESUME while running holds nothing
+
+    def test_stop_all_cancels_every_kind_of_queued_text(self):
+        with self.Session() as db:
+            db.add(DispatchItem(id=52, quo_conversation_id="BOOK1", customer_phone="+16025550100", summary="x",
+                                category="general", urgency="normal", status="routine", last_message_id="m1"))
+            db.add(DispatchOutbound(dedupe_key="bookconf:1", kind="booking_confirm", item_id=52, status="queued"))
+            db.commit()
+        self.stop()
+        with self.Session() as db:
+            self.assertEqual(db.query(DispatchOutbound).filter_by(dedupe_key="bookconf:1").one().status, "skipped")
+            self.assertEqual(db.get(DispatchItem, 52).status, "routine")  # an open item stays as it was
+
+    def test_the_texting_service_can_read_the_stop_switch(self):
+        self.assertEqual(self.client.get("/internal/dispatch/sending").status_code, 401)
+        self.assertEqual(self.client.get("/internal/dispatch/sending", headers=HEADERS).json(), {"paused": False})
+        self.stop()
+        self.assertEqual(self.client.get("/internal/dispatch/sending", headers=HEADERS).json(), {"paused": True})
+
+    def test_tick_hands_over_no_followups_or_confirmations_when_their_switch_is_off(self):
+        from app import booking_confirmations, customer_followups
+        app.state.read_only = False
+        with patch.object(dispatch, "OWNER_PHONE", OWNER), \
+                patch.object(customer_followups, "enabled", return_value=True), \
+                patch.object(customer_followups, "due", return_value=[{"key": "f"}]) as followups, \
+                patch.object(booking_confirmations, "due", return_value=[{"key": "b"}]) as booked:
+            off = self.client.post("/internal/dispatch/tick?followups=false&confirmations=false", headers=HEADERS).json()
+            followups.assert_not_called()
+            booked.assert_not_called()
+            on = self.client.post("/internal/dispatch/tick", headers=HEADERS).json()
+        self.assertEqual((off["customerFollowups"], off["bookingConfirmations"]), ([], []))
+        self.assertEqual((on["customerFollowups"], on["bookingConfirmations"]), ([{"key": "f"}], [{"key": "b"}]))
+
+    def test_owner_is_matched_on_the_whole_number(self):
+        with patch.object(dispatch, "OWNER_PHONE", OWNER):
+            for phone in (OWNER, "6025550199", "(602) 555-0199", "16025550199"):
+                self.assertTrue(dispatch._is_owner(phone), phone)
+            for phone in ("+446025550199", "+526025550199", "+16025550198", ""):
+                self.assertFalse(dispatch._is_owner(phone), phone)
+        with patch.object(dispatch, "OWNER_PHONE", ""):
+            self.assertFalse(dispatch._is_owner(""))
+        with patch.object(dispatch, "OWNER_PHONE", OWNER):
+            foreign = self.client.post(INTAKE, headers=HEADERS, json={"conversationId": "CNf", "messageId": "f1",
+                                                                       "phone": "+446025550199", "body": "STOP ALL"}).json()
+            self.assertNotIn("owner", foreign)
+        with self.Session() as db:
+            self.assertFalse(dispatch.is_paused(db))  # a look-alike number can't stop the shop's texts
+
+    def test_a_repeat_delivery_of_the_owners_text_is_still_his(self):
+        with patch.object(dispatch, "OWNER_PHONE", OWNER):
+            self.owner_text("o1", "what's open?")
+            again = self.owner_text("o1", "what's open?")
+        self.assertEqual((again["duplicate"], again["owner"]), (True, True))
+
+    def test_owner_texts_never_count_as_a_customer_yes(self):
+        from app import config, text_approval
+        with self.Session() as db:
+            db.add(Customer(id=77, first_name="Jae", last_name="Shop", phone="602-555-0199"))
+            db.commit()
+        seen = []
+        with patch.object(config, "OWNER_PHONE", OWNER), \
+                patch.object(text_approval, "handle_inbound", side_effect=lambda db, customer, comm: seen.append(customer.id)):
+            for phone, ident in ((OWNER, "q1"), ("+16025550100", "q2")):
+                response = self.client.post("/internal/messaging/communications", headers=HEADERS,
+                                            json={"phone": phone, "direction": "inbound", "body": "YES", "externalId": ident})
+                self.assertTrue(response.json()["logged"])
+        self.assertEqual(seen, [1])  # only the customer's YES is read as an approval
+
     def test_dashboard_switch_works_while_read_only(self):
         app.state.read_only = True
         with self.login:

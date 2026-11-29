@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
+{% block title %}Notifications{% if items %} ({{ items|length }}){% endif %} — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "mail/_style.html" %}
+<style>
+  .nt-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--imp-line); }
+  .nt-row:first-child { border-top: 0; }
+  .nt-ico { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; background: var(--imp-surface-2); color: var(--imp-muted); }
+  .nt-ico.red { background: var(--imp-danger-tint); color: var(--imp-danger); }
+  .nt-ico.amber, .nt-ico.gold { background: var(--imp-gold-tint); color: var(--imp-gold); }
+  .nt-ico.purple { background: rgba(140, 92, 210, .18); color: #C7A8F2; }
+  .nt-main { min-width: 0; text-decoration: none; color: inherit; display: block; }
+  .nt-kind { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--imp-muted); }
+  .nt-title { font-weight: 700; color: var(--imp-ink); overflow-wrap: anywhere; }
+  .nt-detail { font-size: 13.5px; color: var(--imp-muted); overflow-wrap: anywhere; }
+  .nt-clear { margin: 0; }
+  .nt-clear button { min-height: 36px; padding: 0 12px; border-radius: 999px; background: none; border: 1px solid var(--imp-line); color: var(--imp-muted); font: 600 12.5px var(--imp-sans, sans-serif); cursor: pointer; }
+  .nt-clear button:hover { color: var(--imp-gold); border-color: var(--imp-gold-dark); }
+  @media (max-width: 600px) { .nt-row { padding: 12px; gap: 0 10px; } }
+</style>
+<div class="page-body ml-shell">
+  <header class="ml-top ml-hero">
+    <div class="ml-top-title">
+      <div class="ml-kicker">Imperial · Alerts</div>
+      <h1 class="imp-shimmer">Notifications</h1>
+      <div class="ml-sub"><span>{% if items %}<b class="ml-unread">{{ items|length }} new</b>{% else %}You're all caught up{% endif %}{% if hidden %} · {{ hidden }} cleared{% endif %}</span></div>
+    </div>
+    <div class="ml-btns">
+      {% if items and not read_only %}<form method="post" action="/notifications/clear-all"><button class="btn-secondary" type="submit">{{ ic.i('check', 16) }} Clear all</button></form>{% endif %}
+      {% if hidden and not read_only %}<form method="post" action="/notifications/restore"><button class="btn-secondary" type="submit">Show cleared</button></form>{% endif %}
+    </div>
+  </header>
+
+  <div class="ml-list">
+    {% for n in items %}
+    <div class="nt-row" id="n-{{ n.key }}">
+      <span class="nt-ico {{ n.tone }}">{{ ic.i({'System': 'alert', 'Texting': 'alert', 'Review': 'star', 'Question': 'pen', 'Job': 'wrench'}.get(n.kind, 'dot'), 18) }}</span>
+      <a class="nt-main" href="{{ n.link }}">
+        <span class="nt-kind">{{ n.kind }}</span>
+        <span class="nt-title" style="display:block;">{{ n.title }}</span>
+        <span class="nt-detail" style="display:block;">{{ n.detail }}</span>
+      </a>
+      {% if not read_only %}<form class="nt-clear" method="post" action="/notifications/clear"><input type="hidden" name="key" value="{{ n.key }}"><button type="submit" aria-label="Clear: {{ n.title }}">Clear</button></form>{% endif %}
+    </div>
+    {% else %}
+    <div class="ml-empty">{{ ic.i('check', 34) }}<span>Nothing needs you right now.</span></div>
+    {% endfor %}
+  </div>
+  <p class="ml-muted" style="font-size:12.5px; margin:10px 2px 0;">Clearing hides an alert until it changes. Fixing the problem is what makes it go away for good.</p>
+</div>
+{% endblock %}
