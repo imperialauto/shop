@@ -10,14 +10,17 @@ from app.config import SECRET_KEY
 from app.database import get_db, init_db
 from app.models import User
 from app.auth import hash_password, verify_password, login_user, logout_user, get_current_user, after_login, REMEMBER_DAYS, wants_remember
-from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, webhooks, estimate_gen, sign, internal_messaging, alert_center, appointments, my_day, business_settings_page, dispatch, imperial_tasks, dev_work, live, finance, owner_estimates, owner_setup, public_site, staff
+from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, webhooks, estimate_gen, sign, internal_messaging, alert_center, appointments, my_day, business_settings_page, dispatch, imperial_tasks, dev_work, live, finance, owner_estimates, owner_setup, public_site, staff, messages_page, notifications_page
 from app.routes import account_security, local_node, security_center, ro_evidence, ask, agent_api, shop_board
 from app.routes import tags as tag_routes
 import app.assist_model  # noqa: F401  registers Ask Imperial tables
 from app.routes import changes as change_routes
 from app.routes import owner_questions_page
+from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import mail as mail_routes
+from app.routes import costs as cost_routes
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_scheduler
 
@@ -33,6 +36,10 @@ import hashlib
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
+
+from app import shop_supplies  # noqa: E402
+
+shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
@@ -69,8 +76,10 @@ app.include_router(local_node.worker_router, prefix="/internal/local-node", tags
 app.include_router(ask.worker_router, prefix="/internal/local-node", tags=["internal"])
 app.include_router(ask.router, tags=["ask"])
 app.include_router(invoices.router, prefix="/invoices", tags=["invoices"])
+app.include_router(cost_routes.router, prefix="/finance/costs", tags=["finance"])
 app.include_router(owner_estimates.router, prefix="/finance", tags=["finance"])
 app.include_router(finance.router, prefix="/finance", tags=["finance"])
+app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
@@ -82,12 +91,15 @@ app.include_router(alert_center.router, tags=["alerts"])
 app.include_router(my_day.router, tags=["my_day"])
 app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
+app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(shop_board.router, tags=["shop_board"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
+app.include_router(messages_page.router, tags=["messages"])
+app.include_router(notifications_page.router, tags=["notifications"])
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
 # Internal service-to-service API for the standalone messaging module (see
 # app/routes/internal_messaging.py) — gated by INTERNAL_API_KEY, not a user

@@ -48,16 +48,17 @@ class OwnerQuestionTests(_Flow):
         self.assertEqual(made["question"]["status"], "waiting_on_owner")
 
         owner = self.sign_in()
-        home = owner.get("/dashboard")
-        self.assertEqual(home.status_code, 200)
-        self.assertIn("Questions for you", home.text)
-        self.assertIn("$300-now offer", home.text)
-        self.assertIn('value="Not yet"', home.text)
+        self.assertEqual(owner.get("/dashboard").status_code, 200)
+        bell = owner.get("/notifications")  # questions sit behind the bell, not in the middle of Home
+        self.assertEqual(bell.status_code, 200)
+        self.assertIn("$300-now offer", bell.text)
+        self.assertIn('href="/questions"', bell.text)
+        self.assertIn('value="Not yet"', owner.get("/questions").text)
 
         tapped = owner.post(f"/questions/{qid}", data={"answer": "Yes", "back": "/dashboard"})
         self.assertEqual(tapped.status_code, 303)
         self.assertTrue(tapped.headers["location"].startswith("/dashboard?saved="))
-        self.assertNotIn("$300-now offer", owner.get("/dashboard").text)  # answered: off Home
+        self.assertNotIn("$300-now offer", owner.get("/notifications").text)  # answered: off the bell
 
         out, _ = self.tool("list_owner_questions")
         self.assertEqual(out["waiting_on_owner"], [])
@@ -84,8 +85,8 @@ class OwnerQuestionTests(_Flow):
         second = self.ask("Should I book the Prius Tuesday at 2?")["question"]["question_id"]
         out, _ = self.tool("list_owner_questions")
         self.assertEqual([q["question_id"] for q in out["waiting_on_owner"]], [first, second])
-        home = self.sign_in().get("/dashboard").text
-        self.assertIn("2 · See all", home)
+        bell = self.sign_in().get("/notifications").text
+        self.assertLess(bell.index("AutoZone order"), bell.index("Prius Tuesday"))
 
     def test_same_question_twice_is_one_and_a_new_one_replaces_the_old(self):
         a = self.ask(task_key="t1")
@@ -112,6 +113,7 @@ class OwnerQuestionTests(_Flow):
         self.assertEqual(self.sign_in().post(f"/questions/{qid}", data={"answer": "  "}).status_code, 422)
         self.assertEqual(self.sign_in().post("/questions/9999", data={"answer": "Yes"}).status_code, 404)
         self.assertNotIn("Questions for you", self.sign_in("office").get("/dashboard").text)
+        self.assertNotIn("$300-now offer", self.sign_in("office").get("/notifications").text)
 
     def test_bad_input_is_refused(self):
         out, error = self.tool("ask_owner_question", question="Pick one", options=["A", "B", "C", "D", "E"])

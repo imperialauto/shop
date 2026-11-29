@@ -43,35 +43,37 @@ def _load(request: Request, db: Session, ro_id: int, part_id: int | None, *, off
 @router.post("/{ro_id}/parts/add")
 def add_part(request: Request, ro_id: int, db: Session = Depends(get_db),
              description: str = Form(""), part_number: str = Form(""), supplier: str = Form(""),
-             quantity: str = Form("1"), cost: str = Form(""), eta: str = Form("")):
+             quantity: str = Form("1"), cost: str = Form(""), eta: str = Form(""), picture: str = Form("")):
     user, ro, _ = _load(request, db, ro_id, None, office=True)
     if user is None:
         return RedirectResponse("/login", status_code=302)
     try:
-        parts_tracking.add_part(db, ro, description=description, part_number=part_number, supplier=supplier,
-                                quantity=quantity, cost=cost, eta=eta)
+        part = parts_tracking.add_part(db, ro, description=description, part_number=part_number,
+                                       supplier=supplier, quantity=quantity, cost=cost, eta=eta, picture=picture)
     except ValueError as exc:
         db.rollback()
         return _back(ro_id, error=str(exc))
     db.commit()
-    return _back(ro_id, "added")
+    return _back(ro_id, "nopic" if parts_tracking.missing_picture(part) else "added")
 
 
 @router.post("/{ro_id}/parts/{part_id}/edit")
 def edit_part(request: Request, ro_id: int, part_id: int, db: Session = Depends(get_db),
               description: str = Form(""), part_number: str = Form(""), supplier: str = Form(""),
-              quantity: str = Form("1"), cost: str | None = Form(None), eta: str = Form("")):
+              quantity: str = Form("1"), cost: str | None = Form(None), eta: str = Form(""),
+              picture: str = Form(""), picture_shown: str = Form("")):
     user, ro, part = _load(request, db, ro_id, part_id, office=True)
     if user is None:
         return RedirectResponse("/login", status_code=302)
     try:
         parts_tracking.edit_part(db, part, description=description, part_number=part_number, supplier=supplier,
-                                 quantity=quantity, cost=cost, eta=eta)
+                                 quantity=quantity, cost=cost, eta=eta,
+                                 picture=picture if picture_shown else None)
     except ValueError as exc:
         db.rollback()
         return _back(ro_id, error=str(exc))
     db.commit()
-    return _back(ro_id, "saved")
+    return _back(ro_id, "nopic" if picture_shown and picture.strip() and parts_tracking.missing_picture(part) else "saved")
 
 
 @router.post("/{ro_id}/parts/{part_id}/arrived")

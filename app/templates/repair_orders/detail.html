@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_part_thumb.html" import part_thumb %}
 {% block title %}RO #{{ ro.id }} — Imperial Auto Care{% endblock %}
 {% block content %}
 
@@ -58,7 +59,7 @@
 
 <div class="flex items-start justify-between mb-4">
   <div>
-    <h1 class="text-2xl font-bold text-yellow-400">RO #{{ ro.id }}</h1>
+    <h1 class="text-2xl font-bold text-yellow-400">RO #{{ ro.id }}{% if job_stage %} <span id="job-stage" class="badge-status bg-gray-700 text-gray-200 align-middle text-sm font-semibold">{{ job_stage }}</span>{% endif %}</h1>
     <p class="text-sm mt-0.5"><span class="text-stone-400">Parts PO</span> <span class="font-mono text-gold-300 select-all" id="job-po">{{ ro.po_number }}</span>
       <button type="button" class="text-xs text-stone-400 underline" style="min-height:32px" onclick="navigator.clipboard && navigator.clipboard.writeText('{{ ro.po_number }}').then(function(){ this.textContent = 'Copied'; }.bind(this))">Copy</button>
       {% if request.query_params.get('po_found') %}<span class="text-xs text-green-400" role="status">Found by PO</span>{% endif %}</p>
@@ -72,6 +73,13 @@
         {% endfor %}
       </select>
     </form>
+    {% if deposit_override_ok %}
+    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit"
+          onsubmit="return confirm('No deposit is recorded on this job. Order parts anyway?')">
+      <input type="hidden" name="status" value="waiting_parts"><input type="hidden" name="deposit_override" value="1">
+      <button type="submit" class="btn-secondary" title="Parts ordered is locked until a deposit is recorded">Parts ordered, no deposit</button>
+    </form>
+    {% endif %}
     <a href="/appointments/calendar?ro={{ ro.id }}" class="btn-secondary">Schedule</a>
     {% if open_invoice %}
     <a href="/invoices/{{ open_invoice.id }}" class="btn-primary">View Invoice</a>
@@ -234,11 +242,15 @@
     {% if progress.total %}<span class="ml-2 normal-case {{ 'text-green-400' if progress.all_done else 'text-stone-300' }}" id="work-progress">{{ progress.done }} of {{ progress.total }} done{% if progress.all_done %} · all work done. Set the job status when it's ready{% endif %}</span>{% endif %}
   </h3>
   {% set qp = request.query_params %}
+  {% if qp.get('invoice_error') == 'unsent' %}<p class="text-sm text-amber-300 mb-2" role="alert">No invoice was made: lines added after the estimate went out haven't been approved by the customer. Send them for approval, record their yes, or remove them.</p>
+  {% elif qp.get('invoice_error') == 'two_options' %}<p class="text-sm text-amber-300 mb-2" role="alert">No invoice was made: two options are approved. Decline the option the customer didn't pick first.</p>{% endif %}
   {% if qp.get('line_error') == 'amount' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the quantity has to be more than 0, and only a misc line can have a negative price. For money off, pick Discount and type the amount off.</p>
   {% elif qp.get('line_error') == 'discount_too_big' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the discounts would be more than the job's charges.</p>
   {% elif qp.get('line_error') == 'description' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: give the line a description.</p>
   {% elif qp.get('line_error') == 'invoiced' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: this job's invoice was already sent, signed or paid. Void it and create a new one to add charges.</p>
   {% elif qp.get('line_added') == 'invoice' %}<p class="text-sm text-green-400 mb-2" role="status">Line added, and the draft invoice total was updated to match.</p>{% endif %}
+  {% if qp.get('pic') == 'none' %}<p class="text-sm text-amber-300 mb-2" role="status">Saved the part link, but no picture could be read from that page. Paste a picture link instead (right-click or long-press the part's photo, then copy the image address).</p>
+  {% elif qp.get('pic') == 'bad' %}<p class="text-sm text-amber-300 mb-2" role="alert">The line saved, but the part link wasn't used: it has to be a full link starting with https://.</p>{% endif %}
   {% if qp.get('line_removed') %}<p class="text-sm text-green-400 mb-2" role="status">Line removed. Nothing was sent to the customer.</p>{% endif %}
   {% if ro.line_items %}
   <table class="mb-4">
@@ -254,9 +266,9 @@
       </tr>
     </thead>
     <tbody>
-      {% for li in ro.line_items %}
+      {% for li in ro.line_items %}{% set pic = part_pics.get(li.id) if li.item_type == 'part' else None %}
       <tr>
-        <td>{{ li.description }}{% if li.approval == 'pending' %} <span class="text-yellow-400 text-xs">Waiting on customer</span>{% elif li.approval == 'approved' %} <span class="text-green-400 text-xs">{% if li.approval_source == 'in_person' %}Approved in person{% elif li.approval_source == 'phone' %}Approved by phone{% elif li.approval_source == 'text' %}Approved by text{% else %}Approved{% endif %}{% if li.approval_recorded_by %} · recorded by {{ li.approval_recorded_by }}{% endif %}</span>{% elif li.approval == 'declined' %} <span class="text-red-400 text-xs">Declined, not billed</span>{% endif %}{% if li.id in changes.changed_ids %}{% for c in changes.changed if c.line.id == li.id %} <span class="text-amber-300 text-xs">Changed, was {{ c.was.total|money }} ({{ c.was_label }})</span>{% endfor %}{% elif li.id in changes.new_ids %} <span class="text-amber-300 text-xs">New since they answered</span>{% endif %}</td>
+        <td>{% if pic %}<div style="display:flex;gap:8px;align-items:flex-start;min-width:0">{{ part_thumb(pic, li.description) }}<div style="min-width:0">{% endif %}{{ li.description }}{% if li.approval == 'pending' %} <span class="text-yellow-400 text-xs">Waiting on customer</span>{% elif li.approval == 'approved' %} <span class="text-green-400 text-xs">{% if li.approval_source == 'in_person' %}Approved in person{% elif li.approval_source == 'phone' %}Approved by phone{% elif li.approval_source == 'text' %}Approved by text{% else %}Approved{% endif %}{% if li.approval_recorded_by %} · recorded by {{ li.approval_recorded_by }}{% endif %}</span>{% elif li.approval == 'declined' %} <span class="text-red-400 text-xs">Declined, not billed</span>{% endif %}{% if li.id in changes.changed_ids %}{% for c in changes.changed if c.line.id == li.id %} <span class="text-amber-300 text-xs">Changed, was {{ c.was.total|money }} ({{ c.was_label }})</span>{% endfor %}{% elif li.id in changes.new_ids %} <span class="text-amber-300 text-xs">New since they answered</span>{% endif %}{% if pic %}</div></div>{% endif %}</td>
         <td class="text-stone-400">{{ li.item_type }}</td>
         <td class="text-right text-stone-400">{{ li.quantity }}</td>
         <td class="text-right text-stone-400">{{ li.unit_price|money }}</td>
@@ -403,6 +415,7 @@
         {% else %}${{ "%.2f"|format(deposits.paid) }} paid, ${{ "%.2f"|format(deposits.short) }} short of 50%.{% endif %}
       </span>
       {% endif %}
+      {% if deposits.overpaid > 0 %}<span class="text-sm text-amber-300 font-semibold" role="alert">${{ "%.2f"|format(deposits.overpaid) }} more than the job now comes to. Refund it to the customer.</span>{% endif %}
     </div>
     {% set dep_msg = request.query_params.get('deposit', '') %}
     {% if dep_msg == 'recorded' %}<p class="text-sm text-green-400 mt-2">Deposit recorded. Nothing was sent to the customer.</p>
@@ -444,7 +457,7 @@
     </div>
     <div>
       <label class="form-label">Type</label>
-      <select name="item_type" class="form-select">
+      <select name="item_type" id="li-type" class="form-select">
         <option value="labor">Labor</option>
         <option value="part">Part</option>
         <option value="sublet">Sublet</option>
@@ -460,16 +473,30 @@
       <label class="form-label">Unit Price</label>
       <input type="number" name="unit_price" step="0.01" value="0" class="form-input" />
     </div>
+    <div class="col-span-5" id="li-part-link-wrap">
+      <label class="form-label" for="li-part-link">Part picture or product link <span class="text-stone-500">(parts, optional, shop only)</span></label>
+      <input type="url" name="part_link" id="li-part-link" class="form-input" maxlength="2000" inputmode="url" autocomplete="off"
+             placeholder="Paste the supplier's product page or a picture link" style="min-height:44px" />
+    </div>
+    <script>
+      (function () {
+        var type = document.getElementById('li-type'), wrap = document.getElementById('li-part-link-wrap');
+        if (!type || !wrap) return;
+        function show() { wrap.hidden = type.value !== 'part'; }
+        type.addEventListener('change', show);
+        show();
+      })();
+    </script>
     <div class="col-span-5 flex gap-2 items-center flex-wrap">
       <button type="submit" class="btn-secondary text-xs">+ Add Line Item</button>
       <!-- AutoZone Pro Quick Lookup -->
-      <button type="button" id="azpro-btn"
-        onclick="(function(){
+      <button type="button" id="azpro-btn" data-veh="{{ ro.vehicle.label if ro.vehicle else '' }}"
+        onclick="(function(btn){
           var desc = document.getElementById('li-description').value.trim();
-          var veh = '{{ ro.vehicle.label }}';
+          var veh = btn.dataset.veh || '';
           var q = encodeURIComponent((veh + (desc ? ' ' + desc : '')).trim());
-          window.open('https://www.autozonepro.com/catalog/parts/search?searchTerm=' + q, '_blank');
-        })()"
+          window.open('https://www.autozonepro.com/catalog/parts/search?searchTerm=' + q, '_blank', 'noopener');
+        })(this)"
         style="background:#e60012; color:var(--imp-ink); border:none; border-radius:6px; padding:6px 12px; font-size:11.5px; font-weight:600; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:5px;">
         <span>🔴</span> AutoZone Pro
       </button>
@@ -524,9 +551,9 @@
         {% if user.role in ('owner', 'admin') %}<th class="text-right">Our cost (private)</th>{% endif %}
       </tr></thead>
       <tbody>
-        {% for part in sourced_parts %}
+        {% for part in sourced_parts %}{% set pic = sourced_pics.get(part.id) %}
         <tr>
-          <td>{{ part.description or 'Part awaiting verification' }}</td>
+          <td>{% if pic %}<div style="display:flex;gap:8px;align-items:center;min-width:0">{{ part_thumb(pic, part.description or 'Part') }}<div style="min-width:0">{% endif %}{{ part.description or 'Part awaiting verification' }}{% if pic %}</div></div>{% endif %}</td>
           <td>{{ part.status|replace('_', ' ')|title }}</td>
           {% if user.role in ('owner', 'admin') %}
           <td class="text-right" title="Supplier cost; never a retail quote">

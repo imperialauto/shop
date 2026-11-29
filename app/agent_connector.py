@@ -43,7 +43,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLS
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app import agent_keys, board_agent, change_review, question_agent, shop_board, website_alerts
+from app import agent_keys, board_agent, change_review, question_agent, shop_board, suggestion_agent, website_alerts
 from app.auth import get_current_user
 from app.config import SECRET_KEY
 from app.database import get_db
@@ -338,6 +338,10 @@ class _LineRemove(BaseModel):
     line_id: int = Field(gt=0, description="The line's id from get_job.")
 
 
+class _LineApproval(agent_api.LineApprovalIn):
+    job_id: int = Field(gt=0)
+
+
 class _Deposit(agent_api.DepositIn):
     job_id: int = Field(gt=0)
 
@@ -460,7 +464,9 @@ TOOLS = {
                  agent_api.JobIn, lambda db, key, a: agent_api.open_job(a, db, key), False),
     "add_estimate_lines": ("estimates:write", "Add draft lines to an open job that has no invoice. For money off, send a line with "
                            "item_type discount and unit_price as the positive amount off (75 for $75 off); it shows as "
-                           "a discount on the approval page and invoice. Nothing is sent to the customer.", _Lines,
+                           "a discount on the approval page and invoice. A part line can carry image_url (a picture of the part) "
+                           "or part_link (the supplier product page), so the shop sees what it is adding and picking "
+                           "up; customers never see it. Nothing is sent to the customer.", _Lines,
                            lambda db, key, a: agent_api.add_lines(a.job_id, a.lines, db, key), False),
     "set_job_status": ("estimates:write", "Move a job (repair order) to another column on the job board: "
                        + ", ".join(agent_api.AGENT_STATUSES) + ". Same checks as the job page, so In Progress and "
@@ -485,6 +491,14 @@ TOOLS = {
                              "removed until they next answer. Totals come back recalculated and the removal is logged "
                              "on the job. Nothing is sent to anyone.", _LineRemove,
                              lambda db, key, a: agent_api.remove_line(a.job_id, a.line_id, db, key), False),
+    "set_line_approval": ("estimates:write", "Only when the owner says so: record the customer's answer on estimate "
+                          "lines: approved, declined, or waiting (back to waiting on them). source is how the customer "
+                          "told the owner (in_person or phone). Same limits as the job page: not on a finished, picked-up "
+                          "or closed job, not while it has an invoice, and not on discount lines or lines marked done. "
+                          "Declined lines drop out of the totals and the deposit. Logged on the job as recorded by the "
+                          "assistant on the owner's word. Nothing is sent to anyone.", _LineApproval,
+                          lambda db, key, a: agent_api.set_line_approval(a.job_id, agent_api.LineApprovalIn(
+                              line_ids=a.line_ids, decision=a.decision, source=a.source, note=a.note), db, key), False),
     "close_out_job": ("estimates:write", "Only when the owner says a job is done: record the customer's in-person "
                       "or phone approval of the listed lines, mark the work done, and move the job to Complete, or "
                       "Picked up when picked_up is true. Unlisted lines that were never agreed are marked not agreed "
@@ -544,6 +558,21 @@ TOOLS = {
                                 "happened, or he answered it somewhere else). By question_id or task_key.",
                                 question_agent.QuestionWithdraw,
                                 lambda db, key, a: question_agent.withdraw(db, key, a), False),
+    "add_suggestion": ("board", "Put an improvement idea on the owner's Suggestions page for him to Approve or "
+                       "Pass: a dashboard or website fix, an automation, a cost cut, an iPhone shortcut. Use it every "
+                       "time you think of something that would help and isn't already being built, instead of "
+                       "leaving it in a chat. One idea per call, specific. An idea already on the list, or one he "
+                       "passed on, isn't added again. Nothing is sent to anyone and nothing changes until he "
+                       "approves it.", suggestion_agent.SuggestionAdd,
+                       lambda db, key, a: suggestion_agent.add(db, key, a), False),
+    "list_suggestions": ("board", "The owner's Suggestions list: ideas he approved that are waiting for you to "
+                         "build, ones being built, ones still waiting on him, and the titles he passed on (don't "
+                         "suggest those again). Read only.", suggestion_agent.SuggestionList,
+                         lambda db, key, a: suggestion_agent.list_suggestions(db, a), True),
+    "update_suggestion": ("board", "Mark an approved suggestion building (you started it) or built (done; his usual "
+                          "okay still decides if it goes live), or withdraw one still waiting on him that no longer "
+                          "makes sense. You can't approve or pass one for him.", suggestion_agent.SuggestionUpdate,
+                          lambda db, key, a: suggestion_agent.update(db, key, a), False),
     "list_board_timers": ("board", "Countdown timers showing on the shop TV, soonest first, with time left; one that "
                           "ran out shows as time up for a while.", _Empty,
                           lambda db, key, a: board_agent.list_timers(db), True),

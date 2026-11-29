@@ -41,7 +41,8 @@ class DiagCreditTests(unittest.TestCase):
             ro = RepairOrder(customer_id=1, vehicle_id=1, status=status)
             db.add(ro)
             db.flush()
-            db.add(LineItem(repair_order_id=ro.id, description="Diagnostic", item_type="labor", unit_price=150))
+            db.add(LineItem(repair_order_id=ro.id, description="Diagnostic", item_type="labor", unit_price=150,
+                            approval="approved"))  # the diagnostic was agreed and paid
             if extra:
                 db.add(LineItem(repair_order_id=ro.id, **extra))
             inv = Invoice(repair_order_id=ro.id, total=150, status="paid")
@@ -72,7 +73,7 @@ class DiagCreditTests(unittest.TestCase):
         self.assertIsNone(self.run_once(NOW + timedelta(days=1)))
 
     def test_repair_done_on_the_same_job_is_skipped(self):
-        self.job(extra=dict(description="Front brake pads", item_type="labor", unit_price=150))
+        self.job(extra=dict(description="Front brake pads", item_type="labor", unit_price=150, approval="approved"))
         self.assertIsNone(self.run_once())
 
     def test_too_soon_too_old_or_not_finished(self):

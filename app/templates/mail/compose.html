@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
+{% block title %}New email — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "mail/_style.html" %}
+<div class="page-body ml-shell" style="max-width:820px;">
+  <header class="ml-top">
+    <a href="/mail" class="ml-crumb">{{ ic.i('back') }}Email</a>
+  </header>
+  <h1 class="ml-subject">New email</h1>
+  {% if error %}<p class="ml-err" role="alert">{{ ic.i('alert') }}<span>{{ error }}</span></p>{% endif %}
+  <form class="ml-composer" method="post" action="/mail/compose" enctype="multipart/form-data" data-send-form>
+    <input type="hidden" name="send_key" value="{{ send_key }}">
+    {% if customer %}<input type="hidden" name="customer_id" value="{{ customer.id }}">
+    <div class="ml-field"><label>For</label><div class="ml-fixed"><a href="/customers/{{ customer.id }}" style="color:var(--imp-gold); text-decoration:none; font-weight:700;">{{ customer.first_name }} {{ customer.last_name }}</a></div></div>
+    {% endif %}
+    <div class="ml-field"><label>From</label><div class="ml-fixed" style="color:var(--imp-muted);">{{ acct.address }}</div></div>
+    <div class="ml-field"><label for="to">To</label><input class="form-input" id="to" name="to" value="{{ to }}" autocomplete="off" inputmode="email" required placeholder="name@example.com"></div>
+    <details class="ml-cc" {% if cc %}open{% endif %}><summary>+ Add Cc</summary>
+      <div class="ml-field"><label for="cc">Cc</label><input class="form-input" id="cc" name="cc" value="{{ cc }}" autocomplete="off" inputmode="email"></div>
+    </details>
+    <div class="ml-field"><label for="subject">Subject</label><input class="form-input" id="subject" name="subject" value="{{ subject }}" required maxlength="300"></div>
+    <div class="ml-compose-body">
+      <div class="ml-starters" role="group" aria-label="Quick starts">
+        {% for label, text in starters %}<button type="button" class="qchip" data-starter="{{ text }}">{{ label }}</button>{% endfor %}
+      </div>
+      <label for="body" class="sr-only">Message</label>
+      <textarea class="ml-text" id="body" name="body" placeholder="Write your email…" required>{{ body }}</textarea>
+    </div>
+    <div class="ml-compose-foot">
+      <label class="ml-toggle"><input type="checkbox" name="sign" value="1" checked> Add my signature</label>
+      <label class="ml-attach">{{ ic.i('clip', 16) }}<span>Attach</span><input id="files" type="file" name="files" multiple data-attach></label>
+      <span class="ml-attach-names" data-attach-names></span>
+      <div class="ml-send">
+        <span class="ml-hint">Nothing goes out until you press Send.</span>
+        <button class="btn-primary" data-send>{{ ic.i('send', 16) }}Send</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% include "mail/_compose_js.html" %}
+{% endblock %}
