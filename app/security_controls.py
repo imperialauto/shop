@@ -144,7 +144,7 @@ CONTROLS: tuple[Control, ...] = (
     # Website content
     Control("hidden_services", "Website content", "Services hidden from the website",
             "One per line, using the service's short name. Hidden services disappear from menus, pages and the sitemap.",
-            "list", ("nvzn-customs", "rentals")),
+            "list", ("rentals",)),
     Control("review_done", "Review", "Review items marked done", "Set by the review checklist.", "list", ()),
 )
 
