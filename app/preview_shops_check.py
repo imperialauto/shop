@@ -83,11 +83,16 @@ def run(base: str):
         assert "Test Mobile Mechanic" in client.get("/site/").text
 
     def imperial():
-        assert client.get("/s/imperial").status_code == 303
+        back = client.get("/s/imperial")
+        assert back.status_code == 303, f"/s/imperial {back.status_code}"
         home = client.get("/site/")
-        assert home.status_code == 200 and "Suite 508" in home.text and name not in home.text
+        assert home.status_code == 200, f"home {home.status_code}"
+        assert "Suite 508" in home.text, "home has no Suite 508"
+        assert name not in home.text, "home still shows the made-up shop"
         book = client.get("/site/book?service=brake-pads-rotors")
-        assert book.status_code == 200 and "Arizona time" in book.text
+        assert book.status_code == 200, f"book {book.status_code} {book.headers.get('location')}"
+        label = re.search(r"Times are ([A-Za-z ]+)\.", book.text)
+        assert "Arizona time" in book.text, f"book label {label.group(1) if label else 'none'}"
 
     for label, action in (("access code", gate), ("sign-up page", signup_page), ("sign-up", signup),
                           ("brake prices and terms", setup), ("shop's own site", shop_site),
