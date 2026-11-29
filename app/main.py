@@ -34,6 +34,10 @@ import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
 
+from app import shop_supplies  # noqa: E402
+
+shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
+
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
 SESSION_DAYS = REMEMBER_DAYS
