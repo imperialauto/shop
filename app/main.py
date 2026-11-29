@@ -803,6 +803,14 @@ def _next_visit(db: Session, ro):
             .order_by(Appointment.starts_at).first())
 
 
+def _status_photos(db, ro_id: int) -> dict:
+    """The checklist, the photos that sit next to its items, and the job's other photos."""
+    inspection = ro_evidence.inspection_for(db, ro_id)
+    area_files, shared_files = ro_evidence.photos_by_area(
+        ro_evidence.attachments_for(db, ro_id, customer_only=True), inspection)
+    return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
+
+
 @app.get("/status/{token}", response_class=HTMLResponse)
 def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     from app.routes.live import phoenix_label
@@ -815,8 +823,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
-        "shared_files": ro_evidence.attachments_for(db, ro.id, customer_only=True),
-        "inspection": ro_evidence.inspection_for(db, ro.id),
+        **_status_photos(db, ro.id),
         "measure": inspection_measurements,
     }, headers=PRIVATE_PAGE)
 

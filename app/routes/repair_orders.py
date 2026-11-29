@@ -231,6 +231,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
+        "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
         "measure": inspection_measurements,
         "can_text_link": user.role in SENDERS,
