@@ -72,5 +72,24 @@ class PreviewOpenAccess(unittest.TestCase):
             self.assertEqual(self.client.post("/preview-signin", data={"user_id": "99"}).status_code, 404)
 
 
+class OpenSeed(unittest.TestCase):
+    def test_open_copy_seeds_without_a_password(self):
+        from app import preview_seed
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Session = sessionmaker(bind=engine)
+        env = {k: v for k, v in OPEN.items()}
+        with patch.dict(os.environ, env), patch.dict(os.environ, {"PREVIEW_OWNER_PASSWORD": ""}), \
+                patch.object(preview_seed, "SessionLocal", Session), patch.object(preview_seed, "engine", engine):
+            self.assertTrue(preview_seed.seed())
+            self.assertFalse(preview_seed.seed())  # already seeded; the random password is left alone
+        with Session() as db:
+            self.assertEqual(db.query(User).filter(User.username == "preview-owner").count(), 1)
+
+    def test_closed_preview_still_needs_its_password(self):
+        from app import preview_seed
+        with patch.dict(os.environ, {**PREVIEW, "PREVIEW_OWNER_PASSWORD": ""}):
+            self.assertFalse(preview_seed.seed())
+
+
 if __name__ == "__main__":
     unittest.main()

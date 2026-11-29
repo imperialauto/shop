@@ -9,7 +9,7 @@ from app.auth import hash_password
 from app.database import Base, SessionLocal, engine
 from app.dispatch_model import DispatchAudit  # noqa: F401
 from app.models import Customer, LineItem, RepairOrder, User, Vehicle
-from app.public_site import preview_mode
+from app.public_site import preview_mode, preview_open
 from app.security import UserMfa  # noqa: F401
 
 SLOT_HOURS = {5: (12, 14, 15), **{day: (11, 13, 15, 17) for day in range(5)}}
@@ -40,7 +40,9 @@ def add_missing_columns() -> list[str]:
 
 def seed() -> bool:
     password = os.getenv("PREVIEW_OWNER_PASSWORD", "")
-    if not preview_mode() or len(password) < 12:
+    if preview_open() and len(password) < 12:
+        password = ""  # an open test copy signs in with one tap; the owner gets a random password nobody sees
+    elif not preview_mode() or len(password) < 12:
         return False
     from app import business_settings, lead_model  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
@@ -48,10 +50,12 @@ def seed() -> bool:
     with SessionLocal() as db:
         owner = db.query(User).filter(User.username == "preview-owner").first()
         if owner is not None:  # lets a test password be replaced without rebuilding the data
-            owner.password_hash = hash_password(password)
-            db.commit()
+            if password:
+                owner.password_hash = hash_password(password)
+                db.commit()
             return False
-        db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
+        db.add(User(username="preview-owner", full_name="Preview Owner", role="owner",
+                    password_hash=hash_password(password or secrets.token_urlsafe(32))))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
             customer = Customer(first_name=first, last_name=last, phone=f"(602) 555-010{n}", email=f"{first.lower()}@example.com")
             db.add(customer)
