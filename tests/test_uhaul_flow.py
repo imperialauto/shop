@@ -474,6 +474,9 @@ class PhoneTimesTests(_Flow):
 
     def test_phone_page_is_owners_only_and_shows_the_link_once(self):
         self.assertEqual(self.owner.get("/uhaul/phone").status_code, 200)
+        self.assertIn('href="/uhaul/phone"', self.owner.get("/settings").text)
+        self.assertNotIn('href="/uhaul/phone"', self.owner.get("/uhaul").text)
+        self.assertNotIn('href="/uhaul/phone"', self.sign_in("tech").get("/settings").text)
         self.assertNotEqual(self.sign_in("tech").get("/uhaul/phone").status_code, 200)
         self.assertNotEqual(self.sign_in("tech").post("/uhaul/phone", data={"user_id": "3"}).status_code, 200)
         token = self._link()

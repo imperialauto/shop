@@ -680,7 +680,20 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **extra})
+        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_uhaul_phone(db, user), **extra})
+
+
+def _uhaul_phone(db: Session, user: User) -> dict:
+    """Owner-only Settings link to the U-Haul phone-times setup. It's a backup for a tech who forgets to tap
+    Leaving now, so it sits here rather than on the U-Haul page."""
+    if user.role != "owner":
+        return {}
+    from app import uhaul
+    try:
+        return {"uhaul_phone_on": uhaul.ready(db)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _calendar_feed(user: User) -> dict:
