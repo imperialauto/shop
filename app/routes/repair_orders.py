@@ -232,6 +232,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
         "area_slug": _evidence().area_slug,
+        "earlier_inspection": _inspection_followup().for_job(db, ro),
         "conditions": _evidence().CONDITIONS,
         "measure": inspection_measurements,
         "can_text_link": user.role in SENDERS,
@@ -252,6 +253,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
     })
+
+
+def _inspection_followup():
+    from app import inspection_followup
+
+    return inspection_followup
 
 
 def _receipts():
