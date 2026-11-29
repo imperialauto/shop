@@ -33,6 +33,7 @@ class FeaturesTogetherTests(test_job_flow.JobFlowTests):
             db.add(PartsOrder(id=1, repair_order_id=3, description="Oil pan gasket", status="ordered",
                               eta=date(2026, 12, 1)))
             db.commit()
+        self.deposit()
         self.assertIn(self.owner.post("/ro/3/parts/hold").status_code, (302, 303))
         self.assertEqual(self.job()[0], "waiting_parts")
         page = self.owner.get("/ro/3").text

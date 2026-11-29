@@ -115,7 +115,7 @@ class PickupTextTests(unittest.TestCase):
             self.assertEqual(db.query(DispatchOutbound).count(), 1)
 
     def test_other_statuses_send_nothing(self):
-        job = self.job()
+        job = self.job(paid=200.0)  # a deposit on file, which Parts ordered needs
         self.move(job, "waiting_parts")
         self.assertEqual(self.pickups(job), [])
 
