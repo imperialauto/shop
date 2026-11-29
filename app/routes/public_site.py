@@ -379,16 +379,19 @@ def form_values(form) -> dict:
 
 
 # ── Online booking ───────────────────────────────────────────────────────────
-def package_price(service, vehicle_class: str = "", axles: int = 1) -> float | None:
-    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price."""
+def package_price(service, vehicle_class: str = "", axles: int = 1, mobile: bool = False) -> float | None:
+    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price,
+    or their mobile price at the customer's location."""
     if service.tiers:
         tier = service.tier(vehicle_class)
         return None if tier is None else tier[2] * max(1, min(axles, 2))
+    if mobile and service.price is not None and service.mobile_price is not None:
+        return service.mobile_price
     return service.price
 
 
 def total_price(service, zone, vehicle_class: str = "", axles: int = 1) -> float | None:
-    price = package_price(service, vehicle_class, axles)
+    price = package_price(service, vehicle_class, axles, mobile=zone is not None)
     if price is None or (zone and zone.fee is None):
         return None
     return price + (zone.fee if zone else 0)
@@ -706,8 +709,9 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
         raise
-    shown = package_price(service, vehicle_class, axles)
-    price_text = service.price_label if not service.tiers else (
+    shown = package_price(service, vehicle_class, axles, mobile=zone is not None)
+    price_text = (f"${shown:,.2f}".removesuffix(".00") if zone and not service.tiers and shown is not None
+                  else service.price_label) if not service.tiers else (
         f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({VEHICLE_CLASSES[vehicle_class].lower()})".replace(".00", ""))
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",

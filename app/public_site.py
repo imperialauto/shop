@@ -170,11 +170,17 @@ class BookableService:
     # Vehicle-class starting prices for a package (e.g. brakes): {"sedan": 349, ...}. Never a final price.
     tiers: tuple = ()
     per: str = ""  # unit the price covers, e.g. "axle"
+    # Price when done at the customer's location, before the ZIP's mobile fee. None: same as the shop price.
+    mobile_price: float | None = None
 
     @property
     def price_label(self) -> str:
         if self.price is None:
             return "Price coming soon"
+        if self.price == 0 and self.price_type == "exact" and not self.per:
+            if self.mobile and self.mobile_price:
+                return f"Free at the shop, ${self.mobile_price:,.2f} at your location".replace(".00 ", " ")
+            return "Free"
         amount = f"${self.price:,.2f}".removesuffix(".00")
         label = f"From {amount}" if self.price_type == "starting" else amount
         return f"{label} per {self.per}" if self.per else label
@@ -230,6 +236,10 @@ def service_catalog() -> dict[str, dict]:
 # machine (A/C check, pre-purchase on a lift) stays at the shop, whatever the catalog says.
 MOBILE_OK_SERVICES = frozenset({"diagnostic", "brake-inspection", "brake-pads-rotors", "battery-charging"})
 
+# Owner, Nov 28 2026: the battery test is free at the shop; at the customer's location it is $37.50,
+# plus the ZIP's mobile fee. Used only while the shop price is $0; a catalog "mobile_price" overrides it.
+MOBILE_PRICE_DEFAULTS = {"battery-charging": 37.50}
+
 
 def _with_catalog(service: BookableService, entry: dict) -> BookableService:
     try:
@@ -239,6 +249,14 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
         return service
     if (price is not None and price < 0) or not 15 <= minutes <= 480:
         return service
+    try:
+        default = MOBILE_PRICE_DEFAULTS.get(service.slug) if price == 0 else None  # only while the shop visit is free
+        mobile_price = entry.get("mobile_price", default)
+        mobile_price = None if mobile_price is None else round(float(mobile_price), 2)
+    except (TypeError, ValueError):
+        mobile_price = None
+    if mobile_price is not None and not 0 <= mobile_price <= 100000:
+        mobile_price = None
     kind = "starting" if entry.get("price_type") == "starting" or service.tiers or entry.get("tiers") else "exact"
     tiers = ()
     if isinstance(entry.get("tiers"), dict):
@@ -249,7 +267,9 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
         if tiers and price is None:
             price = min(t[2] for t in tiers)
         kind = "starting"
-    return replace(service, price=price, minutes=minutes, price_type=kind, mobile=entry.get("mobile") is True and service.slug in MOBILE_OK_SERVICES, tiers=tiers)
+    mobile = entry.get("mobile") is True and service.slug in MOBILE_OK_SERVICES
+    return replace(service, price=price, minutes=minutes, price_type=kind, mobile=mobile, tiers=tiers,
+                   mobile_price=mobile_price if mobile and not tiers else None)
 
 
 def approved_bookable_services() -> list[BookableService]:
