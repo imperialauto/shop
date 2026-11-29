@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
+{% block title %}Messages{% if counts.needs %} ({{ counts.needs }}){% endif %} — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "mail/_style.html" %}
+{% set qs = '&q=' ~ (q|urlencode) if q else '' %}
+<div class="page-body ml-shell">
+  <header class="ml-top ml-hero">
+    <div class="ml-top-title">
+      <div class="ml-kicker">Imperial · Texts</div>
+      <h1 class="imp-shimmer">Messages</h1>
+      <div class="ml-sub"><span>Shop line texts{% if counts.needs %} · <b class="ml-unread">{{ counts.needs }} waiting on you</b>{% endif %}</span></div>
+    </div>
+  </header>
+
+  <form class="ml-search" method="get" action="/messages" role="search">
+    {{ ic.i('search') }}
+    {% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Search name, words or job #" aria-label="Search messages" enterkeyhint="search">
+  </form>
+
+  <nav class="ml-chips" aria-label="Sort messages">
+    {% for key, label in filters %}
+    <a class="ml-chip{% if show == key %} on{% endif %}" href="/messages?show={{ key }}{{ qs }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}{% if counts[key] %} <span class="ml-count">{{ counts[key] }}</span>{% endif %}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="ml-list">
+    {% for r in rows %}
+    <a class="ml-row{% if r.needs_reply %} unread{% endif %}" href="{{ r.link }}">
+      {{ ic.avatar(r.name, 'cust' if r.job else '') }}
+      <span class="ml-main-col">
+        <span class="ml-line1"><span class="ml-from">{{ r.name }}</span></span>
+        <span class="ml-line2">{% if not r.inbound %}<span class="ml-subj">You:</span> {% endif %}{{ r.last or '(no text)' }}</span>
+        {% if r.needs_reply or r.job %}
+        <span class="ml-tags">{% if r.needs_reply %}<span class="ml-tag hot">Needs a reply</span>{% endif %}{% if r.job %}<span class="ml-tag cust">Job #{{ r.job.id }}{% if r.job.vehicle %} · {{ r.job.vehicle.label }}{% endif %}</span>{% endif %}</span>
+        {% endif %}
+      </span>
+      <span class="ml-meta"><span class="ml-time">{{ r.ago }}</span></span>
+    </a>
+    {% else %}
+    <div class="ml-empty">{{ ic.i('inbox', 34) }}<span>{% if q %}Nothing matches “{{ q }}”.{% elif show == 'needs' %}Nobody is waiting on a reply.{% else %}No texts here yet.{% endif %}</span></div>
+    {% endfor %}
+  </div>
+  <p class="ml-muted" style="font-size:12.5px; margin:10px 2px 0;">Tap a conversation to read the whole thread and reply from the customer's file.</p>
+</div>
+{% endblock %}

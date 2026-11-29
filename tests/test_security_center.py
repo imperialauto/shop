@@ -303,10 +303,11 @@ class LegalReviewTests(_Setup):
         self.assertIn("Waiting for your review", page)
         for item in controls.REVIEW_ITEMS:
             self.assertIn(item.title, page)
-        home = client.get("/dashboard").text
-        self.assertIn(f"{len(controls.REVIEW_ITEMS)} items waiting for your review", home)
-        self.assertIn("Privacy notice", home)  # the alert names the actual pending items
-        self.assertNotIn("waiting for your review", self.sign_in("office").get("/dashboard").text)
+        bell = client.get("/notifications").text  # review items sit behind the bell
+        for item in controls.REVIEW_ITEMS:
+            self.assertIn(item.title, bell)
+        self.assertIn("Waiting for your review. Nothing is blocked.", bell)
+        self.assertNotIn("Waiting for your review", self.sign_in("office").get("/notifications").text)
         for item in controls.REVIEW_ITEMS:  # every item has a Read / review action
             self.assertIn(f'href="/settings/security-privacy/review/{item.key}"', page)
         # The public site works while everything is still waiting
