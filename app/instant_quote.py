@@ -129,7 +129,9 @@ def jobs() -> list[dict]:
     """The owner's saved price book, else the defaults. Never raises."""
     text = business_settings.raw(SETTING)
     if text is None:
-        return clean(DEFAULTS)
+        from app import shop_settings
+        # Another shop starts with an empty price book: DEFAULTS are Imperial's own published prices.
+        return [] if shop_settings.other_shop_id() is not None else clean(DEFAULTS)
     try:
         return clean(json.loads(text))
     except ValueError:
@@ -214,8 +216,8 @@ class Quote:
 
     @property
     def tax(self) -> float:
-        from app.routes.invoices import SHOP_TAX_RATE  # late import: invoices imports the app's routers
-        return round(self.parts * SHOP_TAX_RATE, 2)
+        from app import shop_settings
+        return round(self.parts * shop_settings.tax_rate(), 2)  # Imperial 9.2%; another shop its own rate
 
     @property
     def total(self) -> float:

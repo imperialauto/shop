@@ -30,6 +30,9 @@ def _owner(request: Request, db: Session):
     user = get_current_user(request, db)
     if user.role != "owner":
         raise HTTPException(403, "Only the owner can change business settings.")
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:  # Imperial's page: texts and links here use Imperial's line
+        raise HTTPException(303, headers={"Location": "/shop/setup"})
     return user
 
 

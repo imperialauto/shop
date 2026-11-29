@@ -136,21 +136,26 @@ def _site_controls() -> dict:
 
 
 def _instant_quotes_on() -> bool:
-    from app import instant_quote
+    from app import instant_quote, shop_settings
+    if shop_settings.other_shop_id() is not None:
+        return instant_quote.enabled() and bool(instant_quote.jobs())  # another shop: only once it has prices
     return instant_quote.enabled()
 
 
 def render(request: Request, name: str, status_code: int = 200, form_page: bool = False, **context):
-    can_index = indexable() and not form_page
+    from app.public_site import business
+    shop = business()
+    imperial = shop["imperial"]
+    can_index = indexable() and not form_page and imperial
     base = {
-        "request": request, "business": BUSINESS, "service_lines": visible_lines(), "line_actions": line_actions,
+        "request": request, "business": shop, "imperial_site": imperial, "service_lines": visible_lines(), "line_actions": line_actions,
         "hidden_services": hidden_slugs(), "site_controls": _site_controls(),
         "indexable": indexable(), "seo_noindex": not can_index,
         "canonical_url": canonical_url(request.url.path) if can_index else None,
         "forms_open": forms_enabled(request.app.state.read_only),
         "year": datetime.now(PHOENIX).year,
-        "referral_box": referrals.enabled(),
-        "launch_offer": launch_offer.banner(),
+        "referral_box": referrals.enabled() and imperial,
+        "launch_offer": launch_offer.banner() if imperial else None,
         "instant_quotes_on": _instant_quotes_on(),
     }
     return templates.TemplateResponse(name, {**base, **context}, status_code=status_code,
@@ -158,20 +163,33 @@ def render(request: Request, name: str, status_code: int = 200, form_page: bool 
 
 
 # ── Pages ────────────────────────────────────────────────────────────────────
+def imperial_only():
+    """Imperial's own marketing pages (services, our work, rentals, FAQ, pricing, roadside). Another shop's
+    site has a short home page, booking, estimate requests, instant price, repair status and contact."""
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:
+        raise HTTPException(303, headers={"Location": "/site/"})
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request):
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:
+        return render(request, "site/shop_home.html", active="home")
     from app.gallery import home_photos
     return render(request, "site/home.html", active="home", bookable=bookable_services(), work_photos=home_photos())
 
 
 @router.get("/services", response_class=HTMLResponse)
 def services(request: Request):
+    imperial_only()
     return render(request, "site/services.html", active="services")
 
 
 @router.get("/services/{slug}", response_class=HTMLResponse)
 def service_detail(request: Request, slug: str):
+    imperial_only()
     line = SERVICE_LINE_BY_SLUG.get(slug)
     if line is None or slug in hidden_slugs():
         raise HTTPException(404, "Not found")
@@ -186,11 +204,13 @@ def contact(request: Request):
 
 @router.get("/pricing", response_class=HTMLResponse)
 def pricing(request: Request):
+    imperial_only()
     return render(request, "site/pricing.html", active="pricing", services=approved_bookable_services())
 
 
 @router.get("/rentals", response_class=HTMLResponse)
 def rentals(request: Request):
+    imperial_only()
     if "rentals" in hidden_slugs():
         raise HTTPException(404, "Not found")
     return render(request, "site/service.html", active="rentals", line=SERVICE_LINE_BY_SLUG["rentals"],
@@ -217,12 +237,14 @@ def terms(request: Request):
 
 @router.get("/our-work", response_class=HTMLResponse)
 def our_work(request: Request):
+    imperial_only()
     from app.gallery import PHOTOS
     return render(request, "site/our_work.html", active="our-work", photos=PHOTOS)
 
 
 @router.get("/faq", response_class=HTMLResponse)
 def faq(request: Request):
+    imperial_only()
     return render(request, "site/faq.html", active="faq", questions=FAQ)
 
 
@@ -525,8 +547,9 @@ def mobile_day_full(db: Session, window: AppointmentWindow) -> bool:
 def calendar_busy(now: datetime) -> list[dict] | None:
     """Events on the owner's linked calendar for the booking window. [] when no calendar is linked;
     None when one is linked but can't be read, and then nothing is offered (no double booking)."""
-    if not calendar_feed.feed_urls():
-        return []
+    from app import shop_settings
+    if not calendar_feed.feed_urls() or shop_settings.other_shop_id() is not None:
+        return []  # the linked calendar is Imperial's; another shop's times come from its own hours and bookings
     return calendar_feed.upcoming(now, days=BOOKING_DAYS + 2)
 
 
@@ -851,10 +874,11 @@ def roadside_page(request: Request, status_code: int = 200, error: str = "", val
 
 @router.get("/roadside", response_class=HTMLResponse)
 def roadside(request: Request):
+    imperial_only()
     return roadside_page(request)
 
 
-@router.post("/roadside", response_class=HTMLResponse)
+@router.post("/roadside", response_class=HTMLResponse, dependencies=[Depends(imperial_only)])
 async def roadside_submit(request: Request, db: Session = Depends(get_db)):
     """A written roadside or tow request. It is never dispatched automatically: the owner confirms it first."""
     form = await request.form()

@@ -30,7 +30,16 @@ BUSINESS = {
         ("Saturday", "12 PM – 5 PM"),
         ("Sunday", "Closed, except qualifying emergency roadside service"),
     ],
+    "area": "Glendale, Arizona",
+    "imperial": True,
 }
+
+
+def business() -> dict:
+    """Imperial's details, or another shop's own when its public site is open (multi-shop)."""
+    from app import shop_settings
+    shop_id = shop_settings.other_shop_id()
+    return BUSINESS if shop_id is None else shop_settings.business(shop_id)
 
 
 @dataclass(frozen=True)

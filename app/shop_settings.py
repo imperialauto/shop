@@ -82,6 +82,67 @@ def save(db, shop_id: int, key: str, text: str) -> tuple[bool, str | None]:
     return True, old_text
 
 
+def _shop(shop_id: int):
+    from app.database import SessionLocal
+    from app.shop_model import Shop
+    try:
+        with SessionLocal() as db, tenancy.all_shops():
+            shop = db.get(Shop, shop_id)
+            if shop is not None:
+                db.expunge(shop)
+            return shop
+    except Exception:
+        return None
+
+
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _clock(text: str) -> str:
+    try:
+        hour, minute = (int(p) for p in text.split(":"))
+    except ValueError:
+        return text
+    suffix = "AM" if hour < 12 else "PM"
+    hour = hour % 12 or 12
+    return f"{hour}:{minute:02d} {suffix}".replace(":00 ", " ")
+
+
+def hours_list(hours: dict) -> list[tuple[str, str]]:
+    rows = []
+    for i, day in enumerate(DAY_NAMES):
+        pair = hours.get(str(i)) if isinstance(hours, dict) else None
+        rows.append((day, f"{_clock(pair[0])} – {_clock(pair[1])}" if isinstance(pair, list) and len(pair) == 2 else "Closed"))
+    return rows
+
+
+def business(shop_id: int) -> dict:
+    """The website's name, phone, address and hours for another shop, from its own setup. Never Imperial's."""
+    shop = _shop(shop_id)
+    values = load(shop_id)
+    try:
+        address = json.loads(values.get("site_address") or "{}")
+    except (TypeError, ValueError):
+        address = {}
+    address = address if isinstance(address, dict) else {}
+    try:
+        hours = json.loads(values.get("shop_hours") or "{}")
+    except (TypeError, ValueError):
+        hours = {}
+    digits = "".join(c for c in ((shop.phone if shop else "") or "") if c.isdigit())[-10:]
+    city, region = str(address.get("city") or ""), str(address.get("region") or "")
+    name = shop.name if shop else "Shop"
+    return {
+        "name": name, "legal_name": name,
+        "phone_display": f"({digits[:3]}) {digits[3:6]}-{digits[6:]}" if len(digits) == 10 else ((shop.phone or "") if shop else ""),
+        "phone_tel": f"+1{digits}" if len(digits) == 10 else "",
+        "email": str(address.get("email") or ""), "street": str(address.get("street") or ""),
+        "city": city, "region": region, "postal": str(address.get("postal") or ""),
+        "area": ", ".join(p for p in (city, region) if p),
+        "hours": hours_list(hours), "imperial": False, "shop_id": shop_id,
+    }
+
+
 def tax_rate(shop_id: int | None = None) -> float:
     """Sales tax on parts. Imperial: 9.2%, unchanged. Another shop: its own saved rate (0 until it saves one).
     shop_id is the record's own shop (a customer's signing page has no signed-in shop); else the signed-in shop."""

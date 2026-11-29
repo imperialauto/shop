@@ -27,7 +27,7 @@ class Appointment(ShopScoped, Base):
     )
 
 
-class BookingSlot(Base):
+class BookingSlot(ShopScoped, Base):
     """A time the shop offers. It is open until an active appointment overlaps it."""
     __tablename__ = "booking_slots"
     id = Column(Integer, primary_key=True)

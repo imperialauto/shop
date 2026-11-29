@@ -6,15 +6,15 @@
     <div>
       <div class="eyebrow">Contact</div>
       <h1>Visit the shop</h1>
-      <p>{{ business.street }}<br>{{ business.city }}, {{ business.region }} {{ business.postal }}</p>
+      {% if business.street or business.city %}<p>{% if business.street %}{{ business.street }}<br>{% endif %}{{ business.city }}{% if business.city and business.region %}, {% endif %}{{ business.region }} {{ business.postal }}</p>{% endif %}
       <div class="actions">
         <a class="btn btn-purple" href="/site/book">Book online</a>
         <a class="btn btn-light" href="/site/estimate">Request an estimate</a>
-        <a class="btn btn-light" href="tel:{{ business.phone_tel }}">Call {{ business.phone_display }}</a>
-        <a class="btn btn-light" href="sms:{{ business.phone_tel }}">Text us</a>
-        <a class="btn btn-light" href="https://www.google.com/maps/search/?api=1&query={{ (business.street ~ ', ' ~ business.city ~ ', ' ~ business.region ~ ' ' ~ business.postal)|urlencode }}" rel="noopener">Directions</a>
+        {% if business.phone_tel %}<a class="btn btn-light" href="tel:{{ business.phone_tel }}">Call {{ business.phone_display }}</a>
+        <a class="btn btn-light" href="sms:{{ business.phone_tel }}">Text us</a>{% endif %}
+        {% if business.street %}<a class="btn btn-light" href="https://www.google.com/maps/search/?api=1&query={{ (business.street ~ ', ' ~ business.city ~ ', ' ~ business.region ~ ' ' ~ business.postal)|urlencode }}" rel="noopener">Directions</a>{% endif %}
       </div>
-      <p style="margin-top:20px">Email: <a href="mailto:{{ business.email }}">{{ business.email }}</a></p>
+      {% if business.email %}<p style="margin-top:20px">Email: <a href="mailto:{{ business.email }}">{{ business.email }}</a></p>{% endif %}
     </div>
     <div class="panel">
       <h3>Hours</h3>

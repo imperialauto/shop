@@ -38,7 +38,7 @@ from app import business_settings
 
 MIGRATIONS = ('migrations/20261031_appointments.sql', 'migrations/20261102_live_overlay.sql', 'migrations/20261102_dispatcher.sql',
               'migrations/20261102_dispatch_draft.sql', 'migrations/20261102_dispatch_contact.sql', 'migrations/20261103_dispatch_call.sql',
-              'migrations/20261106_service_leads.sql', 'migrations/20261129_shops.sql')
+              'migrations/20261106_service_leads.sql', 'migrations/20261129_shops.sql', 'migrations/20261130_shops_public.sql')
 MIGRATED = ('appointments', 'booking_slots', 'dispatch_items', 'dispatch_events', 'dispatch_policies', 'dispatch_audit', 'dispatch_outbound', 'dispatch_sync', 'service_leads', 'service_lead_audit')
 
 
