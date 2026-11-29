@@ -19,10 +19,22 @@
       <h2>What this covers</h2>
       <ul class="checks">{% for point in line.points %}<li>{{ point }}</li>{% endfor %}</ul>
       {% if line.note %}<p class="note">{{ line.note }}</p>{% endif %}
+      {% if line.price_rows %}
+      <h2 style="margin-top:1.4em">Prices</h2>
+      <div class="price-rows">
+        {% for name, about, prices in line.price_rows %}
+        <div class="price-row">
+          <h3>{{ name }}</h3>
+          {% if about %}<p>{{ about }}</p>{% endif %}
+          <dl>{% for column in line.price_columns %}<div><dt>{{ column }}</dt><dd>{{ prices[loop.index0] }}</dd></div>{% endfor %}</dl>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
     </div>
     <div class="panel">
       <h3>{% if roadside %}Need help now?{% else %}Ready to come in?{% endif %}</h3>
-      <p>{% if roadside %}Send your location online and we'll call you to confirm before anything is dispatched.{% else %}Standard services can be booked online. Complex repairs start with an online estimate request, and you approve the price before work begins.{% endif %}</p>
+      <p>{% if roadside %}Send your location online and we'll call you to confirm before anything is dispatched.{% elif line.division == "Imperial Auto Customs" %}Send your vehicle and what you'd like done, and we'll reply with a quote. You approve the price before work begins.{% else %}Standard services can be booked online. Complex repairs start with an online estimate request, and you approve the price before work begins.{% endif %}</p>
       <div class="actions" style="margin-top:0">
         {% for label, href in actions %}<a class="btn {{ 'btn-purple' if loop.first else 'btn-light' }}" href="{{ href }}">{{ label }}</a>{% endfor %}
       </div>

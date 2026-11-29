@@ -35,7 +35,7 @@ function summaryBody(summary) {
   return `AI answered a call. ${parts.filter(Boolean).join(" ")}`.slice(0, 3500);
 }
 
-function createCallEvents({ quo, shopClient, contacts, runPass, deliver, phoneNumberId, draft = generateDraftReply, schedule = setTimeout, ownNumber = process.env.QUO_DEFAULT_FROM_NUMBER, skip = new Set() }) {
+function createCallEvents({ quo, shopClient, contacts, runPass, deliver, phoneNumberId, draft = generateDraftReply, schedule = setTimeout, ownNumber = process.env.QUO_DEFAULT_FROM_NUMBER, skip = new Set(), missedText = null }) {
   const seen = new Set();
   let running = false;
   let again = false;
@@ -113,6 +113,8 @@ function createCallEvents({ quo, shopClient, contacts, runPass, deliver, phoneNu
     if (event.type === "call.voicemail.completed") return pass();
     if (event.type === "call.completed") await closeIfTalked(event.callId);
     if (event.type === "call.missed" || event.type === "call.completed") {
+      // First text to a new caller; off unless MISSED_CALL_TEXT_ENABLED is set.
+      if (missedText) await missedText.handle(event.callId);
       schedule(() => pass(), MISSED_DELAY_MS);
     }
   }

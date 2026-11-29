@@ -173,6 +173,21 @@ class QueueWorkflowTests(unittest.TestCase):
             self.assertEqual([item.id for item in dispatch._select(db, "scheduled", scheduled, scheduled_jobs)],
                              [booking_item.id])
 
+    def test_context_counts_every_job_for_the_missed_call_text(self):
+        url = "/internal/messaging/context?phone=%2B16025550100"
+        self.assertEqual(self.client.get(url, headers=HEADERS).json()["repairOrderCount"], 0)
+        with self.Session() as db:
+            vehicle = Vehicle(customer_id=1, year=2015, make="Test", model="Car")
+            db.add(vehicle)
+            db.flush()
+            db.add(RepairOrder(customer_id=1, vehicle_id=vehicle.id, status="delivered"))
+            db.commit()
+        context = self.client.get(url, headers=HEADERS).json()
+        self.assertEqual(context["repairOrderCount"], 1)
+        self.assertIsNone(context["openRepairOrder"])
+        self.assertEqual(self.client.get("/internal/messaging/context?phone=%2B16025550177", headers=HEADERS).json(),
+                         {"found": False})
+
     def test_intake_works_in_read_only_and_requires_the_key(self):
         app.state.read_only = True
         self.assertEqual(self.client.post(INTAKE, json=message("m1", "hi")).status_code, 503)

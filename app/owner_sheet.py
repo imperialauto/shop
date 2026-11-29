@@ -198,7 +198,9 @@ def build(db, ro: RepairOrder, margin_target: float = MARGIN_TARGET) -> dict:
                          else f"Deposit short: ${paid:,.2f} recorded of ${deposit_due:,.2f}")
 
     parts_to_get = [ln for ln in main + optional if ln.item.item_type == "part"]
+    from app import part_images
     return {
+        "pictures": part_images.for_job(db, ro, sources),
         "ro": ro, "main": main_s, "optional": opt_s, "declined": declined_s,
         "tax_rate": rate, "shop_rate": shop_rate, "margin_target": margin_target,
         "invoice": invoice, "paid": round(paid, 2), "deposit_due": deposit_due,
@@ -223,6 +225,10 @@ def save_source(db, ro: RepairOrder, li: LineItem, cost: float | None, part_numb
         record = PartsOrder(repair_order_id=ro.id, description=core[:500], quantity=int(li.quantity or 1),
                             status="sourcing", cost=0.0)
         db.add(record)
+    if not record.image_url and li.part_image_url:
+        record.image_url = li.part_image_url  # the part line's picture goes with it to the parts list
+    if not record.part_link and li.part_link:
+        record.part_link = li.part_link
     if cost is not None:
         record.cost = round(cost, 2)
     record.part_number = (part_number or "").strip()[:64] or record.part_number
