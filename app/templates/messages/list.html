@@ -28,7 +28,7 @@
   <div class="ml-list">
     {% for r in rows %}
     <a class="ml-row{% if r.needs_reply %} unread{% endif %}" href="{{ r.link }}">
-      {{ ic.avatar(r.name, 'cust' if r.job else '') }}
+      {{ ic.avatar(r.name if r.name[:1].isalpha() else '#', 'cust' if r.job else '') }}
       <span class="ml-main-col">
         <span class="ml-line1"><span class="ml-from">{{ r.name }}</span></span>
         <span class="ml-line2">{% if not r.inbound %}<span class="ml-subj">You:</span> {% endif %}{{ r.last or '(no text)' }}</span>

@@ -41,6 +41,8 @@ class NavMessagesNotificationsTests(unittest.TestCase):
             ])
             db.add(DispatchItem(quo_conversation_id="CN1", customer_phone="+16025550101", customer_id=10,
                                 summary="Asks if the car is ready", last_message_id="m1", status="routine"))
+            db.add(DispatchItem(quo_conversation_id="PICKUP9", customer_phone="+16025550102", customer_id=11,
+                                summary="Pickup text to send", last_message_id="m3", status="routine"))
             db.add(DispatchItem(quo_conversation_id="CN2", customer_phone="+16025550199", contact_name="New caller",
                                 summary="Wants a brake quote", last_message_id="m2", status="needs_owner"))
             db.commit()

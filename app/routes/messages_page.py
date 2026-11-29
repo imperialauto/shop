@@ -25,6 +25,9 @@ templates = Jinja2Templates(directory="app/templates")
 
 FILTERS = (("needs", "Needs a reply"), ("all", "All"), ("job", "Has a job"), ("nojob", "No job yet"))
 LIMIT = 200
+# Reply-queue items the app makes itself (website, email, reminders, payment links) aren't a
+# customer waiting on a text, so they don't mark a conversation "Needs a reply".
+MADE_BY_APP = ("WEB", "PICKUP", "DIAG", "LATER", "OIL", "LINK", "DEP", "BALANCE", "QUOTE", "REV")
 
 
 def _digits(phone) -> str:
@@ -79,7 +82,8 @@ def conversations(db: Session) -> list[dict]:
                                             RepairOrder.status.notin_(CLOSED_STATUSES))
                .order_by(RepairOrder.created_at.asc())):
         jobs[ro.customer_id] = ro  # the newest open job wins
-    open_items = db.query(DispatchItem).filter(DispatchItem.status.in_(OPEN_STATUSES)).all()
+    open_items = [i for i in db.query(DispatchItem).filter(DispatchItem.status.in_(OPEN_STATUSES))
+                  if not (i.quo_conversation_id or "").startswith(MADE_BY_APP)]
     waiting_ids = {i.customer_id for i in open_items if i.customer_id}
     waiting_phones = {_digits(i.customer_phone) for i in open_items if i.customer_id is None}
 
@@ -103,8 +107,6 @@ def conversations(db: Session) -> list[dict]:
     for item in open_items:
         if item.customer_id or _digits(item.customer_phone) in known:
             continue
-        if (item.quo_conversation_id or "").startswith("WEB"):
-            continue  # website requests and email live in their own places
         rows.append({
             "key": f"q{item.id}",
             "name": item.contact_name or item.customer_phone or "Unknown number",
