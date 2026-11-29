@@ -37,9 +37,9 @@ from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
 from app.public_site import (visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
-from app.routes.appointments import configured_hours, find_conflict, shop_buffer_minutes
+from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
 
 log = logging.getLogger("uvicorn.error")
@@ -385,16 +385,19 @@ def form_values(form) -> dict:
 
 
 # ── Online booking ───────────────────────────────────────────────────────────
-def package_price(service, vehicle_class: str = "", axles: int = 1) -> float | None:
-    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price."""
+def package_price(service, vehicle_class: str = "", axles: int = 1, mobile: bool = False) -> float | None:
+    """Starting price for a package: the vehicle-class tier times the axles. Plain services use their price,
+    or their mobile price at the customer's location."""
     if service.tiers:
         tier = service.tier(vehicle_class)
         return None if tier is None else tier[2] * max(1, min(axles, 2))
+    if mobile and service.price is not None and service.mobile_price is not None:
+        return service.mobile_price
     return service.price
 
 
 def total_price(service, zone, vehicle_class: str = "", axles: int = 1) -> float | None:
-    price = package_price(service, vehicle_class, axles)
+    price = package_price(service, vehicle_class, axles, mobile=zone is not None)
     if price is None or (zone and zone.fee is None):
         return None
     return price + (zone.fee if zone else 0)
@@ -471,11 +474,52 @@ def resolve_opening(db: Session, slot_id: str, lock: bool = False) -> Opening | 
 
 
 def booking_window(slot: BookingSlot, service, zone) -> AppointmentWindow:
-    """The full time this booking holds. A mobile visit holds travel both ways instead of the shop buffer."""
+    """The full time this booking holds. A mobile visit holds the drive out before, and the drive back plus
+    admin and cleanup after, instead of the shop buffer. Two mobile visits in a day are then at least
+    drive back + admin + next drive out apart."""
     start = utc(slot.starts_at)
     travel = zone.travel_minutes if zone else 0
     return AppointmentWindow(start, start + timedelta(minutes=service.minutes), slot.resource_id, travel,
-                             travel if zone else shop_buffer_minutes())
+                             travel + mobile_rules().admin_minutes if zone else shop_buffer_minutes())
+
+
+def bay_key(resource_id: str | None) -> str:
+    """Staff save "bay 1", online times use "bay-1": both are the same bay."""
+    return re.sub(r"[\s_\-]+", " ", (resource_id or "").strip().casefold())
+
+
+def schedule_conflict(db: Session, window: AppointmentWindow, mobile: bool):
+    """Any booked job (dashboard or online) that clashes with this online time. A shop visit clashes with
+    jobs in the same bay; a mobile visit, or any existing mobile job, clashes with everything, because the
+    same tech drives out. Run inside the booking lock."""
+    margin = timedelta(minutes=2 * MAX_TRAVEL_MINUTES)
+    query = db.query(Appointment).filter(
+        Appointment.status.in_(ACTIVE_STATUSES),
+        Appointment.starts_at < window.blocked_until + margin,
+        Appointment.ends_at > window.blocked_from - margin,
+    )
+    for item in query.all():
+        other = as_window(item)
+        if not (window.blocked_from < other.blocked_until and other.blocked_from < window.blocked_until):
+            continue
+        if mobile or item.location == "mobile" or bay_key(item.resource_id) == bay_key(window.resource_id):
+            return item
+    return None
+
+
+def mobile_day_full(db: Session, window: AppointmentWindow) -> bool:
+    """Too late in the day to drive out, or the day already has its mobile visits."""
+    rules = mobile_rules()
+    local = window.starts_at.astimezone(PHOENIX)
+    if local.time() > rules.last_start:
+        return True
+    day_start = datetime.combine(local.date(), datetime.min.time(), tzinfo=PHOENIX)
+    booked = db.query(func.count(Appointment.id)).filter(
+        Appointment.status.in_(ACTIVE_STATUSES), Appointment.location == "mobile",
+        Appointment.starts_at >= day_start.astimezone(timezone.utc),
+        Appointment.starts_at < (day_start + timedelta(days=1)).astimezone(timezone.utc),
+    ).scalar() or 0
+    return booked >= rules.daily_limit
 
 
 def calendar_busy(now: datetime) -> list[dict] | None:
@@ -486,7 +530,7 @@ def calendar_busy(now: datetime) -> list[dict] | None:
     return calendar_feed.upcoming(now, days=BOOKING_DAYS + 2)
 
 
-def fits(db: Session, window: AppointmentWindow, busy: list[dict] | None = ()) -> bool:
+def fits(db: Session, window: AppointmentWindow, busy: list[dict] | None = (), mobile: bool = False) -> bool:
     if window.starts_at.astimezone(PHOENIX).weekday() in booking_closed_days():
         return False
     if busy is None or calendar_feed.busy_overlaps(busy, window.blocked_from, window.blocked_until):
@@ -496,7 +540,9 @@ def fits(db: Session, window: AppointmentWindow, busy: list[dict] | None = ()) -
         validate_slot(held, [], configured_hours())
     except AppointmentValidationError:
         return False
-    return find_conflict(db, window) is None
+    if mobile and mobile_day_full(db, window):
+        return False
+    return schedule_conflict(db, window, mobile) is None
 
 
 def booking_times(db: Session, service, zone) -> "OrderedDict[str, list[dict]]":
@@ -507,7 +553,7 @@ def booking_times(db: Session, service, zone) -> "OrderedDict[str, list[dict]]":
     busy = calendar_busy(now)
     for slot in openings(db, now):
         start = slot.starts_at
-        if not earliest <= start <= latest or not fits(db, booking_window(slot, service, zone), busy):
+        if not earliest <= start <= latest or not fits(db, booking_window(slot, service, zone), busy, mobile=zone is not None):
             continue
         local = start.astimezone(PHOENIX)
         hour = local.hour % 12 or 12
@@ -550,7 +596,8 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
                   services=bookable_services(), requestable=requestable_services(), vehicle_class=vehicle_class, axles=axles,
                   service=service, days=booking_times(db, service, zone) if ready else {},
                   where=where, zip_code=zip_code, zone=zone, total=total, ready=ready,
-                  unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS)
+                  unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
+                  found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
 
 
 @router.get("/book", response_class=HTMLResponse)
@@ -577,6 +624,8 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         person = person_fields(form)
         vehicle_details = vehicle_fields(form)
         notes = clean_text(form.get("notes"), TEXT_LIMIT)
+        source = found_us(form.get("found_us"), form.get("utm_source"))
+        referrer = referred_by(form.get("referred_by"))
         where = values.get("where", "shop")
         zone, street = None, ""
         if where == "mobile":
@@ -607,6 +656,8 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
 
     taken = "That time was just taken. Please choose another."
     try:
+        # One lock for every online booking, so a shop and a mobile booking can't both take the same tech.
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext('site-booking'))"))
         slot = resolve_opening(db, slot_id, lock=True)
         if slot is None:
             raise FormError(taken)
@@ -615,7 +666,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
                 or starts_at > datetime.now(timezone.utc) + timedelta(days=BOOKING_DAYS + 1):
             raise FormError(taken)
         candidate = booking_window(slot, service, zone)
-        if not fits(db, candidate, calendar_busy(datetime.now(timezone.utc))):
+        if not fits(db, candidate, calendar_busy(datetime.now(timezone.utc)), mobile=zone is not None):
             raise FormError(taken)
         customer, matched = find_or_create_customer(db, person)
         vehicle = find_or_create_vehicle(db, customer, matched, vehicle_details)
@@ -633,24 +684,32 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             f"Mobile visit: {street}, {values.get('zip')}. Travel {zone.travel_minutes} minutes each way." if zone else "At the shop.",
             f"Price shown: {service.price_label}." + (f" {'Starting total' if service.price_type == 'starting' else 'Total'} shown: ${total:,.2f}." if total is not None else " No final price yet."),
             f"Customer notes: {notes}" if notes else "",
+            f"Found us: {source}." if source else "",
+            f"Referred by: {referrer}." if referrer else "",
             f"Mileage given: {vehicle_details['mileage']:,}" if vehicle_details["mileage"] else "",
             referral_note,
             offer_line,
         ])
         order = new_repair_order(db, customer, vehicle, concern, vehicle_details["mileage"])
+        # A mobile visit is a request until the owner taps Confirm on the calendar.
+        pending = bool(zone) and mobile_rules().needs_approval
         appointment = Appointment(repair_order_id=order.id, resource_id=slot.resource_id, starts_at=starts_at, ends_at=candidate.ends_at,
-                           status="confirmed", booked_value=total or 0, location="mobile" if zone else "shop",
+                           status="tentative" if pending else "confirmed", booked_value=total or 0, location="mobile" if zone else "shop",
                            travel_before_minutes=candidate.travel_before_minutes, buffer_after_minutes=candidate.buffer_after_minutes)
         db.add(appointment)
         db.flush()
-        item = website_alerts.queue(db, order, "booking", f"Booked {service.name}, {label}{', mobile visit' if zone else ''}."
+        item = website_alerts.queue(db, order, "booking", (f"Mobile request: {service.name}, {label}. Confirm it on the calendar to book it."
+                                    if pending else f"Booked {service.name}, {label}{', mobile visit' if zone else ''}.")
                                     + (" Starting price: check parts for this VIN and confirm the final price." if service.price_type == "starting" else "")
                                     + launch_offer.note(offer_line),
                                     vehicle_text=" ".join(str(p) for p in (vehicle_details["year"], vehicle_details["make"], vehicle_details["model"]) if p),
                                     review=service.price_type == "starting")
-        lead_lifecycle.intake_from_website(db, order, item, appointment)
-        appointment_followup.add_reminder(db, appointment, "website")
-        texted = booking_confirmations.queue(db, appointment, item, person["contact"])
+        # A held mobile request stays an open lead; Confirm on the calendar books it.
+        lead_lifecycle.intake_from_website(db, order, item, None if pending else appointment)
+        texted = False
+        if not pending:  # Confirm adds the reminder for a mobile request; nothing tells the customer it's booked yet
+            appointment_followup.add_reminder(db, appointment, "website")
+            texted = booking_confirmations.queue(db, appointment, item, person["contact"])
         if texted:
             order.concern = order.concern.replace("No message has been sent to the customer.",
                                                   "A booking confirmation text is set to go to the customer.")
@@ -661,13 +720,14 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     except Exception:
         db.rollback()
         raise
-    shown = package_price(service, vehicle_class, axles)
-    price_text = service.price_label if not service.tiers else (
+    shown = package_price(service, vehicle_class, axles, mobile=zone is not None)
+    price_text = (f"${shown:,.2f}".removesuffix(".00") if zone and not service.tiers and shown is not None
+                  else service.price_label) if not service.tiers else (
         f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({VEHICLE_CLASSES[vehicle_class].lower()})".replace(".00", ""))
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",
                                        "fee": (zone.fee or 0) if zone else 0, "token": order.public_token,
-                                       "texted": texted, "offer": launch_offer.config()["percent"] if offer_line else 0}
+                                       "texted": texted, "pending": pending, "offer": launch_offer.config()["percent"] if offer_line else 0}
     if offer_line:
         launch_offer.forget()
     remember_submission(request, resend, "booking", request.session["site_booking"])

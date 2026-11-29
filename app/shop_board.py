@@ -126,6 +126,7 @@ def _job(order, *, time_label=None, mobile=False):
     tech = order.assigned_tech
     return {
         "id": order.id,
+        "po": order.po_number,
         "time": time_label,
         "mobile": mobile,
         "who": _who(order.customer),
@@ -186,14 +187,22 @@ def _arrived(order, marks) -> datetime | None:
 
 
 def open_orders(db: Session) -> list:
-    """Open jobs, one per vehicle (the newest), so a duplicate job doesn't show a car twice."""
+    """Open jobs, one per vehicle, so a duplicate job doesn't show a car twice.
+
+    A car keeps its approved work on the board: a repair order or invoice is never hidden by a newer quote
+    for the same car (Richard's lifter estimate hid his unpaid injector job, Nov 28). The quote still shows
+    alongside it, since it is its own thing to chase. Among jobs of the same kind the newest wins.
+    """
+    from app import job_stage
     orders = db.query(RepairOrder).filter(RepairOrder.status.notin_(CLOSED_STATUSES)).order_by(RepairOrder.id.desc()).all()
-    out, cars = [], set()
+    out, seen = [], set()
     for order in orders:
-        if order.vehicle_id in cars:
+        key = (order.vehicle_id, job_stage.is_work(order))
+        if key in seen:
             continue
-        cars.add(order.vehicle_id)
+        seen.add(key)
         out.append(order)
+    out.sort(key=lambda o: o.id, reverse=True)
     return out
 
 
@@ -345,11 +354,14 @@ def _clock_json(clock: dict) -> dict:
 
 def set_clock(db: Session, user: User, ro_id: int, on: bool, now: datetime | None = None,
               only_mine: bool = False) -> bool:
-    """Start or stop the work clock on a job. Changes only the clock, never the job.
+    """Start or stop the work clock on a job.
 
     Starting starts the worker's own clock (the shared one for the assistant). Stopping stops the worker's own
     clock when only_mine (the job page), otherwise every clock running on the job (the phone page and the
-    assistant, which stop the job). A picked-up job can still be stopped but not started."""
+    assistant, which stop the job). A picked-up job can still be stopped but not started.
+
+    Starting the clock on an approved job that hasn't started yet also moves it to In progress, so the TV and the
+    dashboard show the car being worked on without a second tap. Stopping never changes the job."""
     order = db.get(RepairOrder, ro_id)
     if order is None or (on and order.status == "delivered"):
         return False
@@ -374,9 +386,24 @@ def set_clock(db: Session, user: User, ro_id: int, on: bool, now: datetime | Non
         (RepairOrder.status != "delivered") | (RepairOrder.updated_at >= keep_after))}
     value = json.dumps({str(k): _clock_json(v) for k, v in sorted(clocks.items())
                         if k in kept or any(e["on"] for e in v["by"].values())})
-    if business_settings.save(db, CLOCK_KEY, value, _actor(user)):
+    started = on and _start_work(db, order, _actor(user))
+    if business_settings.save(db, CLOCK_KEY, value, _actor(user)) or started:
         db.commit()
         business_settings.clear_cache()
+    return True
+
+
+def _start_work(db: Session, order, actor: str) -> bool:
+    """Approved, ready to start -> In progress when someone starts the clock on it. Same guard as the status menu."""
+    from app.dispatch_model import DispatchAudit
+    from app.ro_status_policy import status_error
+
+    if order.status != "approval_received" or status_error(order, "in_progress", "owner") is not None:
+        return False
+    order.status = "in_progress"
+    db.add(DispatchAudit(item_id=None, actor=(actor or "staff")[:64], action="clock_started_job",
+                         detail=f"job {order.id} approval_received -> in_progress: work clock started"[:255]))
+    db.flush()
     return True
 
 
@@ -598,9 +625,15 @@ def coming_in(db: Session, now: datetime) -> list[dict]:
 
 
 def waiting_on_you(db: Session) -> dict:
-    """Counts only: customer texts and missed calls that need the owner, and estimates waiting on a customer's yes."""
+    """Counts only: customer texts and missed calls that need the owner, and estimates waiting on a customer's yes.
+
+    Leaves out the same items the Needs you page leaves out: ones about a job that no longer needs them (picked
+    up, closed, or finished and gone), so the TV and the dashboard count the same things."""
+    from app.routes.dispatch import _drop_stale  # late import: dispatch pulls in the web routes
+
     texts = calls = 0
-    for (reasons,) in db.query(DispatchItem.approval_reasons).filter(DispatchItem.status == NEEDS_OWNER):
+    items = _drop_stale(db, db.query(DispatchItem).filter(DispatchItem.status == NEEDS_OWNER).all())
+    for reasons in (item.approval_reasons for item in items):
         try:
             missed = "missed_call" in json.loads(reasons or "[]")
         except (TypeError, ValueError):

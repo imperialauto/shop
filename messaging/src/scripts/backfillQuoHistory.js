@@ -119,6 +119,22 @@ async function importConversation(conv, phoneNumberId, since) {
   return { conversation, messageCount };
 }
 
+// Quo rate-limits reads. Wait and try the same conversation again (up to
+// 5 times) instead of skipping it. Safe because the import is idempotent.
+async function withRateLimitRetry(fn, attempts = 5) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      const limited = err.status === 429 || /rate limit/i.test(err.message || "");
+      if (!limited || i >= attempts) throw err;
+      const waitMs = 2000 * 2 ** (i - 1);
+      console.log(`Quo rate limit; retrying in ${waitMs / 1000}s (try ${i + 1} of ${attempts}).`);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv);
   const since = args.since || null;
@@ -132,7 +148,7 @@ async function main() {
       quo.listConversations({ phoneNumbers: [phoneNumberId], maxResults: 100, pageToken, updatedAfter: since })
     )) {
       try {
-        const { messageCount } = await importConversation(conv, phoneNumberId, since);
+        const { messageCount } = await withRateLimitRetry(() => importConversation(conv, phoneNumberId, since));
         totalConversations += 1;
         totalMessages += messageCount;
         console.log(`Imported conversation ${conv.id}: ${messageCount} message(s).`);
