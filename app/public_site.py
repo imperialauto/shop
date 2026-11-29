@@ -304,6 +304,7 @@ class MobileRules:
     daily_limit: int = 2      # online mobile visits a day (every mobile visit on the calendar counts)
     last_start: dt_time = dt_time(15, 0)
     needs_approval: bool = True  # online mobile bookings wait for the owner's Confirm
+    deposit_percent: int = 0  # off: no deposit is shown until the owner sets one; never charged online
 
 
 # "How did you find us?" on online bookings, so the owner can see which ads and listings bring work in.
