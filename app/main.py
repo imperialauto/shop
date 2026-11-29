@@ -15,6 +15,7 @@ from app.routes import account_security, local_node, security_center, ro_evidenc
 from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
 from app.routes import owner_questions_page
+from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import mail as mail_routes
@@ -85,6 +86,7 @@ app.include_router(alert_center.router, tags=["alerts"])
 app.include_router(my_day.router, tags=["my_day"])
 app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
+app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(shop_board.router, tags=["shop_board"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])

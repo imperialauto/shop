@@ -18,6 +18,7 @@ BACKLOG_CATEGORY = "owner_backlog"
 SHOP_CATEGORY = "shop_task"
 BOARD_CATEGORY = "shop_board"  # the shop TV to-do list (app/shop_board.py), kept off the other lists
 QUESTION_CATEGORY = "owner_question"  # Claude's questions for the owner (app/owner_questions.py), kept off the other lists
+SUGGESTION_CATEGORY = "claude_suggestion"  # Claude's ideas waiting on Approve/Pass (app/suggestions.py), kept off the other lists
 
 
 class ImperialTask(Base):
