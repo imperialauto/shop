@@ -47,6 +47,7 @@ const quo = require("../lib/quoClient");
 const { createContactLookup } = require("../lib/quoContacts");
 const { callContext } = require("../lib/callIntake");
 const { handleIntakeResult, deliverOwnerMessages } = require("../lib/dispatchActions");
+const { wasAutomatic } = require("../lib/automaticSends");
 
 const router = express.Router();
 const contacts = createContactLookup({
@@ -146,8 +147,11 @@ async function handleMessageEvent(event) {
         createdAt: stored.quoCreatedAt,
       });
     }
-    // A text to the customer from Quo answers the open item right away.
-    await shopClient.dispatchHandled({ conversationId: msg.conversationId, at: msg.createdAt, phone: customerPhone });
+    // A text to the customer from Quo answers the open item right away. The system's own
+    // automatic texts (follow-ups, confirmations, review and pickup texts) answer nothing.
+    if (!wasAutomatic(customerPhone, msg.body || stored.body || "")) {
+      await shopClient.dispatchHandled({ conversationId: msg.conversationId, at: msg.createdAt, phone: customerPhone });
+    }
   }
   if (!isNewInbound) return;
 
