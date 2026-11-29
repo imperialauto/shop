@@ -30,7 +30,7 @@ import time
 
 from app.security import limiter
 from app.permissions import ROLES, role_gate
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, preview_shops_check, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, preview_open, indexable, visible_lines, hidden_slugs
 import hashlib
@@ -267,6 +267,7 @@ def startup():
     preview_seed.seed()
     preview_seed.seed_test_shop()
     preview_check.start()
+    preview_shops_check.start()
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
