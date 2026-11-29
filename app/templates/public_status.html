@@ -87,7 +87,7 @@
 
   {% if shared_files %}
     <div class="card">
-      <div class="label">Photos from the shop</div>
+      <div class="label">{{ 'More photos from the shop' if area_files else 'Photos from the shop' }}</div>
       <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px;">
         {% for f in shared_files %}
         <a href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener" style="font-size:12px; color:var(--imp-muted); overflow-wrap:anywhere;">
@@ -111,6 +111,16 @@
           <div>
             <div style="font-size:15px; color:var(--imp-ink);">{{ r.area }} · <span style="color:{{ dots[r.condition] }};">{{ words[r.condition] }}</span></div>
             {% if r.note %}<div style="font-size:13px; color:var(--imp-muted);">{{ r.note }}</div>{% endif %}
+            {% if area_files and area_files.get(r.area) %}
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;" role="list" aria-label="Photos of {{ r.area }}">
+              {% for f in area_files[r.area] %}
+              <a role="listitem" href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener" style="font-size:12px; color:var(--imp-muted);">
+                {% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="{{ r.area }} photo" loading="lazy" style="width:96px; aspect-ratio:4/3; object-fit:cover; border-radius:6px; display:block;">
+                {% else %}{{ 'PDF' if f.content_type == 'application/pdf' else 'Photo' }} · tap to open{% endif %}
+              </a>
+              {% endfor %}
+            </div>
+            {% endif %}
           </div>
         </li>
         {% endfor %}

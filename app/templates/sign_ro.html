@@ -85,6 +85,7 @@
   <a role="listitem" href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener">
     {% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="Photo from the shop" loading="lazy">
     {% else %}<span class="photo-file">{{ 'PDF' if f.content_type == 'application/pdf' else 'Photo' }} · tap to open</span>{% endif %}
+    {% if f.inspection_area and not f.line_item_id %}<span style="display:block; margin-top:3px;">{{ f.inspection_area }}</span>{% endif %}
   </a>
   {% endfor %}
 </div>
