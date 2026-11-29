@@ -88,18 +88,25 @@ class InstantQuoteTests(unittest.TestCase):
         self.assertEqual(totals["oil-change"].subtotal, 79.99)
         self.assertEqual(totals["oil-change"].total, 86.24)  # tax on 67.94 of parts
         self.assertEqual(totals["brakes-front-sedan"].subtotal, 419.0)
-        self.assertEqual(totals["brakes-front-suv"].subtotal, 379.0)
-        self.assertEqual(totals["brakes-front-pickup"].subtotal, 439.0)
+        self.assertEqual(totals["brakes-front-suv"].subtotal, 449.0)
+        self.assertEqual(totals["brakes-front-pickup"].subtotal, 499.0)
         self.assertEqual(totals["diagnostic"].total, 150.0)
         self.assertNotIn("Shop supplies", [line[0] for q in totals.values() for line in q.lines])
+
+    def test_website_packages_follow_the_job_page_packages(self):
+        from app import canned_jobs
+        for package in canned_jobs.DEFAULTS:
+            job = next(j for j in instant_quote.DEFAULTS if j["key"] == package["key"])
+            self.assertEqual(round(job["labor"] + job["parts"], 2),
+                             round(sum(li["quantity"] * li["unit_price"] for li in package["lines"]), 2), package["key"])
 
     def test_book_hours_times_the_rate_plus_parts_supplies_and_tax(self):
         quote = instant_quote.price(None, instant_quote.clean([ALTERNATOR])[0], 2012, "Toyota", "Camry")
         self.assertEqual(quote.lines[0][3], 225.0)  # 1.5 hr at $150
         self.assertEqual(quote.parts, 250.0)
-        self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [22.5])  # 10% of labor
+        self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [18.0])  # 8% of labor
         self.assertEqual(quote.tax, 23.0)  # 9.2% of parts only
-        self.assertEqual(quote.total, 520.5)
+        self.assertEqual(quote.total, 516.0)
 
     def test_vehicle_row_beats_book_hours_and_diesel_uses_the_diesel_rate(self):
         job = instant_quote.clean([ALTERNATOR])[0]
@@ -113,7 +120,7 @@ class InstantQuoteTests(unittest.TestCase):
     def test_supplies_are_capped(self):
         job = instant_quote.clean([{**ALTERNATOR, "hours": 8.0, "vehicles": []}])[0]
         quote = instant_quote.price(None, job, 2012, "Ram", "2500")
-        self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [100.0])
+        self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [35.0])  # 8% of $1,200 is $96, capped at $35
 
     def test_a_job_without_numbers_is_not_priced(self):
         no_hours = instant_quote.clean([{**ALTERNATOR, "hours": None, "vehicles": []}])
