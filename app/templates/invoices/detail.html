@@ -64,6 +64,7 @@
     {% if invoice.waived_amount %}<p class="text-stone-400 text-sm">Waived: <span class="text-stone-200">${{ "%.2f"|format(invoice.waived_amount) }}</span>{% if invoice.waived_by %} <span class="text-xs">by {{ invoice.waived_by }}{% if invoice.waived_at %} {{ (invoice.waived_at|shop_time).strftime('%m/%d/%y') }}{% endif %}{% if invoice.waived_reason %} · {{ invoice.waived_reason }}{% endif %}</span>{% endif %}</p>
     {% if can_waive and invoice.status != 'void' %}<form method="post" action="/invoices/{{ invoice.id }}/waive/undo" class="inline"><button type="submit" class="text-stone-400 underline text-xs" style="min-height:44px">Undo waive</button></form>{% endif %}{% endif %}
     <p class="text-stone-400 text-sm">Balance: <span class="{% if balance > 0 %}text-red-400{% else %}text-green-400{% endif %} font-semibold">${{ "%.2f"|format(balance) }}</span></p>
+    {% if balance < 0 and invoice.status != 'void' %}<p class="text-amber-300 text-sm font-semibold" role="alert">Refund owed: ${{ "%.2f"|format(-balance) }}. More came in than this invoice's total, usually a deposit bigger than the work the customer kept. Refund it and note how.</p>{% endif %}
   </div>
 </div>
 

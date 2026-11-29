@@ -148,8 +148,12 @@ class LineItem(Base):
 
     @property
     def billable(self):
-        """Declined or still-pending lines are never billed."""
-        return self.approval in (None, "approved")
+        """Declined or still-pending lines are never billed, and neither is a line added after the
+        estimate went out that nobody sent to the customer (see app/money_rules.py)."""
+        if self.approval not in (None, "approved"):
+            return False
+        from app import money_rules
+        return not money_rules.unsent(self)
 
 
 class RoAttachment(Base):
