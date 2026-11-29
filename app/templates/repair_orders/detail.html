@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_part_thumb.html" import part_thumb %}
 {% block title %}RO #{{ ro.id }} — Imperial Auto Care{% endblock %}
 {% block content %}
 
@@ -246,6 +247,8 @@
   {% elif qp.get('line_error') == 'description' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: give the line a description.</p>
   {% elif qp.get('line_error') == 'invoiced' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: this job's invoice was already sent, signed or paid. Void it and create a new one to add charges.</p>
   {% elif qp.get('line_added') == 'invoice' %}<p class="text-sm text-green-400 mb-2" role="status">Line added, and the draft invoice total was updated to match.</p>{% endif %}
+  {% if qp.get('pic') == 'none' %}<p class="text-sm text-amber-300 mb-2" role="status">Saved the part link, but no picture could be read from that page. Paste a picture link instead (right-click or long-press the part's photo, then copy the image address).</p>
+  {% elif qp.get('pic') == 'bad' %}<p class="text-sm text-amber-300 mb-2" role="alert">The line saved, but the part link wasn't used: it has to be a full link starting with https://.</p>{% endif %}
   {% if qp.get('line_removed') %}<p class="text-sm text-green-400 mb-2" role="status">Line removed. Nothing was sent to the customer.</p>{% endif %}
   {% if ro.line_items %}
   <table class="mb-4">
@@ -261,9 +264,9 @@
       </tr>
     </thead>
     <tbody>
-      {% for li in ro.line_items %}
+      {% for li in ro.line_items %}{% set pic = part_pics.get(li.id) if li.item_type == 'part' else None %}
       <tr>
-        <td>{{ li.description }}{% if li.approval == 'pending' %} <span class="text-yellow-400 text-xs">Waiting on customer</span>{% elif li.approval == 'approved' %} <span class="text-green-400 text-xs">{% if li.approval_source == 'in_person' %}Approved in person{% elif li.approval_source == 'phone' %}Approved by phone{% elif li.approval_source == 'text' %}Approved by text{% else %}Approved{% endif %}{% if li.approval_recorded_by %} · recorded by {{ li.approval_recorded_by }}{% endif %}</span>{% elif li.approval == 'declined' %} <span class="text-red-400 text-xs">Declined, not billed</span>{% endif %}{% if li.id in changes.changed_ids %}{% for c in changes.changed if c.line.id == li.id %} <span class="text-amber-300 text-xs">Changed, was {{ c.was.total|money }} ({{ c.was_label }})</span>{% endfor %}{% elif li.id in changes.new_ids %} <span class="text-amber-300 text-xs">New since they answered</span>{% endif %}</td>
+        <td>{% if pic %}<div style="display:flex;gap:8px;align-items:flex-start;min-width:0">{{ part_thumb(pic, li.description) }}<div style="min-width:0">{% endif %}{{ li.description }}{% if li.approval == 'pending' %} <span class="text-yellow-400 text-xs">Waiting on customer</span>{% elif li.approval == 'approved' %} <span class="text-green-400 text-xs">{% if li.approval_source == 'in_person' %}Approved in person{% elif li.approval_source == 'phone' %}Approved by phone{% elif li.approval_source == 'text' %}Approved by text{% else %}Approved{% endif %}{% if li.approval_recorded_by %} · recorded by {{ li.approval_recorded_by }}{% endif %}</span>{% elif li.approval == 'declined' %} <span class="text-red-400 text-xs">Declined, not billed</span>{% endif %}{% if li.id in changes.changed_ids %}{% for c in changes.changed if c.line.id == li.id %} <span class="text-amber-300 text-xs">Changed, was {{ c.was.total|money }} ({{ c.was_label }})</span>{% endfor %}{% elif li.id in changes.new_ids %} <span class="text-amber-300 text-xs">New since they answered</span>{% endif %}{% if pic %}</div></div>{% endif %}</td>
         <td class="text-stone-400">{{ li.item_type }}</td>
         <td class="text-right text-stone-400">{{ li.quantity }}</td>
         <td class="text-right text-stone-400">{{ li.unit_price|money }}</td>
@@ -451,7 +454,7 @@
     </div>
     <div>
       <label class="form-label">Type</label>
-      <select name="item_type" class="form-select">
+      <select name="item_type" id="li-type" class="form-select">
         <option value="labor">Labor</option>
         <option value="part">Part</option>
         <option value="sublet">Sublet</option>
@@ -467,6 +470,20 @@
       <label class="form-label">Unit Price</label>
       <input type="number" name="unit_price" step="0.01" value="0" class="form-input" />
     </div>
+    <div class="col-span-5" id="li-part-link-wrap">
+      <label class="form-label" for="li-part-link">Part picture or product link <span class="text-stone-500">(parts, optional, shop only)</span></label>
+      <input type="url" name="part_link" id="li-part-link" class="form-input" maxlength="2000" inputmode="url" autocomplete="off"
+             placeholder="Paste the supplier's product page or a picture link" style="min-height:44px" />
+    </div>
+    <script>
+      (function () {
+        var type = document.getElementById('li-type'), wrap = document.getElementById('li-part-link-wrap');
+        if (!type || !wrap) return;
+        function show() { wrap.hidden = type.value !== 'part'; }
+        type.addEventListener('change', show);
+        show();
+      })();
+    </script>
     <div class="col-span-5 flex gap-2 items-center flex-wrap">
       <button type="submit" class="btn-secondary text-xs">+ Add Line Item</button>
       <!-- AutoZone Pro Quick Lookup -->
@@ -531,9 +548,9 @@
         {% if user.role in ('owner', 'admin') %}<th class="text-right">Our cost (private)</th>{% endif %}
       </tr></thead>
       <tbody>
-        {% for part in sourced_parts %}
+        {% for part in sourced_parts %}{% set pic = sourced_pics.get(part.id) %}
         <tr>
-          <td>{{ part.description or 'Part awaiting verification' }}</td>
+          <td>{% if pic %}<div style="display:flex;gap:8px;align-items:center;min-width:0">{{ part_thumb(pic, part.description or 'Part') }}<div style="min-width:0">{% endif %}{{ part.description or 'Part awaiting verification' }}{% if pic %}</div></div>{% endif %}</td>
           <td>{{ part.status|replace('_', ' ')|title }}</td>
           {% if user.role in ('owner', 'admin') %}
           <td class="text-right" title="Supplier cost; never a retail quote">

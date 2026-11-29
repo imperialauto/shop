@@ -96,6 +96,7 @@ def customer_json(c: Customer, detail: bool = False) -> dict:
 def line_json(li: LineItem) -> dict:
     return {"id": li.id, "description": li.description, "item_type": li.item_type, "quantity": li.quantity,
             "unit_price": li.unit_price, "taxable": li.taxable, "approval": li.approval, "total": li.total,
+            "image_url": li.part_image_url, "part_link": li.part_link,
             "changed_from": (lambda w: {"total": w.get("total"), "description": w.get("description"),
                                         "approval": w.get("approval")} if w else None)(line_changes.was(li))}
 
@@ -160,6 +161,22 @@ class LineIn(BaseModel):
     quantity: float = Field(default=1.0, gt=0, le=10_000)
     unit_price: float = Field(default=0.0, ge=0, le=1_000_000)
     taxable: bool = True
+    image_url: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: an https link to a picture of the part, shown to the "
+                                  "shop beside the line (never to the customer). Ignored on other lines.")
+    part_link: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: the https supplier product page for the part. If no "
+                                  "image_url is sent, the picture is read from this page. Ignored on other lines.")
+
+    _clean = field_validator("image_url", "part_link", mode="before")(_blank_to_none)
+
+    @field_validator("image_url", "part_link")
+    @classmethod
+    def https_link(cls, value):
+        from app import part_images
+        if value is not None and part_images.clean_image_url(value) is None:
+            raise ValueError("must be a plain https link (no spaces, no user name or password)")
+        return value
 
 
 class LineUpdate(BaseModel):
@@ -183,7 +200,14 @@ def _add_line(db: Session, ro: RepairOrder, line: LineIn, actor: str) -> None:
                 raise HTTPException(422, "The discounts would be more than the job's charges.") from None
             raise HTTPException(422, "A discount needs a description and an amount off above 0.") from None
         return
-    db.add(LineItem(repair_order_id=ro.id, **line.model_dump()))
+    values = line.model_dump(exclude={"image_url", "part_link"})
+    li = LineItem(repair_order_id=ro.id, **values)
+    if line.item_type == "part" and (line.image_url or line.part_link):
+        from app import part_images
+        li.part_link = line.part_link
+        # A picture sent is used as is; a product page is read only when no picture came with it.
+        li.part_image_url = line.image_url or part_images.image_from_link(line.part_link)
+    db.add(li)
     db.flush()
 
 
