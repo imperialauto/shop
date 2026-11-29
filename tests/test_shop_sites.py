@@ -12,13 +12,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app import business_settings, canned_jobs, instant_quote, launch_offer, shop_settings, tenancy
+from datetime import datetime, timedelta, timezone
+
+from app import appointments, business_settings, public_site, canned_jobs, instant_quote, launch_offer, shop_settings, tenancy
+from app.appointment_model import Appointment
 from app.auth import hash_password
 from app.database import Base, get_db
 from app.dispatch_model import DispatchItem
 from app.lead_model import ServiceLead
 from app.main import app
-from app.models import Communication, RepairOrder, User
+from app.models import Communication, Customer, LineItem, RepairOrder, User, Vehicle
 from app.routes import public_site as public_routes
 from app.routes import shop_signup
 from app.shop_model import Shop
@@ -53,6 +56,7 @@ class ShopSiteTests(unittest.TestCase):
         for p in self.patches:
             p.start()
         business_settings.clear_cache()
+        shop_settings.clear_cache()
         public_routes.limiter.seen.clear()
         shop_signup._recent.clear()
         settings = {"tax_rate": "0.086", "labor_rates": json.dumps({"shop": 120, "mobile": 140}),
@@ -71,6 +75,7 @@ class ShopSiteTests(unittest.TestCase):
         for p in self.patches:
             p.stop()
         business_settings.clear_cache()
+        shop_settings.clear_cache()
         app.state.read_only = self.read_only
         app.dependency_overrides.pop(get_db, None)
         self.engine.dispose()
@@ -191,6 +196,106 @@ class ShopSiteTests(unittest.TestCase):
             shop = db.query(Shop).filter(Shop.slug == "valley-wrench").one()
             self.assertEqual(json.loads(json.loads(shop.settings_json)["booking_auto_times"]),
                              shop_signup.STARTING_AUTO_TIMES)
+
+    # Monday December 7, 2026 at 8:00 AM in New York (Eastern standard time), which is 6:00 AM in Phoenix.
+    MONDAY_8_EASTERN = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
+
+    def move_shop_east(self):
+        with self.Session() as db, tenancy.all_shops():
+            shop = db.get(Shop, 2)
+            shop.timezone = "America/New_York"
+            values = json.loads(shop.settings_json)
+            values["booking_auto_times"] = json.dumps(shop_signup.STARTING_AUTO_TIMES)
+            shop.settings_json = json.dumps(values)
+            db.commit()
+        shop_settings.clear_cache()
+        business_settings.clear_cache()
+
+    def add_shop_job(self, shop_id=2, token="desert-private-link-0001"):
+        with self.Session() as db, tenancy.all_shops():
+            customer = Customer(first_name="Testy", last_name="Sampleton", phone="6025550142", shop_id=shop_id)
+            db.add(customer)
+            db.flush()
+            vehicle = Vehicle(customer_id=customer.id, year=2012, make="Ford", model="F-250", shop_id=shop_id)
+            db.add(vehicle)
+            db.flush()
+            order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="waiting_approval",
+                                concern="Made-up test job.", public_token=token, shop_id=shop_id)
+            db.add(order)
+            db.flush()
+            db.add(LineItem(repair_order_id=order.id, item_type="labor", description="Made-up test labor",
+                            quantity=1, unit_price=100, approval="pending", shop_id=shop_id))
+            db.add(Appointment(repair_order_id=order.id, resource_id="bay-1", starts_at=self.MONDAY_8_EASTERN,
+                               ends_at=self.MONDAY_8_EASTERN + timedelta(hours=1), status="confirmed", shop_id=shop_id))
+            db.commit()
+            return order.id
+
+    def test_booking_times_follow_the_shops_own_time_zone(self):
+        self.move_shop_east()
+        sunday_night = datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)
+        with self.env(), self.Session() as db, tenancy.use_shop(2):
+            self.assertEqual(shop_settings.zone().key, "America/New_York")
+            self.assertEqual(shop_settings.zone_label(), "Eastern time")
+            first = public_routes.generated_openings(sunday_night)[0]
+            self.assertEqual(first.starts_at, self.MONDAY_8_EASTERN)  # 8 AM where the shop is, not 8 AM Phoenix
+            self.assertIsNotNone(public_routes.resolve_opening(db, first.id))
+            window = appointments.AppointmentWindow(self.MONDAY_8_EASTERN, self.MONDAY_8_EASTERN + timedelta(hours=1), "bay-1")
+            self.assertTrue(public_routes.fits(db, window, []))
+            early = appointments.AppointmentWindow(self.MONDAY_8_EASTERN - timedelta(hours=1), self.MONDAY_8_EASTERN, "bay-1")
+            self.assertFalse(public_routes.fits(db, early, []))  # 7 AM Eastern is before the shop opens
+        with self.env(), tenancy.use_shop(1):
+            self.assertEqual(shop_settings.zone().key, "America/Phoenix")  # Imperial stays on Arizona time
+            self.assertEqual(shop_settings.zone_label(), "Arizona time")
+        with self.env(), tenancy.use_shop(2):  # the booking page and its receipt name the zone next to each time
+            self.assertEqual(public_site.business()["time_label"], "Eastern time")
+
+    def test_status_link_shows_the_jobs_own_shop_and_time_zone(self):
+        self.move_shop_east()
+        order_id = self.add_shop_job()
+        with self.env():
+            client = TestClient(app, follow_redirects=False)  # a customer with no session, straight from a text
+            page = client.get("/status/desert-private-link-0001")
+            self.assertEqual(page.status_code, 200, page.text[:300])
+            self.assertIn("Desert Mobile Fix", page.text)
+            self.assertIn("(602) 555-0199", page.text)
+            self.assertIn("Mon Dec 7, 8:00 AM (Eastern time)", page.text)
+            self.assertIn('href="/s/desert-mobile-fix"', page.text)
+            for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale", "Arizona time"):
+                self.assertNotIn(imperial, page.text)
+            visit = client.get("/status/desert-private-link-0001/visit.ics")
+            self.assertEqual(visit.status_code, 200)
+            self.assertIn(f"SUMMARY:Desert Mobile Fix visit\\, WEB-{order_id}", visit.text)
+            self.assertIn("LOCATION:Mesa\\, AZ", visit.text)
+            self.assertNotIn("Imperial", visit.text)
+            self.assertIn("desert-mobile-fix-WEB-", visit.headers["content-disposition"])
+
+    def test_signing_link_shows_the_jobs_own_shop_and_sends_nothing(self):
+        self.add_shop_job()
+        with self.env(), patch.object(socket.socket, "connect", no_network):
+            client = TestClient(app, follow_redirects=False)
+            page = client.get("/sign/ro/desert-private-link-0001")
+            self.assertEqual(page.status_code, 200, page.text[:300])
+            self.assertIn("I authorize Desert Mobile Fix", page.text)
+            self.assertNotIn("Imperial Auto Care", page.text)
+            with self.Session() as db, tenancy.all_shops():
+                line = db.query(LineItem).one()
+            done = client.post("/sign/ro/desert-private-link-0001", data={
+                f"line_{line.id}": "approved", "approved_by": "Testy Sampleton", "signature_data": "data:image/png;base64,AAAA"})
+            self.assertEqual(done.status_code, 200, done.text[:300])
+            self.assertIn("Desert Mobile Fix", done.text)
+        with self.Session() as db, tenancy.all_shops():
+            self.assertEqual(db.query(LineItem).one().approval, "approved")
+            self.assertEqual({i.shop_id for i in db.query(DispatchItem).all()} - {2}, set())  # no deposit text, nothing on Imperial's list
+            self.assertEqual(db.query(Communication).count(), 0)
+
+    def test_imperials_own_status_link_is_unchanged(self):
+        self.add_shop_job(shop_id=1, token="imperial-private-link-0001")
+        with self.env():
+            page = TestClient(app, follow_redirects=False).get("/status/imperial-private-link-0001")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Imperial Auto Care", page.text)
+            self.assertIn("(480) 914-4144", page.text)
+            self.assertIn("(Arizona time)", page.text)
 
 
 if __name__ == "__main__":

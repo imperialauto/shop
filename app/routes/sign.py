@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models import RepairOrder, Invoice
 from datetime import datetime, timezone
 
-from app import money_rules
+from app import money_rules, tenancy
 from app import line_changes, approval_links, approval_options, deposit_requests, next_visit, referrals, website_alerts
 import os
 import secrets
@@ -18,6 +18,42 @@ PRIVATE_PAGE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"
 templates = Jinja2Templates(
     directory=os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
 )
+
+
+def _shop_details(record) -> dict:
+    """The name and phone of the shop the job belongs to. A customer's link has no signed-in shop."""
+    from app.public_site import business_for
+    return business_for(getattr(record, "shop_id", None))
+
+
+def _link_order(db: Session, token: str):
+    """The job behind a private link, whichever shop it belongs to: the link itself is the access."""
+    with tenancy.all_shops():
+        ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first() if token else None
+    if not ro or link_expired(ro):
+        raise HTTPException(status_code=404, detail="Not found")
+    return ro
+
+
+def _link_invoice(db: Session, invoice_id: int, token: str):
+    with tenancy.all_shops():
+        invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
+    if (
+        not invoice
+        or invoice.status not in ("sent", "paid")
+        or len(token) < 16
+        or not invoice.repair_order.public_token
+        or not secrets.compare_digest(invoice.repair_order.public_token, token)
+        or link_expired(invoice.repair_order)
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
+    return invoice
+
+
+def _terms_on(ro) -> bool:
+    """The saved shop terms are Imperial's; another shop's customers aren't shown or asked to agree to them."""
+    from app import security_controls
+    return bool(security_controls.value("terms_on_approval_page")) and _shop_details(ro)["imperial"]
 
 
 # ── Estimate / RO approval signing ─────────────────────────────────────────
@@ -61,11 +97,11 @@ def _sign_page(request, ro, error=None, status=200):
     fixed = [li for li in ro.line_items if li.approval == "approved"]
     from app import security_controls
     terms = None
-    if security_controls.value("terms_on_approval_page"):
+    if _terms_on(ro):
         terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
     line_photos, job_photos = _customer_photos(ro)
     return templates.TemplateResponse("sign_ro.html", {
-        "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
+        "request": request, "ro": ro, "business": _shop_details(ro), "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos,
         "options": approval_options.groups(pending), "tax_rate": rate,
         "changes": line_changes.summary(ro),
@@ -76,20 +112,21 @@ def _sign_page(request, ro, error=None, status=200):
 
 @router.get("/ro/{token}", response_class=HTMLResponse)
 def sign_ro_page(request: Request, token: str, db: Session = Depends(get_db)):
-    ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first()
-    if not ro or link_expired(ro):
-        raise HTTPException(status_code=404, detail="Not found")
-    if closed_for_approval(ro) and any(li.approval == "pending" for li in ro.line_items):
-        return _sign_page(request, ro, CLOSED_NOTE)
-    return _sign_page(request, ro)
+    ro = _link_order(db, token)
+    with tenancy.use_shop(ro.shop_id):  # the job's own shop: its name, tax, photos
+        if closed_for_approval(ro) and any(li.approval == "pending" for li in ro.line_items):
+            return _sign_page(request, ro, CLOSED_NOTE)
+        return _sign_page(request, ro)
 
 
 @router.post("/ro/{token}", response_class=HTMLResponse)
 async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get_db)):
-    ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first()
-    if not ro or link_expired(ro):
-        raise HTTPException(status_code=404, detail="Not found")
+    ro = _link_order(db, token)
+    with tenancy.use_shop(ro.shop_id):  # the approval, alerts and deposit text belong to the job's own shop
+        return await _sign_ro_submit(request, ro, db)
 
+
+async def _sign_ro_submit(request: Request, ro, db: Session):
     form = await request.form()
     signature_data = form.get("signature_data", "").strip()
     approved_by = form.get("approved_by", "").strip()
@@ -114,7 +151,7 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
         return _sign_page(request, ro, "Please draw your signature before submitting.", 422)
     from app import security_controls
     terms_note = ""
-    if security_controls.value("terms_on_approval_page"):
+    if _terms_on(ro):
         if form.get("terms_ok") != "on":
             return _sign_page(request, ro, "Please tick the box to agree to the shop terms.", 422)
         import hashlib
@@ -155,7 +192,7 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
     db.commit()
 
     return templates.TemplateResponse("sign_complete.html", {
-        "request": request, "ro": ro, "doc_type": "estimate",
+        "request": request, "ro": ro, "doc_type": "estimate", "business": _shop_details(ro),
     }, headers=PRIVATE_PAGE)
 
 
@@ -163,36 +200,26 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
 
 @router.get("/invoice/{invoice_id}", response_class=HTMLResponse)
 def sign_invoice_page(request: Request, invoice_id: int, token: str = "", db: Session = Depends(get_db)):
-    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if (
-        not invoice
-        or invoice.status not in ("sent", "paid")
-        or len(token) < 16
-        or not invoice.repair_order.public_token
-        or not secrets.compare_digest(invoice.repair_order.public_token, token)
-        or link_expired(invoice.repair_order)
-    ):
-        raise HTTPException(status_code=404, detail="Not found")
-    return templates.TemplateResponse("sign_invoice.html", {
-        "request": request, "invoice": invoice, "ro": invoice.repair_order,
-        "next_visit": next_visit.receipt_line(invoice),
-        "share": referrals.share_line(db, invoice),
-    }, headers=PRIVATE_PAGE)
+    invoice = _link_invoice(db, invoice_id, token)
+    shop = _shop_details(invoice)
+    with tenancy.use_shop(invoice.shop_id):
+        return templates.TemplateResponse("sign_invoice.html", {
+            "request": request, "invoice": invoice, "ro": invoice.repair_order, "business": shop,
+            # Imperial's next-visit discount and referral codes aren't another shop's programs.
+            "next_visit": next_visit.receipt_line(invoice) if shop["imperial"] else None,
+            "share": referrals.share_line(db, invoice) if shop["imperial"] else None,
+        }, headers=PRIVATE_PAGE)
 
 
 @router.post("/invoice/{invoice_id}", response_class=HTMLResponse)
 async def sign_invoice_submit(request: Request, invoice_id: int, token: str = "", db: Session = Depends(get_db)):
-    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if (
-        not invoice
-        or invoice.status not in ("sent", "paid")
-        or len(token) < 16
-        or not invoice.repair_order.public_token
-        or not secrets.compare_digest(invoice.repair_order.public_token, token)
-        or link_expired(invoice.repair_order)
-    ):
-        raise HTTPException(status_code=404, detail="Not found")
+    invoice = _link_invoice(db, invoice_id, token)
+    with tenancy.use_shop(invoice.shop_id):
+        return await _sign_invoice_submit(request, invoice, token, db)
 
+
+async def _sign_invoice_submit(request: Request, invoice, token: str, db: Session):
+    invoice_id = invoice.id
     if invoice.customer_signed_at or invoice.status == "paid":
         return RedirectResponse(f"/sign/invoice/{invoice_id}?token={token}", status_code=303)
 
@@ -202,7 +229,7 @@ async def sign_invoice_submit(request: Request, invoice_id: int, token: str = ""
 
     if not signature_data or signature_data in ("data:,", ""):
         return templates.TemplateResponse("sign_invoice.html", {
-            "request": request, "invoice": invoice, "ro": invoice.repair_order,
+            "request": request, "invoice": invoice, "ro": invoice.repair_order, "business": _shop_details(invoice),
             "error": "Please draw your signature before submitting.",
         }, headers=PRIVATE_PAGE)
 
@@ -213,6 +240,6 @@ async def sign_invoice_submit(request: Request, invoice_id: int, token: str = ""
     db.commit()
 
     return templates.TemplateResponse("sign_complete.html", {
-        "request": request, "ro": invoice.repair_order, "doc_type": "invoice",
+        "request": request, "ro": invoice.repair_order, "doc_type": "invoice", "business": _shop_details(invoice),
     }, headers=PRIVATE_PAGE)
 

@@ -143,7 +143,7 @@
             <label for="notes">Notes <span class="hint">Optional. Symptoms, warning lights or questions.</span></label>
             <textarea id="notes" name="notes" maxlength="2000">{{ values.notes or '' }}</textarea>
           </fieldset>
-          <p class="hint">Times are Arizona time. {% if zone %}We hold the time you pick and contact you to confirm your visit before we head out.{% else %}Your booking is confirmed on the next screen.{% endif %} Additional repairs are quoted and need your approval.</p>
+          <p class="hint">Times are {{ business.time_label }}. {% if zone %}We hold the time you pick and contact you to confirm your visit before we head out.{% else %}Your booking is confirmed on the next screen.{% endif %} Additional repairs are quoted and need your approval.</p>
           {% include "site/_legal_note.html" %}
       <button class="btn btn-purple" type="submit">Book this time</button>
           </div>

@@ -365,7 +365,7 @@ def find_or_create_customer(db: Session, person: dict) -> tuple[Customer, bool]:
     customer = Customer(
         customer_type="individual", first_name=person["first"], last_name=person["last"],
         phone=format_phone(person["phone"]), email=person["email"] or None,
-        notes=f"Created from the public website on {datetime.now(PHOENIX):%Y-%m-%d}. Not yet confirmed by staff.",
+        notes=f"Created from the public website on {datetime.now(shop_zone()):%Y-%m-%d}. Not yet confirmed by staff.",
     )
     db.add(customer)
     db.flush()
@@ -425,6 +425,12 @@ def total_price(service, zone, vehicle_class: str = "", axles: int = 1) -> float
     return price + (zone.fee if zone else 0)
 
 
+def shop_zone():
+    """The time zone booking times are offered and checked in: Phoenix for Imperial, the shop's own otherwise."""
+    from app import shop_settings
+    return shop_settings.zone()
+
+
 @dataclass(frozen=True)
 class Opening:
     """A time a customer can pick: a published slot, or one generated from shop hours."""
@@ -442,14 +448,15 @@ def generated_openings(now: datetime) -> list[Opening]:
     except HTTPException:
         return []
     found = []
-    today = now.astimezone(PHOENIX).date()
+    tz = shop_zone()
+    today = now.astimezone(tz).date()
     for offset in range(BOOKING_DAYS + 1):
         day = today + timedelta(days=offset)
         if day.weekday() not in hours:
             continue
         opens, closes = hours[day.weekday()]
-        start = datetime.combine(day, opens, tzinfo=PHOENIX)
-        end = datetime.combine(day, closes, tzinfo=PHOENIX)
+        start = datetime.combine(day, opens, tzinfo=tz)
+        end = datetime.combine(day, closes, tzinfo=tz)
         while start < end:
             for index, resource in enumerate(setup["resources"]):
                 found.append(Opening(f"a{index}-{int(start.timestamp())}", resource, start.astimezone(timezone.utc)))
@@ -475,7 +482,7 @@ def resolve_opening(db: Session, slot_id: str, lock: bool = False) -> Opening | 
             start = datetime.fromtimestamp(int(stamp), tz=timezone.utc)
         except (KeyError, ValueError, IndexError, TypeError):
             return None
-        local = start.astimezone(PHOENIX)
+        local = start.astimezone(shop_zone())
         if local.second or (local.hour * 60 + local.minute) % setup["step_minutes"]:
             return None
         if lock:
@@ -532,10 +539,11 @@ def schedule_conflict(db: Session, window: AppointmentWindow, mobile: bool):
 def mobile_day_full(db: Session, window: AppointmentWindow) -> bool:
     """Too late in the day to drive out, or the day already has its mobile visits."""
     rules = mobile_rules()
-    local = window.starts_at.astimezone(PHOENIX)
+    tz = shop_zone()
+    local = window.starts_at.astimezone(tz)
     if local.time() > rules.last_start:
         return True
-    day_start = datetime.combine(local.date(), datetime.min.time(), tzinfo=PHOENIX)
+    day_start = datetime.combine(local.date(), datetime.min.time(), tzinfo=tz)
     booked = db.query(func.count(Appointment.id)).filter(
         Appointment.status.in_(ACTIVE_STATUSES), Appointment.location == "mobile",
         Appointment.starts_at >= day_start.astimezone(timezone.utc),
@@ -554,13 +562,13 @@ def calendar_busy(now: datetime) -> list[dict] | None:
 
 
 def fits(db: Session, window: AppointmentWindow, busy: list[dict] | None = (), mobile: bool = False) -> bool:
-    if window.starts_at.astimezone(PHOENIX).weekday() in booking_closed_days():
+    if window.starts_at.astimezone(shop_zone()).weekday() in booking_closed_days():
         return False
     if busy is None or calendar_feed.busy_overlaps(busy, window.blocked_from, window.blocked_until):
         return False
     try:  # the buffer or trip back must also end inside open hours
         held = AppointmentWindow(window.starts_at, window.blocked_until, window.resource_id)
-        validate_slot(held, [], configured_hours())
+        validate_slot(held, [], configured_hours(), shop_zone())
     except AppointmentValidationError:
         return False
     if mobile and mobile_day_full(db, window):
@@ -574,11 +582,12 @@ def booking_times(db: Session, service, zone) -> "OrderedDict[str, list[dict]]":
     latest = now + timedelta(days=BOOKING_DAYS)
     days: OrderedDict[str, list[dict]] = OrderedDict()
     busy = calendar_busy(now)
+    tz = shop_zone()
     for slot in openings(db, now):
         start = slot.starts_at
         if not earliest <= start <= latest or not fits(db, booking_window(slot, service, zone), busy, mobile=zone is not None):
             continue
-        local = start.astimezone(PHOENIX)
+        local = start.astimezone(tz)
         hour = local.hour % 12 or 12
         days.setdefault(f"{local:%A}, {local:%B} {local.day}", []).append(
             {"id": slot.id, "label": f"{hour}:{local:%M} {local:%p}"})
@@ -695,7 +704,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         vehicle = find_or_create_vehicle(db, customer, matched, vehicle_details)
         referral_note = referrals.from_website(db, customer, form.get("referral_code"))
         offer_line = launch_offer.claim(db, person["phone"])
-        label = phoenix_label(starts_at)
+        label = phoenix_label(starts_at, shop_zone())
         total = total_price(service, zone, vehicle_class, axles)
         package = ""
         if service.tiers:

@@ -32,6 +32,8 @@ BUSINESS = {
     ],
     "area": "Glendale, Arizona",
     "imperial": True,
+    "site_home": "/site/",
+    "time_label": "Arizona time",
 }
 
 
@@ -40,6 +42,15 @@ def business() -> dict:
     from app import shop_settings
     shop_id = shop_settings.other_shop_id()
     return BUSINESS if shop_id is None else shop_settings.business(shop_id)
+
+
+def business_for(shop_id: int | None) -> dict:
+    """The details of the shop a record belongs to. A customer's private link (status, signing) has no
+    signed-in shop, so the job's own shop decides whose name and phone the customer sees."""
+    from app import shop_settings, tenancy
+    if not tenancy.enabled() or not shop_id or shop_id == tenancy.DEFAULT_SHOP_ID:
+        return BUSINESS
+    return shop_settings.business(shop_id)
 
 
 @dataclass(frozen=True)

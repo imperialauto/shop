@@ -8,6 +8,7 @@ Nothing here does anything while MULTI_SHOP_ENABLED is not "true".
 """
 import json
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app import tenancy
 
@@ -16,6 +17,10 @@ GLOBAL_KEYS = {"security_controls", "change_approvals", "legal_review"}
 CACHE_SECONDS = 15
 TAX_MAX = 0.2  # 20%: anything higher is a typo
 _cache: dict = {}
+_zones: dict = {}
+IMPERIAL_ZONE = ZoneInfo("America/Phoenix")
+ZONE_LABELS = {"America/Phoenix": "Arizona time", "America/Los_Angeles": "Pacific time", "America/Denver": "Mountain time",
+               "America/Chicago": "Central time", "America/New_York": "Eastern time"}
 
 
 def other_shop_id() -> int | None:
@@ -51,6 +56,33 @@ def load(shop_id: int) -> dict:
 
 def clear_cache():
     _cache.clear()
+    _zones.clear()
+
+
+def zone(shop_id: int | None = None) -> ZoneInfo:
+    """The shop's own time zone for booking times and labels. Imperial: Phoenix, unchanged.
+    shop_id is the record's own shop (a customer's link has no signed-in shop); else the current shop."""
+    if not tenancy.enabled():
+        return IMPERIAL_ZONE
+    shop_id = shop_id or other_shop_id()
+    if not shop_id or shop_id == tenancy.DEFAULT_SHOP_ID:
+        return IMPERIAL_ZONE
+    now = time.monotonic()
+    hit = _zones.get(shop_id)
+    if hit and now - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    shop = _shop(shop_id)
+    try:
+        found = ZoneInfo(shop.timezone) if shop is not None and shop.timezone else IMPERIAL_ZONE
+    except (ZoneInfoNotFoundError, ValueError):
+        found = IMPERIAL_ZONE
+    _zones[shop_id] = (now, found)
+    return found
+
+
+def zone_label(shop_id: int | None = None) -> str:
+    """How customers see the zone next to a time: "Arizona time", "Pacific time"."""
+    return ZONE_LABELS.get(zone(shop_id).key, "local time")
 
 
 def raw(shop_id: int, key: str) -> str | None:
@@ -140,6 +172,8 @@ def business(shop_id: int) -> dict:
         "city": city, "region": region, "postal": str(address.get("postal") or ""),
         "area": ", ".join(p for p in (city, region) if p),
         "hours": hours_list(hours), "imperial": False, "shop_id": shop_id,
+        "site_home": f"/s/{shop.slug}" if shop and shop.slug else "/site/",
+        "time_label": zone_label(shop_id),
     }
 
 

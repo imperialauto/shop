@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sign Invoice — Imperial Auto Care</title>
+  <title>Sign Invoice — {{ business.name }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/imperial.css">
@@ -45,10 +45,10 @@
 <body>
 
 <div class="top-bar">
-  <div class="logo" aria-hidden="true">I</div>
+  <div class="logo" aria-hidden="true">{{ business.name[:1] }}</div>
   <div>
-    <div class="shop">Imperial Auto Care</div>
-    <div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>
+    <div class="shop">{{ business.name }}</div>
+    {% if business.imperial %}<div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>{% elif business.area %}<div class="sub">{{ business.area }}</div>{% endif %}
   </div>
 </div>
 

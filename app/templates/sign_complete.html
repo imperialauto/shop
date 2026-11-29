@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Signed — Imperial Auto Care</title>
+  <title>Signed — {{ business.name }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/imperial.css">
@@ -24,7 +24,7 @@
   </h1>
   <p>
     {% if doc_type == "invoice" %}
-      Thank you! Your invoice has been signed. Imperial Auto Care has been notified. You're good to go!
+      Thank you! Your invoice has been signed. {{ business.name }} has been notified. You're good to go!
     {% else %}
       We received your estimate choices for your {{ ro.vehicle.label }}. The shop will review them and confirm the next step.
     {% endif %}
@@ -32,7 +32,7 @@
   {% if doc_type == "estimate" %}
   <p style="margin-top:16px;"><a href="/status/{{ ro.public_token }}" style="color:var(--imp-link);">Back to vehicle status</a></p>
   {% endif %}
-  <div class="shop">Imperial Auto Care</div>
-  <div class="detail">Glendale, AZ · Auto &amp; Diesel Repair</div>
+  <div class="shop">{{ business.name }}</div>
+  {% if business.imperial %}<div class="detail">Glendale, AZ · Auto &amp; Diesel Repair</div>{% elif business.area %}<div class="detail">{{ business.area }}</div>{% endif %}
 </body>
 </html>

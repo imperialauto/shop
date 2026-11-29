@@ -6,8 +6,8 @@
     <div class="eyebrow">Received</div>
     <h1>{% if kind == 'booking' and item.pending %}We have your request{% elif kind == 'booking' %}You're booked{% elif item.roadside %}We have your location{% else %}We have your request{% endif %}</h1>
     <p class="alert alert-ok" role="status">
-      {% if kind == 'booking' and item.time and item.pending %}Requested: {{ item.service }} at your location on {{ item.time }} (Arizona time). This time is held for you, and we'll contact you to confirm it before we head out.{% if item.price %} Price: {{ item.price }}{% if item.fee %}, plus a ${{ '%.2f'|format(item.fee) }} mobile fee{% endif %}.{% endif %}
-      {% elif kind == 'booking' and item.time %}Confirmed: {{ item.service }} on {{ item.time }} (Arizona time).{% if item.price %} Price: {{ item.price }}{% if item.fee %}, plus a ${{ '%.2f'|format(item.fee) }} mobile fee{% endif %}.{% endif %}{% if item.starting %} Final price is confirmed with you after we check parts for your vehicle, before any work.{% endif %}
+      {% if kind == 'booking' and item.time and item.pending %}Requested: {{ item.service }} at your location on {{ item.time }} ({{ business.time_label }}). This time is held for you, and we'll contact you to confirm it before we head out.{% if item.price %} Price: {{ item.price }}{% if item.fee %}, plus a ${{ '%.2f'|format(item.fee) }} mobile fee{% endif %}.{% endif %}
+      {% elif kind == 'booking' and item.time %}Confirmed: {{ item.service }} on {{ item.time }} ({{ business.time_label }}).{% if item.price %} Price: {{ item.price }}{% if item.fee %}, plus a ${{ '%.2f'|format(item.fee) }} mobile fee{% endif %}.{% endif %}{% if item.starting %} Final price is confirmed with you after we check parts for your vehicle, before any work.{% endif %}
       {% elif kind == 'booking' %}Thanks. Your request is in.
       {% elif item.roadside %}Roadside request received. Nothing is dispatched until we call you to confirm the price and timing. If you're in danger, call 911.
       {% else %}Request received. This is not a booking yet: we will review it and contact you about an estimate and a time.{% endif %}

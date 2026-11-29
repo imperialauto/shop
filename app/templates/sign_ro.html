@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Authorize Repair — Imperial Auto Care</title>
+  <title>Authorize Repair — {{ business.name }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/imperial.css">
@@ -72,10 +72,10 @@
 <body>
 
 <div class="top-bar">
-  <div class="logo" aria-hidden="true">I</div>
+  <div class="logo" aria-hidden="true">{{ business.name[:1] }}</div>
   <div>
-    <div class="shop">Imperial Auto Care</div>
-    <div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>
+    <div class="shop">{{ business.name }}</div>
+    {% if business.imperial %}<div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>{% elif business.area %}<div class="sub">{{ business.area }}</div>{% endif %}
   </div>
 </div>
 
@@ -194,7 +194,7 @@
         </details>
       </div>
       {% endif %}
-      <p class="auth-notice">By signing, I authorize Imperial Auto Care to perform the repairs I approved above and agree to pay the estimated amount upon completion. Final invoice may vary based on actual parts and labor required.</p>
+      <p class="auth-notice">By signing, I authorize {{ business.name }} to perform the repairs I approved above and agree to pay the estimated amount upon completion. Final invoice may vary based on actual parts and labor required.</p>
     </div>
 
     {% if terms %}<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:0 0 10px;"><input type="checkbox" name="terms_ok" required style="min-width:20px;min-height:20px;"> I have read and agree to the shop terms above.</label>{% endif %}
