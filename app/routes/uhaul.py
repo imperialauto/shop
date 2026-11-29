@@ -4,6 +4,7 @@ Nothing on these pages acts at U-Haul. Accepting a roadside offer happens on U-H
 offer button); "I took it" here records that and opens the job. Submitting the bill-out happens in the
 vendor portal; "I submitted it" here records that. Nothing texts, calls or emails anyone.
 """
+import os
 import json
 from datetime import date, datetime, timezone
 
@@ -150,10 +151,19 @@ def _owner(request: Request, db: Session):
     return _user(request, db, ("owner",))
 
 
+def _here(request: Request) -> str:
+    """This dashboard's own address as the phone sees it (https behind Railway's proxy)."""
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+    if os.getenv("RAILWAY_ENVIRONMENT"):
+        proto = "https"
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
 def _phone_page(request, db, user, new_url="", new_for="", error="", status=200):
     from app.models import User
     staff = db.query(User).filter(User.role.in_(uhaul.STAFF)).order_by(User.full_name, User.username).all()
-    base = str(request.base_url).rstrip("/")
+    base = _here(request)
     return templates.TemplateResponse("uhaul/phone.html", {
         "request": request, "user": user, "links": uhaul_location.links(db), "staff": staff,
         "new_url": new_url, "new_for": new_for, "error": error,
@@ -189,7 +199,7 @@ async def phone_link_new(request: Request, db: Session = Depends(get_db)):
         return _phone_page(request, db, user, error="Pick who carries the phone.", status=422)
     link, token = uhaul_location.new_link(db, person, str(form.get("label", "")).strip(), user.username)
     db.commit()
-    url = f"{str(request.base_url).rstrip('/')}/webhooks/uhaul-phone/{token}"
+    url = f"{_here(request)}/webhooks/uhaul-phone/{token}"
     return _phone_page(request, db, user, new_url=url, new_for=link.label)
 
 

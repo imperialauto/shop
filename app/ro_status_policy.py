@@ -72,7 +72,8 @@ def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool
         return 403, "Only the owner can reopen a job that was closed as not going ahead."
 
     lines = ro.line_items
-    approved = any(line.approval == "approved" for line in lines)
+    # A U-Haul job is okayed on U-Haul's repair PO, not line by line, so its lines count as approved.
+    approved = paid_by_uhaul(ro) or any(line.approval == "approved" for line in lines)
     unresolved = any(line.approval in (None, "pending") for line in lines)
 
     if target == "waiting_approval" and not any(line.approval == "pending" for line in lines):

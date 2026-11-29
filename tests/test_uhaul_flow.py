@@ -385,6 +385,24 @@ class FlowTests(_Flow):
             self.assertEqual(ro_status_policy.status_error(other, "waiting_parts", "tech"),
                              (409, ro_status_policy.NO_DEPOSIT))
 
+    def test_taken_uhaul_job_is_not_flagged_and_can_order_parts(self):
+        from app import job_flags, ro_status_policy
+        self.post(rpo_mail(1, "rpo_dispatch.txt", "U-Haul Repair 5108 DC 9999X RPO: 478-00777BA"))
+        [row] = self.rows()
+        self.owner.post(f"/uhaul/{row.id}/take")
+        self.owner.post(f"/uhaul/{row.id}/step", data={"to": "en_route"})
+        ro_id = self.rows()[0].repair_order_id
+        with self.Session() as db:
+            ro = db.get(RepairOrder, ro_id)
+            self.assertEqual(ro.status, "in_progress")
+            codes = [f["code"] for f in job_flags.for_job(db, ro)]
+            self.assertNotIn("status_no_approved", codes)
+            self.assertIsNone(ro_status_policy.status_error(ro, "waiting_parts", "tech"))
+            self.assertIsNone(ro_status_policy.status_error(ro, "complete", "tech"))
+        page = self.owner.get(f"/ro/{ro_id}").text
+        self.assertNotIn("no line is approved", page)
+        self.assertIn('value="waiting_parts"', page)
+
     def test_paid_uhaul_job_leaves_money_owed(self):
         from app import money_owed
         rid = self._start()
@@ -467,6 +485,9 @@ class PhoneTimesTests(_Flow):
             [link] = db.query(UhaulPhoneLink).all()
             self.assertNotEqual(link.token_hash, token)  # only a hash is kept
         self.assertEqual(self.owner.post("/uhaul/phone", data={"user_id": "999"}).status_code, 422)
+        shown = self.owner.post("/uhaul/phone", data={"user_id": "3"}, headers={"X-Forwarded-Proto": "https"}).text
+        self.assertIn("https://", shown)  # the phone must post to https, or the redirect drops the POST
+        self.assertNotIn("http://testserver/webhooks", shown)
 
     def test_leave_then_back_stamp_the_one_job(self):
         token = self._link()
