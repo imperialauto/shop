@@ -48,6 +48,8 @@ ERRORS = {
     "name": "Give your shop a name.",
     "kind": "Choose what kind of shop you run.",
     "timezone": "Choose your time zone.",
+    "terms": "Write your terms, or untick the box to leave them off the approval page.",
+    "brakes": "Give a brake package price for all three vehicle types, or leave all three blank.",
     "username": "Use 3 or more lowercase letters or numbers for your username.",
     "taken": "That username or shop name is already in use.",
     "password": "Your password needs at least 12 characters.",
@@ -210,6 +212,24 @@ def _service_rows(saved: dict) -> list[dict]:
     return rows
 
 
+BRAKE_SLUG = "brake-pads-rotors"
+
+
+def _vehicle_classes() -> dict:
+    from app.public_site import VEHICLE_CLASSES
+    return VEHICLE_CLASSES
+
+
+def _brake_row(saved: dict) -> dict:
+    """The brake pads and rotors package: a starting price per axle for each type of vehicle."""
+    from app.public_site import BOOKABLE_SERVICES
+    service = next(s for s in BOOKABLE_SERVICES if s.slug == BRAKE_SLUG)
+    entry = saved.get(BRAKE_SLUG) if isinstance(saved.get(BRAKE_SLUG), dict) else {}
+    tiers = entry.get("tiers") if isinstance(entry.get("tiers"), dict) else {}
+    return {"slug": BRAKE_SLUG, "name": service.name, "minutes": entry.get("minutes", service.minutes),
+            "mobile": bool(entry.get("mobile")), "tiers": {k: tiers.get(k) for k in _vehicle_classes()}}
+
+
 def _hours_rows(hours: dict) -> list[dict]:
     return [{"index": i, "day": day, "open": str(i) in hours, "opens": (hours.get(str(i)) or ["08:00", "17:00"])[0],
              "closes": (hours.get(str(i)) or ["08:00", "17:00"])[1]} for i, day in enumerate(DAYS)]
@@ -229,6 +249,8 @@ def setup_page(request: Request, saved: str = "", welcome: str = "", error: str 
                   for v in [pricing.rates()[k]]],
         "tax_percent": round(tax * 100, 3), "hours": _hours_rows(hours if isinstance(hours, dict) else {}),
         "address": _saved_json("site_address", {}), "services": _service_rows(_saved_json("booking_services", {})),
+        "brakes": _brake_row(_saved_json("booking_services", {})), "vehicle_classes": _vehicle_classes(),
+        "terms": _saved_json("approval_terms", {}), "terms_max": shop_settings.TERMS_MAX,
         "site_link": f"/s/{shop.slug}",
         "saved": saved, "welcome": welcome, "error": ERRORS.get(error, "")})
 
@@ -290,6 +312,32 @@ async def save_setup(request: Request, db: Session = Depends(get_db)):
         if price is not None:
             entry["price"] = price
         services[s.slug] = entry
+    if f"minutes_{BRAKE_SLUG}" in form:
+        tiers = {}
+        try:
+            minutes = int(str(form.get(f"minutes_{BRAKE_SLUG}", "")).strip())
+            for key in _vehicle_classes():
+                text = str(form.get(f"brake_{key}", "")).strip().lstrip("$").replace(",", "")
+                if text:
+                    tiers[key] = round(float(text), 2)
+        except ValueError:
+            return back("brakes")
+        if not 15 <= minutes <= 480 or tiers and (len(tiers) != len(_vehicle_classes())
+                                                  or not all(0 < v <= 100000 for v in tiers.values())):
+            return back("brakes")
+        entry = {"minutes": minutes, "price_type": "starting",
+                 "mobile": form.get(f"mobile_{BRAKE_SLUG}") == "on" and kind != "shop"}
+        if tiers:
+            entry["tiers"] = tiers
+        services[BRAKE_SLUG] = entry
+    terms_before = _saved_json("approval_terms", {})
+    terms = terms_before
+    if "terms_text" in form:  # only from a form that shows the terms
+        text = str(form.get("terms_text", "")).replace("\r\n", "\n").strip()[:shop_settings.TERMS_MAX]
+        on = form.get("terms_on") == "on"
+        if on and not text:
+            return back("terms")
+        terms = {"on": on, "text": text}
     shop.name, shop.kind, shop.timezone = name, kind, timezone
     shop.phone = str(form.get("phone", "")).strip()[:32] or None
     shop.track_arrivals = form.get("track_arrivals") == "on" and kind != "shop"
@@ -302,6 +350,8 @@ async def save_setup(request: Request, db: Session = Depends(get_db)):
         business_settings.save(db, "site_address", address, actor)
     if json.dumps(services, sort_keys=True) != services_before:
         business_settings.save(db, "booking_services", services, actor)
+    if terms != terms_before:
+        business_settings.save(db, "approval_terms", terms, actor)
     db.commit()
     business_settings.clear_cache()
     log.info("shop_setup_saved shop=%s by=%s", shop.id, user.id)

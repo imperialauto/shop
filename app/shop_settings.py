@@ -80,6 +80,24 @@ def zone(shop_id: int | None = None) -> ZoneInfo:
     return found
 
 
+TERMS_MAX = 5000
+
+
+def approval_terms(shop_id: int | None) -> str:
+    """The terms a customer agrees to when signing an estimate, for the job's own shop. Empty: no terms shown.
+    Imperial: its Security settings, unchanged. Another shop: what it saved on its setup page."""
+    if not tenancy.enabled() or not shop_id or shop_id == tenancy.DEFAULT_SHOP_ID:
+        from app import security_controls
+        return security_controls.value("terms_text") if security_controls.value("terms_on_approval_page") else ""
+    try:
+        saved = json.loads(raw(shop_id, "approval_terms") or "{}")
+    except ValueError:
+        return ""
+    if not isinstance(saved, dict) or saved.get("on") is not True:
+        return ""
+    return str(saved.get("text") or "").strip()[:TERMS_MAX]
+
+
 def zone_label(shop_id: int | None = None) -> str:
     """How customers see the zone next to a time: "Arizona time", "Pacific time"."""
     return ZONE_LABELS.get(zone(shop_id).key, "local time")

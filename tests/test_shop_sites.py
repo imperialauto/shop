@@ -298,5 +298,79 @@ class ShopSiteTests(unittest.TestCase):
             self.assertIn("(Arizona time)", page.text)
 
 
+    def setup_form(self, **extra):
+        form = {"name": "Desert Mobile Fix", "kind": "mobile", "timezone": "America/Phoenix", "phone": "6025550199",
+                "tax_percent": "8.6", "open_0": "on", "opens_0": "08:00", "closes_0": "17:00",
+                "minutes_brake-pads-rotors": "120", "brake_sedan": "189", "brake_suv": "209", "brake_pickup": "239",
+                "mobile_brake-pads-rotors": "on", "terms_on": "on",
+                "terms_text": "Made-up terms: storage after 3 days.\n\nDeposits are not refundable once parts are ordered."}
+        for key in __import__("app.pricing", fromlist=["RATE_LABELS"]).RATE_LABELS:
+            form[f"rate_{key}"] = "120"
+        return {**form, **extra}
+
+    def test_owner_sets_brake_package_prices_and_approval_terms(self):
+        from app.public_site import bookable_service
+        with self.env():
+            client = TestClient(app, follow_redirects=False)
+            client.post("/login", data={"username": "desertfix", "password": PASSWORD})
+            page = client.get("/shop/setup")
+            self.assertIn("Approval page terms", page.text)
+            self.assertIn('name="brake_suv"', page.text)
+            self.assertEqual(client.post("/shop/setup", data=self.setup_form(brake_suv="")).headers["location"],
+                             "/shop/setup?error=brakes")
+            self.assertEqual(client.post("/shop/setup", data=self.setup_form(terms_text="  ")).headers["location"],
+                             "/shop/setup?error=terms")
+            self.assertEqual(client.post("/shop/setup", data=self.setup_form()).headers["location"], "/shop/setup?saved=1")
+            self.assertIn("Deposits are not refundable", client.get("/shop/setup").text)
+        business_settings.clear_cache()
+        shop_settings.clear_cache()
+        with self.env(), tenancy.use_shop(2):
+            brakes = bookable_service("brake-pads-rotors")
+            self.assertEqual([t[2] for t in brakes.tiers], [189.0, 209.0, 239.0])
+            self.assertEqual((brakes.price_label, brakes.mobile), ("From $189 per axle", True))
+            self.assertEqual(public_routes.package_price(brakes, "suv", 2), 418.0)
+            self.assertIn("storage after 3 days", shop_settings.approval_terms(2))
+        with self.env(), tenancy.use_shop(1):
+            self.assertIsNone(bookable_service("brake-pads-rotors"))  # Imperial's own prices are untouched
+            self.assertNotIn("storage after 3 days", shop_settings.approval_terms(1))
+        with self.env():  # leaving all three blank takes requests instead of bookings
+            client = TestClient(app, follow_redirects=False)
+            client.post("/login", data={"username": "desertfix", "password": PASSWORD})
+            client.post("/shop/setup", data=self.setup_form(brake_sedan="", brake_suv="", brake_pickup="", terms_on=""))
+        business_settings.clear_cache()
+        shop_settings.clear_cache()
+        with self.env(), tenancy.use_shop(2):
+            self.assertIsNone(bookable_service("brake-pads-rotors"))
+            self.assertEqual(shop_settings.approval_terms(2), "")
+
+    def test_signing_link_asks_for_the_shops_own_terms(self):
+        self.add_shop_job()
+        terms = {"on": True, "text": "Made-up terms: storage after 3 days.\n\nPickup within a week."}
+        with self.Session() as db, tenancy.all_shops():
+            shop = db.get(Shop, 2)
+            values = json.loads(shop.settings_json)
+            values["approval_terms"] = json.dumps(terms)
+            shop.settings_json = json.dumps(values)
+            db.commit()
+        shop_settings.clear_cache()
+        with self.env(), patch.object(socket.socket, "connect", no_network):
+            client = TestClient(app, follow_redirects=False)
+            page = client.get("/sign/ro/desert-private-link-0001")
+            self.assertIn("Made-up terms: storage after 3 days.", page.text)
+            self.assertIn("Pickup within a week.", page.text)
+            with self.Session() as db, tenancy.all_shops():
+                line = db.query(LineItem).one()
+            signed = {f"line_{line.id}": "approved", "approved_by": "Testy Sampleton", "signature_data": "data:image/png;base64,AAAA"}
+            refused = client.post("/sign/ro/desert-private-link-0001", data=signed)
+            self.assertEqual(refused.status_code, 422)
+            self.assertIn("agree to the shop terms", refused.text)
+            done = client.post("/sign/ro/desert-private-link-0001", data={**signed, "terms_ok": "on"})
+            self.assertEqual(done.status_code, 200, done.text[:300])
+        with self.Session() as db, tenancy.all_shops():
+            order = db.query(RepairOrder).one()
+            self.assertIn("Customer agreed to the shop terms (version", order.tech_notes)
+            self.assertEqual(db.query(LineItem).one().approval, "approved")
+
+
 if __name__ == "__main__":
     unittest.main()

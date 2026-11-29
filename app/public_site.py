@@ -324,7 +324,8 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
     tiers = ()
     if isinstance(entry.get("tiers"), dict):
         try:
-            tiers = tuple((k, VEHICLE_CLASSES[k], float(v)) for k, v in entry["tiers"].items() if k in VEHICLE_CLASSES and float(v) >= 0)
+            saved = entry["tiers"]  # shown smallest vehicle first, whatever order the settings were saved in
+            tiers = tuple((k, VEHICLE_CLASSES[k], float(saved[k])) for k in VEHICLE_CLASSES if k in saved and float(saved[k]) >= 0)
         except (TypeError, ValueError):
             tiers = ()
         if tiers and price is None:

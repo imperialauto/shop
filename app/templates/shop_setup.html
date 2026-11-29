@@ -64,6 +64,24 @@
       {% if shop.kind != 'shop' %}<label style="min-height:44px;display:flex;align-items:center;gap:6px"><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> At the customer's location</label>{% endif %}
     </div>
     {% endfor %}
+    <div class="space-y-1" style="margin-top:12px">
+      <span class="font-bold">{{ brakes.name }}</span>
+      <p class="text-sm text-stone-400">Starting price per axle by type of vehicle. Customers see "From" prices, and you confirm the final price after checking parts. Leave all three blank to take requests instead.</p>
+      <div class="flex flex-wrap items-end gap-2" style="min-height:44px">
+        {% for key, label in vehicle_classes.items() %}
+        <div><label class="form-label" for="brake-{{ key }}">{{ label }} ($)</label><input id="brake-{{ key }}" name="brake_{{ key }}" value="{{ '%g' % brakes.tiers[key] if brakes.tiers[key] is not none else '' }}" inputmode="decimal" class="form-input" style="min-height:44px;width:7rem"></div>
+        {% endfor %}
+        <div><label class="form-label" for="minutes-{{ brakes.slug }}">Minutes</label><input id="minutes-{{ brakes.slug }}" name="minutes_{{ brakes.slug }}" value="{{ brakes.minutes }}" inputmode="numeric" class="form-input" style="min-height:44px;width:6rem"></div>
+        {% if shop.kind != 'shop' %}<label style="min-height:44px;display:flex;align-items:center;gap:6px"><input type="checkbox" name="mobile_{{ brakes.slug }}" {% if brakes.mobile %}checked{% endif %}> At the customer's location</label>{% endif %}
+      </div>
+    </div>
+  </section>
+  <section class="card space-y-2">
+    <h2 class="font-bold">Approval page terms</h2>
+    <p class="text-sm text-stone-400">Your storage, deposit, pickup and warranty terms. When this is on, customers must tick that they agree before they sign an estimate, and the job notes which version they agreed to. Leave a blank line between paragraphs.</p>
+    <label style="min-height:44px;display:flex;align-items:center;gap:6px"><input type="checkbox" name="terms_on" {% if terms.on %}checked{% endif %}> Show my terms where customers sign</label>
+    <label class="form-label" for="terms-text">Terms wording</label>
+    <textarea id="terms-text" name="terms_text" rows="8" maxlength="{{ terms_max }}" class="form-input" style="width:100%">{{ terms.text or '' }}</textarea>
   </section>
   <button class="btn-primary" type="submit" style="min-height:44px">Save</button>
 </form>

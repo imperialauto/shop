@@ -50,10 +50,10 @@ def _link_invoice(db: Session, invoice_id: int, token: str):
     return invoice
 
 
-def _terms_on(ro) -> bool:
-    """The saved shop terms are Imperial's; another shop's customers aren't shown or asked to agree to them."""
-    from app import security_controls
-    return bool(security_controls.value("terms_on_approval_page")) and _shop_details(ro)["imperial"]
+def _terms_text(ro) -> str:
+    """The job's own shop's terms (Imperial's Security settings, or what another shop saved). Empty: none."""
+    from app import shop_settings
+    return shop_settings.approval_terms(getattr(ro, "shop_id", None))
 
 
 # ── Estimate / RO approval signing ─────────────────────────────────────────
@@ -95,10 +95,7 @@ def _sign_page(request, ro, error=None, status=200):
     shown = money_rules.one_option([li for li in ro.line_items if li.approval in ("approved", "pending")])
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
     fixed = [li for li in ro.line_items if li.approval == "approved"]
-    from app import security_controls
-    terms = None
-    if _terms_on(ro):
-        terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
+    terms = [p.strip() for p in _terms_text(ro).split("\n\n") if p.strip()] or None
     line_photos, job_photos = _customer_photos(ro)
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "business": _shop_details(ro), "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
@@ -149,13 +146,13 @@ async def _sign_ro_submit(request: Request, ro, db: Session):
             return _sign_page(request, ro, mixed, 422)
     if not signature_data or signature_data in ("data:,", ""):
         return _sign_page(request, ro, "Please draw your signature before submitting.", 422)
-    from app import security_controls
     terms_note = ""
-    if _terms_on(ro):
+    terms_text = _terms_text(ro)
+    if terms_text:
         if form.get("terms_ok") != "on":
             return _sign_page(request, ro, "Please tick the box to agree to the shop terms.", 422)
         import hashlib
-        version = hashlib.sha256(security_controls.value("terms_text").encode()).hexdigest()[:10]
+        version = hashlib.sha256(terms_text.encode()).hexdigest()[:10]
         terms_note = f"Customer agreed to the shop terms (version {version}) when signing on {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC."
 
     now = datetime.now(timezone.utc)
