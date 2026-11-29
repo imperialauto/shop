@@ -4,7 +4,7 @@ Separate from short-lived Quo communication items and confirmed appointments.
 Production migration: migrations/20261106_imperial_tasks.sql (not auto-applied).
 """
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from app.database import Base
 
 
@@ -39,6 +39,10 @@ class ImperialTask(Base):
     __table_args__ = (
         UniqueConstraint("source", "external_id", name="uq_imperial_task_source_event"),
         Index("ix_imperial_tasks_state_due", "status", "due_at"),
+        # Same rules as the live table (migrations/20261106_imperial_tasks.sql), so tests catch a bad value.
+        CheckConstraint("status IN ('open','in_progress','blocked','done_verified','cancelled')",
+                        name="imperial_task_status_ck"),
+        CheckConstraint("priority IN ('normal','urgent','safety')", name="imperial_task_priority_ck"),
     )
 
 
