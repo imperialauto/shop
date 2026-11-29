@@ -303,6 +303,9 @@ class PartsListTests(_Job):
         self.assertIn('src="https://cdn.parts.example/t.png"', card)
         self.assertIn('alt="Thermostat"', card)
         self.assertNotIn('alt="Gasket"', card)
+        # A picture the store won't let the browser load turns into a "Part link"; the link is never lost.
+        self.assertIn("a.textContent='Part link'", card)
+        self.assertNotIn(".remove()", card)
 
     def test_parts_card_add_with_a_picture_link(self):
         with html_net():
