@@ -203,6 +203,7 @@ class PartsOrder(Base):
     received_at = Column(DateTime)
     eta = Column(Date)  # supplier's expected arrival day (shop's local day); see app/parts_tracking.py
     image_url = Column(Text)  # picture of the part (https), carried from its part line; app/part_images.py
+    part_link = Column(Text)  # the product page or picture link the office pasted (kept even with no picture)
 
 
 class Communication(Base):

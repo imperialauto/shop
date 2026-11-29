@@ -227,6 +227,8 @@ def save_source(db, ro: RepairOrder, li: LineItem, cost: float | None, part_numb
         db.add(record)
     if not record.image_url and li.part_image_url:
         record.image_url = li.part_image_url  # the part line's picture goes with it to the parts list
+    if not record.part_link and li.part_link:
+        record.part_link = li.part_link
     if cost is not None:
         record.cost = round(cost, 2)
     record.part_number = (part_number or "").strip()[:64] or record.part_number

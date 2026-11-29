@@ -48,13 +48,13 @@ def add_part(request: Request, ro_id: int, db: Session = Depends(get_db),
     if user is None:
         return RedirectResponse("/login", status_code=302)
     try:
-        parts_tracking.add_part(db, ro, description=description, part_number=part_number, supplier=supplier,
-                                quantity=quantity, cost=cost, eta=eta, picture=picture)
+        part = parts_tracking.add_part(db, ro, description=description, part_number=part_number,
+                                       supplier=supplier, quantity=quantity, cost=cost, eta=eta, picture=picture)
     except ValueError as exc:
         db.rollback()
         return _back(ro_id, error=str(exc))
     db.commit()
-    return _back(ro_id, "added")
+    return _back(ro_id, "nopic" if parts_tracking.missing_picture(part) else "added")
 
 
 @router.post("/{ro_id}/parts/{part_id}/edit")
@@ -73,7 +73,7 @@ def edit_part(request: Request, ro_id: int, part_id: int, db: Session = Depends(
         db.rollback()
         return _back(ro_id, error=str(exc))
     db.commit()
-    return _back(ro_id, "saved")
+    return _back(ro_id, "nopic" if picture_shown and picture.strip() and parts_tracking.missing_picture(part) else "saved")
 
 
 @router.post("/{ro_id}/parts/{part_id}/arrived")

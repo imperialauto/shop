@@ -315,6 +315,36 @@ class PartsListTests(_Job):
             "description": "Belt", "quantity": "1", "picture": "http://parts.example/x.jpg"})
         self.assertIn("parts_error=", response.headers["location"])
 
+    def test_parts_card_keeps_the_link_when_the_store_page_gives_no_picture(self):
+        blocked = _Net({"parts.example": [PUBLIC_IP]}, lambda r: httpx.Response(403))
+        with blocked:
+            response = self.owner.post(f"/ro/{self.ro_id}/parts/add", data={
+                "description": "Front brake rotor", "quantity": "2", "picture": PAGE})
+        self.assertIn("parts=nopic", response.headers["location"])
+        with self.Session() as db:
+            part = db.query(PartsOrder).one()
+            self.assertEqual((part.part_link, part.image_url), (PAGE, None))
+            part_id = part.id
+        html = self.owner.get(f"/ro/{self.ro_id}?parts=nopic").text
+        card = html.split('id="parts"')[1].split('id="parts-sourcing"')[0]
+        self.assertIn("didn't share a picture", card)
+        self.assertIn(f'href="{PAGE}"', card)
+        self.assertIn("Part link", card)
+        self.assertIn(f'value="{PAGE}"', card)  # the edit box shows the kept link
+        # Pasting the picture's own address later shows it, and tapping still opens the product page.
+        form = {"description": "Front brake rotor", "quantity": "2", "cost": "58.99", "picture_shown": "1"}
+        with _Net() as net:
+            response = self.owner.post(f"/ro/{self.ro_id}/parts/{part_id}/edit", data={**form, "picture": PIC})
+        self.assertEqual(net.requests, [])
+        self.assertIn("parts=saved", response.headers["location"])
+        with self.Session() as db:
+            part = db.get(PartsOrder, part_id)
+            self.assertEqual((part.part_link, part.image_url), (PIC, PIC))
+        # Saving the same link again changes nothing and reads nothing.
+        with _Net() as net:
+            self.owner.post(f"/ro/{self.ro_id}/parts/{part_id}/edit", data={**form, "picture": PIC})
+        self.assertEqual(net.requests, [])
+
     def test_parts_card_edit_keeps_or_clears_the_picture(self):
         with self.Session() as db:
             part = PartsOrder(repair_order_id=self.ro_id, description="Thermostat", status="ordered", image_url=PIC)
