@@ -242,9 +242,25 @@ async function draftFailed({ conversationId, messageId, reason = "" }) {
   }
 }
 
-async function dispatchTick({ ownerTexts = true } = {}) {
-  const path = ownerTexts ? "/internal/dispatch/tick" : "/internal/dispatch/tick?owner_texts=false";
-  return request(path, { method: "POST", body: "{}" });
+async function dispatchTick({ ownerTexts = true, followups = true, confirmations = true } = {}) {
+  // Each false tells the dashboard not to hand those texts over at all, so none are held up waiting.
+  const query = [
+    ...(ownerTexts ? [] : ["owner_texts=false"]),
+    ...(followups ? [] : ["followups=false"]),
+    ...(confirmations ? [] : ["confirmations=false"]),
+  ].join("&");
+  return request(`/internal/dispatch/tick${query ? `?${query}` : ""}`, { method: "POST", body: "{}" });
+}
+
+// STOP ALL on the dashboard. If the switch can't be read, it counts as on: nothing is sent.
+async function sendingPaused() {
+  try {
+    const result = await request("/internal/dispatch/sending");
+    return result?.paused !== false;
+  } catch (err) {
+    console.error("shopClient.sendingPaused failed:", err.message);
+    return true;
+  }
 }
 
 async function checkCustomerFollowup({ key, customerId, phone, messageId, callId }) {
@@ -267,7 +283,7 @@ module.exports = {
   quoContactsCatchUp,
   quoContactChanged,
   configured, getContext, getContextStrict, getSigningLink, logCommunication,
-  dispatchIntake, dispatchOwnerAction, dispatchHandled, dispatchSync, dispatchTick, dispatchOutbound, dispatchDraft, checkCustomerFollowup,
+  dispatchIntake, dispatchOwnerAction, dispatchHandled, dispatchSync, dispatchTick, dispatchOutbound, dispatchDraft, checkCustomerFollowup, sendingPaused,
   captureOwnerTask, readOwnerTask, changeOwnerTask, openOwnerTasks, syncQuoTasks, ackQuoTasks, submitDevelopmentWork, listDevelopmentWork,
   ownerFocus, saveOwnerProblem, draftsNeeded, draftFailed,
 };
