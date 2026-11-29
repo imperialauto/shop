@@ -98,7 +98,7 @@ class RecommendedServiceTests(unittest.TestCase):
         self.db.add(LineItem(id=40, repair_order_id=20, description="Tie rod end", unit_price=95, created_at=T0))
         self.db.add(LineItem(id=41, repair_order_id=20, description="Alignment", unit_price=120, created_at=T0))
         self.db.commit()
-        job_closeout.close_out(self.db, job, "owner", [41], picked_up=True)
+        job_closeout.close_out(self.db, job, "owner", [41], picked_up=False)
         self.db.commit()
         self.assertEqual(self.db.get(LineItem, 40).approval_source, "shop")
         self.assertIn(40, self.ids(rec.for_customer(self.db, 1)))
