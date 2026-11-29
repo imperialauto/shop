@@ -15,9 +15,11 @@ from app.routes import account_security, local_node, security_center, ro_evidenc
 from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
 from app.routes import owner_questions_page
+from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import mail as mail_routes
+from app.routes import costs as cost_routes
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_scheduler
 
@@ -72,6 +74,7 @@ app.include_router(ro_evidence.public_router, tags=["public"])
 app.include_router(local_node.worker_router, prefix="/internal/local-node", tags=["internal"])
 app.include_router(invoices.router, prefix="/invoices", tags=["invoices"])
 app.include_router(finance_bank.router, prefix="/finance/bank", tags=["finance"])
+app.include_router(cost_routes.router, prefix="/finance/costs", tags=["finance"])
 app.include_router(owner_estimates.router, prefix="/finance", tags=["finance"])
 app.include_router(finance.router, prefix="/finance", tags=["finance"])
 app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
@@ -86,6 +89,7 @@ app.include_router(alert_center.router, tags=["alerts"])
 app.include_router(my_day.router, tags=["my_day"])
 app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
+app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(shop_board.router, tags=["shop_board"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
