@@ -111,6 +111,12 @@
           <div>
             <div style="font-size:15px; color:var(--imp-ink);">{{ r.area }} · <span style="color:{{ dots[r.condition] }};">{{ words[r.condition] }}</span></div>
             {% if r.note %}<div style="font-size:13px; color:var(--imp-muted);">{{ r.note }}</div>{% endif %}
+            {% set lines = measure.display(r.area, measure.load(r.measurements)) if measure else [] %}
+            {% if lines %}
+            <div style="display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:4px; font-size:13px; color:var(--imp-muted);">
+              {% for m in lines %}<span>{{ m.label }}: <span style="color:{{ dots[m.status] if m.status else 'var(--imp-ink)' }}; font-weight:600;">{{ m.value }}</span></span>{% endfor %}
+            </div>
+            {% endif %}
           </div>
         </li>
         {% endfor %}

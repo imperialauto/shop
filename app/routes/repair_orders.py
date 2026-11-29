@@ -17,6 +17,7 @@ from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
 from app.sending_pause import DASHBOARD_REPLY, is_paused
 from app.routes import local_node
 from app import parts_tracking, po_numbers
+from app import inspection_measurements
 from urllib.parse import quote
 import os, secrets
 from datetime import datetime, timezone
@@ -231,6 +232,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "inspection": _evidence().inspection_for(db, ro.id),
         "inspection_areas": _evidence().INSPECTION_AREAS,
         "conditions": _evidence().CONDITIONS,
+        "measure": inspection_measurements,
         "can_text_link": user.role in SENDERS,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,

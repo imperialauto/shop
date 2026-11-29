@@ -37,6 +37,7 @@ import hmac
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
 
 from app import shop_supplies  # noqa: E402
+from app import inspection_measurements  # noqa: E402
 
 shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
@@ -811,6 +812,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "status_url": public_links.public_url(f"/status/{token}"),
         "shared_files": ro_evidence.attachments_for(db, ro.id, customer_only=True),
         "inspection": ro_evidence.inspection_for(db, ro.id),
+        "measure": inspection_measurements,
     }, headers=PRIVATE_PAGE)
 
 
