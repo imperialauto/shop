@@ -19,7 +19,7 @@
     } } } }
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/imperial.css">
   <link rel="stylesheet" href="/static/imperial-ui.css">
   <script src="https://unpkg.com/htmx.org@1.9.10"></script>
@@ -176,6 +176,7 @@
       tbody td { padding: 9px 8px; }
     }
   </style>
+  <link rel="stylesheet" href="/static/imperial-brand.css">
 </head>
 <body>
 {% if request.app.state.read_only %}<div role="status" style="position:relative;z-index:60;background:var(--imp-warn-tint);color:var(--imp-warn);padding:12px;text-align:center">Recovery audit mode · Production changes and automatic customer actions are paused.</div>{% endif %}
@@ -187,7 +188,7 @@
   <button class="hamburger" onclick="toggleSidebar()" aria-label="Menu">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
   </button>
-  <div class="mob-brand">Imperial</div>
+  <div class="mob-brand" aria-label="Imperial"><img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="74" height="11"><span class="imp-wordmark imp-foil">Imperial</span></div>
   <div style="width:32px;"></div>
 </div>
 
@@ -196,8 +197,8 @@
 
 <div class="sidebar" id="sidebar">
   <div class="sidebar-logo">
-    <span class="brand-mark" aria-hidden="true">I</span>
-    <div><div class="brand">Imperial</div><div class="sub">Operations</div></div>
+    <img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="150" height="23">
+    <div class="brand imp-wordmark imp-foil">Imperial</div><div class="sub">Operations</div>
   </div>
 
   <nav class="sidebar-nav">
