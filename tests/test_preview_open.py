@@ -85,6 +85,24 @@ class OpenSeed(unittest.TestCase):
         with Session() as db:
             self.assertEqual(db.query(User).filter(User.username == "preview-owner").count(), 1)
 
+    def test_restart_with_the_same_password_keeps_owner_signed_in(self):
+        from app import preview_seed
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Session = sessionmaker(bind=engine)
+        same = "made-up-test-only-value-1"
+        with patch.dict(os.environ, {**PREVIEW, "PREVIEW_OWNER_PASSWORD": same}), \
+                patch.object(preview_seed, "SessionLocal", Session), patch.object(preview_seed, "engine", engine):
+            self.assertTrue(preview_seed.seed())
+            with Session() as db:
+                first = db.query(User).filter(User.username == "preview-owner").one().password_hash
+            self.assertFalse(preview_seed.seed())  # a restart: same password, so the stored hash (and sign-ins) stay
+            with Session() as db:
+                self.assertEqual(db.query(User).filter(User.username == "preview-owner").one().password_hash, first)
+            with patch.dict(os.environ, {"PREVIEW_OWNER_PASSWORD": "made-up-test-only-value-2"}):
+                self.assertFalse(preview_seed.seed())
+            with Session() as db:
+                self.assertNotEqual(db.query(User).filter(User.username == "preview-owner").one().password_hash, first)
+
     def test_closed_preview_still_needs_its_password(self):
         from app import preview_seed
         with patch.dict(os.environ, {**PREVIEW, "PREVIEW_OWNER_PASSWORD": ""}):
