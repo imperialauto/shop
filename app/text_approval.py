@@ -120,7 +120,7 @@ def _owner_task(db: Session, key: str, title: str, details: str) -> None:
     owner = db.query(User).filter(User.role == "owner").order_by(User.id).first()
     now = datetime.now(timezone.utc)
     task = ImperialTask(source=TASK_SOURCE, external_id=key[:128], category=PERSONAL_CATEGORY, status="open",
-                        priority="high", title=title[:200], details=details, due_at=now,
+                        priority="urgent", title=title[:200], details=details, due_at=now,
                         assigned_user_id=owner.id if owner else None)
     db.add(task)
     db.flush()

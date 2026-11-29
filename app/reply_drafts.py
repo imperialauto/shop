@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from app import reply_context
 from app.dispatch import ARRIVAL, INFO, SAFETY, SHOP_DETAILS
+from app import usage_meter
 
 SIGN_OFF = "- Jae"
 MAX_LEN = 1500
@@ -423,6 +424,7 @@ def _ai_complete(system: str, user: str) -> str:
     from groq import Groq
     from app.groq_models import text_model
     client = Groq(api_key=os.getenv("GROQ_API_KEY"), timeout=12.0)
+    usage_meter.record("ai_calls")  # Costs page: counts paid AI calls; never raises
     response = client.chat.completions.create(
         model=text_model(), max_tokens=300,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],

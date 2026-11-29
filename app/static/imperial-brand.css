@@ -1,0 +1,184 @@
+/* Imperial brand layer: purple, gold and gunmetal gray, glass panels,
+   foil lettering and quiet motion. Loaded after base.html's own styles,
+   so it only dresses the frame; every page, form and button works the same. */
+
+:root {
+  --imp-foil: linear-gradient(100deg, #9C7A2C 0%, #E9CF72 18%, #FFF3C4 32%, #E2C25E 46%, #B08A34 62%, #F4DD8A 80%, #A9862F 100%);
+  --imp-foil-soft: linear-gradient(100deg, #CBB06B 0%, #F6E7A8 45%, #D9BC63 100%);
+  --imp-steel: linear-gradient(180deg, #4A4652 0%, #2E2B34 100%);
+  --imp-gray: #9A96A3;
+  --imp-gray-hi: #CFCCD6;
+  --imp-display: 'Cinzel', 'Cormorant Garamond', Georgia, serif;
+  --imp-tech: 'Space Grotesk', -apple-system, 'Segoe UI', sans-serif;
+  --imp-glass: rgba(34, 26, 44, .62);
+  --imp-glass-hi: rgba(48, 38, 62, .72);
+  --imp-edge: linear-gradient(135deg, rgba(234, 210, 114, .55), rgba(154, 150, 163, .18) 38%, rgba(110, 48, 160, .45) 70%, rgba(234, 210, 114, .3));
+  --imp-surface: rgba(40, 32, 52, .72);
+  --imp-surface-2: rgba(56, 46, 72, .8);
+}
+
+/* ── The room: deep space purple, gold aurora, a faint tech grid ── */
+body {
+  background:
+    radial-gradient(1200px 700px at 88% -12%, rgba(124, 52, 186, .34), transparent 62%),
+    radial-gradient(900px 600px at -8% 108%, rgba(234, 210, 114, .09), transparent 60%),
+    radial-gradient(700px 500px at 50% 50%, rgba(154, 150, 163, .05), transparent 70%),
+    #120D18;
+  background-attachment: fixed;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1;
+  background-image:
+    linear-gradient(rgba(207, 204, 214, .035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(207, 204, 214, .035) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse at 60% 30%, #000 10%, transparent 75%); mask-image: radial-gradient(ellipse at 60% 30%, #000 10%, transparent 75%);
+}
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 100; opacity: .06; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ── Lettering: foil titles in the logo's face, tech numbers ───── */
+.imp-foil, .page-title, .main-content h1 {
+  background: var(--imp-foil); background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: var(--imp-gold);
+}
+.page-title, .main-content h1 { font-family: var(--imp-display) !important; letter-spacing: .04em; }
+.page-title *, .main-content h1 * { -webkit-text-fill-color: currentColor; }
+.h-big, .fin-stat .num, .fin-stat .value, .ml-stat b, .main-content .text-2xl.font-bold, .main-content .font-mono {
+  font-family: var(--imp-tech); font-variant-numeric: tabular-nums; letter-spacing: -.01em;
+}
+.h-big, .fin-stat .num, .fin-stat .value { text-shadow: 0 0 24px rgba(234, 210, 114, .28); }
+.h-label, .section-label, .form-label, .nav-section, thead th { color: var(--imp-gray) !important; letter-spacing: .16em; }
+
+/* ── Sidebar: dark glass, the logo up top, a gold edge ──────────── */
+.sidebar {
+  background:
+    radial-gradient(260px 280px at 50% -50px, rgba(234, 210, 114, .16), transparent 70%),
+    linear-gradient(180deg, rgba(36, 16, 58, .94) 0%, rgba(24, 16, 32, .94) 45%, rgba(16, 12, 21, .96) 100%);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  border-right: 0;
+  box-shadow: 1px 0 0 rgba(234, 210, 114, .24), 18px 0 50px rgba(0, 0, 0, .4);
+}
+.sidebar::after {
+  content: ""; position: absolute; left: -30px; right: -60px; bottom: 70px; height: 90px; pointer-events: none;
+  background: url("/static/brand/swoosh-gold.png") center / contain no-repeat; opacity: .06;
+}
+.sidebar-logo { flex-direction: column; align-items: center; gap: 4px; padding: 24px 14px 18px; border-bottom: 0; position: relative; text-align: center; }
+.sidebar-logo::after { content: ""; position: absolute; left: 18px; right: 18px; bottom: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(234, 210, 114, .6), rgba(154, 150, 163, .3), transparent); }
+.imp-swoosh { display: block; width: 150px; height: auto; filter: drop-shadow(0 2px 12px rgba(234, 210, 114, .3)); }
+.imp-wordmark, .sidebar-logo .imp-wordmark { font-family: var(--imp-display); font-weight: 700; font-size: 23px; letter-spacing: .16em; line-height: 1; padding-left: .16em; }
+.sidebar-logo .sub { font-family: var(--imp-tech); font-size: 9.5px; letter-spacing: .5em; padding-left: .5em; color: var(--imp-gray-hi); margin-top: 3px; }
+
+.nav-item { position: relative; color: var(--imp-gray-hi); border-radius: 10px; transition: background .2s, color .2s, transform .2s; }
+.nav-item svg { color: var(--imp-gray); transition: color .2s, filter .2s; }
+.nav-item:hover { background: rgba(207, 204, 214, .06); color: #fff; transform: translateX(2px); }
+.nav-item:hover svg { color: var(--imp-gold); }
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(234, 210, 114, .22), rgba(124, 52, 186, .14) 60%, transparent);
+  box-shadow: inset 3px 0 0 var(--imp-gold), 0 0 24px rgba(234, 210, 114, .1);
+  color: #FFF1BE;
+}
+.nav-item.active svg { color: var(--imp-gold); filter: drop-shadow(0 0 6px rgba(234, 210, 114, .6)); }
+.sidebar-footer { border-top: 1px solid rgba(154, 150, 163, .18); position: relative; z-index: 1; }
+
+/* ── Phone top bar and bottom bar: glass with a gold line ──────── */
+.mob-header {
+  background: linear-gradient(180deg, rgba(36, 16, 58, .85), rgba(18, 13, 24, .82));
+  -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: 0; box-shadow: 0 1px 0 rgba(234, 210, 114, .45), 0 8px 24px rgba(0, 0, 0, .35);
+}
+.mob-brand { display: flex; flex-direction: column; align-items: center; gap: 1px; line-height: 1; }
+.mob-brand .imp-swoosh { width: 74px; }
+.mob-brand .imp-wordmark { font-size: 15px; letter-spacing: .22em; padding-left: .22em; }
+@media (max-width: 767px) {
+  .bottom-nav {
+    background: linear-gradient(0deg, rgba(16, 12, 21, .94), rgba(30, 16, 44, .86));
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    border-top: 0; box-shadow: 0 -1px 0 rgba(234, 210, 114, .32), 0 -10px 28px rgba(0, 0, 0, .35);
+  }
+  .bottom-nav a, .bottom-nav button { color: var(--imp-gray-hi); }
+  .bottom-nav .active { border-top-color: transparent; position: relative; color: var(--imp-gold); }
+  .bottom-nav .active::before { content: ""; position: absolute; top: 0; left: 26%; right: 26%; height: 3px; border-radius: 0 0 3px 3px; background: var(--imp-foil-soft); box-shadow: 0 0 14px rgba(234, 210, 114, .8); }
+  .bottom-nav .active svg { filter: drop-shadow(0 0 6px rgba(234, 210, 114, .6)); }
+}
+
+/* ── Glass panels with a gold-to-purple edge ───────────────────── */
+.card, .card-sm, .h-card, .ml-list, .ml-panel, .ml-composer, .ml-msg, .ml-stat {
+  border: 1px solid transparent !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 42%) padding-box,
+    linear-gradient(var(--imp-glass), var(--imp-glass)) padding-box,
+    var(--imp-edge) border-box !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 18px 40px rgba(0, 0, 0, .32);
+}
+.card, .h-card { transition: box-shadow .25s ease; }
+.card:hover, .h-card:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 24px 48px rgba(0, 0, 0, .4), 0 0 0 1px rgba(234, 210, 114, .12); }
+
+/* Tables: glass rows that light up gold */
+.main-content table { border-collapse: separate; border-spacing: 0; }
+.main-content thead th { border-bottom: 1px solid rgba(234, 210, 114, .25) !important; font-family: var(--imp-tech); font-size: 10.5px; }
+.main-content tbody tr { transition: background .15s; }
+.main-content tbody tr:hover td { background: linear-gradient(90deg, rgba(234, 210, 114, .08), rgba(124, 52, 186, .06)) !important; }
+.main-content tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 var(--imp-gold); }
+
+/* ── Buttons: gold foil with a moving sheen, gunmetal secondary ── */
+.btn-primary, .btn-gold {
+  position: relative; overflow: hidden; isolation: isolate;
+  background: var(--imp-foil-soft); background-size: 160% 100%; background-position: 0 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 6px 20px rgba(234, 210, 114, .22), 0 0 0 1px rgba(234, 210, 114, .4);
+  transition: background-position .5s ease, box-shadow .2s, transform .15s;
+}
+.btn-primary::after, .btn-gold::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, .55) 50%, transparent 65%);
+  transform: translateX(-120%); transition: transform .7s ease;
+}
+.btn-primary:hover::after, .btn-gold:hover::after { transform: translateX(120%); }
+.btn-primary:hover, .btn-gold:hover { background: var(--imp-foil-soft); background-size: 160% 100%; background-position: 100% 0; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 10px 28px rgba(234, 210, 114, .38), 0 0 0 1px rgba(234, 210, 114, .6); }
+.btn-primary:active, .btn-gold:active { transform: translateY(1px); }
+.btn-primary:disabled { filter: saturate(.6); }
+.btn-secondary {
+  background: var(--imp-steel); color: var(--imp-gray-hi); border: 1px solid rgba(207, 204, 214, .22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 4px 14px rgba(0, 0, 0, .25);
+}
+.btn-secondary:hover { background: linear-gradient(180deg, #55505E, #34303B); color: #fff; border-color: rgba(234, 210, 114, .55); }
+
+/* ── Fields: dark glass with a gold focus glow ─────────────────── */
+.form-input, .form-select {
+  background: rgba(14, 10, 19, .6); border: 1px solid rgba(154, 150, 163, .28);
+  transition: border-color .15s, box-shadow .2s, background .2s;
+}
+.form-input:focus, .form-select:focus { border-color: rgba(234, 210, 114, .75); background: rgba(14, 10, 19, .8); box-shadow: 0 0 0 3px rgba(234, 210, 114, .14), 0 0 22px rgba(234, 210, 114, .12); }
+
+/* ── Status chips glow softly ──────────────────────────────────── */
+.badge { box-shadow: 0 0 14px rgba(0, 0, 0, .2); letter-spacing: .02em; }
+.badge-diagnosing, .badge-in_progress { background: linear-gradient(90deg, #6A3A98, #8A4FC0); box-shadow: 0 0 14px rgba(138, 79, 192, .45); }
+.badge-complete, .badge-delivered { box-shadow: 0 0 14px rgba(98, 190, 130, .25); }
+.badge-waiting_parts, .badge-waiting_approval { box-shadow: 0 0 14px rgba(234, 210, 114, .22); }
+
+/* ── Page header: a thin gold scan line under the title ────────── */
+.page-header { position: relative; }
+.page-header::after { content: ""; position: absolute; left: 28px; right: 28px; bottom: -10px; height: 1px; background: linear-gradient(90deg, rgba(234, 210, 114, .7), rgba(154, 150, 163, .2) 40%, transparent); }
+
+/* ── Motion: content rises in, foil drifts; all off on request ─── */
+@keyframes imp-foil-drift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+@keyframes imp-rise { from { opacity: 0; } to { opacity: 1; } }
+@keyframes imp-scan { 0% { transform: translateX(-100%); } 100% { transform: translateX(400%); } }
+.imp-wordmark, .main-content h1 { animation: imp-foil-drift 10s ease-in-out infinite; }
+.page-body > *, .main-content > .page-header, .main-content:not(:has(.page-body)) > * { animation: imp-rise .5s ease backwards; }
+.page-body > *:nth-child(2) { animation-delay: .05s; } .page-body > *:nth-child(3) { animation-delay: .1s; }
+.page-body > *:nth-child(4) { animation-delay: .15s; } .page-body > *:nth-child(n+5) { animation-delay: .2s; }
+.mob-header::after, .sidebar-logo::before {
+  content: ""; position: absolute; height: 1px; width: 25%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, #FFF3C4, transparent); animation: imp-scan 6s linear infinite;
+}
+.mob-header::after { left: 0; bottom: -1px; }
+.sidebar-logo::before { left: 18px; bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .imp-wordmark, .main-content h1, .page-body > *, .main-content > .page-header, .main-content:not(:has(.page-body)) > *, .mob-header::after, .sidebar-logo::before { animation: none; }
+  .nav-item:hover { transform: none; }
+  .btn-primary, .btn-gold, .btn-primary::after, .btn-gold::after { transition: none; }
+}

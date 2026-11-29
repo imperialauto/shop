@@ -1,4 +1,5 @@
 const { verifyApprovedReplyContext } = require("./replyContext");
+const { rememberAutomatic } = require("./automaticSends");
 
 const OPT_OUT = /^\s*(?:stop(?:\s+all)?|stopall|unsubscribe|cancel|end|quit|opt\s*out|remove me)\s*[.!]?\s*$|\b(?:do not|don't|please stop)\s+(?:text|contact|messag)|\b(?:no thanks|not interested|already (?:fixed|repaired|handled|taken care of)|went (?:with|to) another)\b/i;
 
@@ -32,6 +33,7 @@ async function sendCustomerFollowup({ reminder, quo, shopClient }) {
   try {
     if (await currentThread(quo, reminder) && (await shopClient.checkCustomerFollowup(reminder))?.ok) {
       status = "failed";  // Never retry an ambiguous provider result.
+      rememberAutomatic(reminder.phone, reminder.text);
       const sent = await quo.sendMessage({ to: reminder.phone, content: reminder.text });
       if (!sent?.id) throw Error("Quo did not return a message ID");
       status = "sent";

@@ -237,6 +237,21 @@
   {% endif %}
 </div>
 
+{% if recommended %}
+<section class="card mb-4" id="recommended" aria-label="Next recommended service">
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Next recommended service for this car</h3>
+  <ul style="display:grid;gap:6px">
+    {% for li in recommended %}
+    <li class="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span>{{ li.description }} <span class="text-stone-400">${{ '{:,.2f}'.format(li.total) }}, {{ 'declined' if li.approval == 'declined' else 'not answered' }} on job #{{ li.repair_order_id }}</span></span>
+      <form method="post" action="/ro/{{ ro.id }}/recommendations/{{ li.id }}/add"><button class="btn-secondary">Add to this job</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="text-xs text-stone-500 mt-2">Added lines still need the customer's approval. Nothing is sent.</p>
+</section>
+{% endif %}
+
 <!-- Line Items -->
 <div class="card mb-4" id="line-items">
   <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Line Items
@@ -511,9 +526,20 @@
   <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Inspection · customer sees this</h3>
   {% if request.query_params.get('inspection') %}<p class="text-sm text-green-400 mb-2">Inspection saved with {{ request.query_params.get('inspection') }} item{{ 's' if request.query_params.get('inspection') != '1' }}. It shows on their link. Nothing was texted.</p>{% endif %}
   {% set saved = {} %}{% for r in inspection %}{% set _ = saved.update({r.area: r}) %}{% endfor %}
+  <form method="post" action="/ro/{{ ro.id }}/inspection/checklist" class="flex flex-wrap gap-2 items-center mb-3" id="checklist-pick">
+    <label class="text-sm text-stone-300" for="checklist-key">Checklist</label>
+    <select id="checklist-key" name="checklist" class="form-select" style="min-height:44px" onchange="this.form.submit()">
+      {% for key, name in checklist_choices %}<option value="{{ key }}" {% if key == checklist.key %}selected{% endif %}>{{ name }}{% if key == checklist.auto %} (fits this vehicle){% endif %}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn-secondary" style="min-height:44px">Switch</button></noscript>
+    {% if request.query_params.get('checklist') %}<span class="text-sm text-green-400" role="status">Checklist switched. Areas already checked stay.</span>{% endif %}
+  </form>
   <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2">
-    {% for area in inspection_areas %}{% set r = saved.get(area) %}
+    {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}
+    {% set rows = (inspection_areas|list) + (extra|map(attribute='area')|list) %}
+    {% for area in rows %}{% set r = saved.get(area) %}
     <div class="grid gap-2" style="grid-template-columns:minmax(140px,1fr) minmax(150px,1fr) 2fr; align-items:center;">
+      <input type="hidden" name="area_{{ loop.index0 }}" value="{{ area }}">
       <label class="text-sm text-stone-300" for="cond-{{ loop.index0 }}">{{ area }}</label>
       <select id="cond-{{ loop.index0 }}" name="cond_{{ loop.index0 }}" class="form-select" style="min-height:44px">
         <option value="">Not checked</option>
@@ -522,14 +548,13 @@
       <input name="note_{{ loop.index0 }}" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ r.note if r and r.note else '' }}" aria-label="{{ area }} note">
     </div>
     {% endfor %}
-    {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}{% set x = extra[0] if extra else None %}
     <div class="grid gap-2" style="grid-template-columns:minmax(140px,1fr) minmax(150px,1fr) 2fr; align-items:center;">
-      <input name="extra_area" class="form-input" style="min-height:44px" maxlength="80" placeholder="Other area" value="{{ x.area if x else '' }}" aria-label="Other area">
+      <input name="extra_area" class="form-input" style="min-height:44px" maxlength="80" placeholder="Other area" aria-label="Other area">
       <select name="extra_cond" class="form-select" style="min-height:44px" aria-label="Other area condition">
         <option value="">Not checked</option>
-        {% for key, label in conditions.items() %}<option value="{{ key }}" {% if x and x.condition == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for key, label in conditions.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
       </select>
-      <input name="extra_note" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ x.note if x and x.note else '' }}" aria-label="Other area note">
+      <input name="extra_note" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" aria-label="Other area note">
     </div>
     <div class="text-right"><button type="submit" class="btn-secondary" style="min-height:44px">Save inspection</button></div>
   </form>
