@@ -213,6 +213,19 @@ INSPECTION_AREAS = ("Tires and tread", "Brakes", "Fluids and leaks", "Belts and 
 CONDITIONS = {"good": "Looks good", "watch": "Keep an eye on it", "now": "Needs attention"}
 
 
+def _areas_posted(form, ro) -> list[str]:
+    """Row i's area name comes with the form (area_i), so the rows saved are the ones staff saw even if the
+    job's checklist was switched meanwhile. A form without them uses the job's checklist."""
+    areas, i = [], 0
+    while f"area_{i}" in form and i < 60:
+        areas.append(" ".join(str(form.get(f"area_{i}")).split())[:80])
+        i += 1
+    if areas:
+        return areas
+    from app import inspection_checklists
+    return list(inspection_checklists.for_job(ro)["items"])
+
+
 def inspection_for(db: Session, ro_id: int) -> list[RoInspectionItem]:
     """Worst first, so the customer reads what needs attention before what is fine."""
     rank = {"now": 0, "watch": 1, "good": 2}
@@ -226,15 +239,17 @@ async def save_inspection(request: Request, ro_id: int, db: Session = Depends(ge
     user = _staff(request, db)
     if user is None:
         return RedirectResponse("/login", status_code=302)
-    _ro(db, ro_id)
+    ro = _ro(db, ro_id)
     form = await request.form()
     rows = []
-    for i, area in enumerate(INSPECTION_AREAS):
+    for i, area in enumerate(_areas_posted(form, ro)):
         rows.append((area, form.get(f"cond_{i}", ""), form.get(f"note_{i}", "")))
     rows.append(((form.get("extra_area") or "").strip()[:80], form.get("extra_cond", ""), form.get("extra_note", "")))
     from app import inspection_measurements as readings_mod
-    keep = []
+    keep, seen = [], set()
     for area, condition, note in rows:
+        if area and area.casefold() in seen:
+            continue
         try:
             readings = readings_mod.parse(area, form) if area else {}
         except ValueError as exc:
@@ -245,6 +260,7 @@ async def save_inspection(request: Request, ro_id: int, db: Session = Depends(ge
                 raise HTTPException(422, f"{area}: pick a status. These readings don't settle it on their own.")
         if not area or not condition:
             continue
+        seen.add(area.casefold())
         if condition not in CONDITIONS:
             raise HTTPException(422, "Pick good, keep an eye on it, or needs attention.")
         keep.append(RoInspectionItem(repair_order_id=ro_id, area=area, condition=condition,

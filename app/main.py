@@ -10,7 +10,7 @@ from app.config import SECRET_KEY
 from app.database import get_db, init_db
 from app.models import User
 from app.auth import hash_password, verify_password, login_user, logout_user, get_current_user, after_login, REMEMBER_DAYS, wants_remember
-from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, webhooks, estimate_gen, sign, internal_messaging, alert_center, appointments, my_day, business_settings_page, dispatch, imperial_tasks, dev_work, live, finance, owner_estimates, owner_setup, public_site, staff
+from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, webhooks, estimate_gen, sign, internal_messaging, alert_center, appointments, my_day, business_settings_page, dispatch, imperial_tasks, dev_work, live, finance, owner_estimates, owner_setup, public_site, staff, messages_page, notifications_page
 from app.routes import account_security, local_node, security_center, ro_evidence, agent_api, shop_board
 from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
@@ -18,10 +18,11 @@ from app.routes import owner_questions_page
 from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_scheduler
+from app.scheduler import start_mail_sync, start_scheduler
 
 import os
 import time
@@ -68,6 +69,7 @@ app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
 app.include_router(ro_evidence.public_router, tags=["public"])
@@ -96,6 +98,8 @@ app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
+app.include_router(messages_page.router, tags=["messages"])
+app.include_router(notifications_page.router, tags=["notifications"])
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
 # Internal service-to-service API for the standalone messaging module (see
 # app/routes/internal_messaging.py) — gated by INTERNAL_API_KEY, not a user
@@ -260,6 +264,9 @@ def startup():
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
+    # The email check is the one background job that runs: it only reads Gmail into the inbox.
+    if not app.state.read_only and start_mail_sync():
+        logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
 
 def _message_page(title: str, detail: str, status: int) -> HTMLResponse:
     return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
