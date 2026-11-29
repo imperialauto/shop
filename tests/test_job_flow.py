@@ -9,7 +9,7 @@ from test_agent_api import ALL, PASSWORD, _Setup
 from app import customer_file, ro_status_policy
 from app.auth import hash_password
 from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
-from app.models import Customer, Invoice, LineItem, RepairOrder, User, Vehicle
+from app.models import Customer, Invoice, JobDeposit, LineItem, RepairOrder, User, Vehicle
 from app.routes.repair_orders import RO_STATUSES, line_item_revision
 
 SIGNATURE = "data:image/png;base64,iVBORw0KGgo="
@@ -56,6 +56,12 @@ class JobFlowTests(_Setup):
     def move(self, status, client=None):
         return (client or self.owner).post("/ro/3/update-status", data={"status": status})
 
+    def deposit(self, ro_id=3, amount=100.0):
+        """The customer's deposit, which Parts ordered needs since Nov 28."""
+        with self.Session() as db:
+            db.add(JobDeposit(repair_order_id=ro_id, amount=amount, method="cash", recorded_by="owner"))
+            db.commit()
+
     def texts(self):
         with self.Session() as db:
             return db.query(DispatchOutbound).count()
@@ -85,12 +91,17 @@ class JobFlowTests(_Setup):
         status, lines = self.job()
         self.assertEqual(lines, {1: "approved", 2: "approved", 3: "declined"})
         self.assertEqual(status, "approval_received")
+        self.assertNotIn("waiting_parts", self.options("owner"))  # no deposit yet
+        self.deposit()
         for step in ("waiting_parts", "in_progress", "complete"):
             self.assertIn(step, self.options("owner"), step)
             self.assertEqual(self.move(step).status_code, 302, step)
             self.assertEqual(self.job()[0], step)
         self.assertNotIn("delivered", self.options("tech"))
         self.assertEqual(self.move("delivered", self.tech).status_code, 403)
+        self.assertNotIn("delivered", self.options("owner"))  # billed work and no invoice yet
+        self.assertEqual(self.move("delivered").status_code, 409)
+        self.assertEqual(self.owner.post("/invoices/create/3").status_code, 302)
         self.assertEqual(self.move("delivered").status_code, 302)
         self.assertEqual(self.job()[0], "delivered")
         self.assertNotIn("cancelled", self.options("owner"))
@@ -114,6 +125,7 @@ class JobFlowTests(_Setup):
         self.assertEqual(status, "approval_received")
         self.assertIn("complete", self.options("owner"))  # the dead end: approval_received could not finish
         self.assertEqual(self.move("complete").status_code, 302)
+        self.owner.post("/invoices/create/3")
         self.assertIn("delivered", self.options("owner"))
         self.assertEqual(self.move("delivered").status_code, 302)
         self.assertEqual(self.job()[0], "delivered")
@@ -127,8 +139,18 @@ class JobFlowTests(_Setup):
         with self.Session() as db:
             self.assertEqual(db.query(DispatchItem).filter(DispatchItem.status != "closed").count(), 0)
 
+    def test_close_out_picked_up_needs_an_invoice(self):
+        self.owner.post("/ro/3/request-approval")
+        r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2"], "picked_up": "1",
+                                                     "source": "in_person"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.job()[0], "waiting_approval")  # nothing saved
+
     def test_close_out_done_and_picked_up_texts_nobody(self):
         self.owner.post("/ro/3/request-approval")
+        # Agreed on the phone and billed first: close-out can then mark it picked up.
+        self.owner.post("/ro/3/approve-in-person", data={"source": "phone", "line_ids": ["1", "2"]})
+        self.assertEqual(self.owner.post("/invoices/create/3").status_code, 302)
         r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2"], "picked_up": "1",
                                                      "source": "in_person"})
         self.assertEqual(r.headers["location"], "/ro/3?closed_out=delivered")
@@ -138,7 +160,7 @@ class JobFlowTests(_Setup):
         with self.Session() as db:
             done = {li.id: bool(li.completed_at) for li in db.get(RepairOrder, 3).line_items}
             self.assertEqual(done, {1: True, 2: True, 3: False})
-            self.assertEqual(db.query(Invoice).count(), 0)
+            self.assertEqual(db.query(Invoice).count(), 1)  # close-out makes no invoice of its own
             self.assertEqual(db.query(DispatchItem).filter(DispatchItem.status != "closed").count(), 0)
             self.assertTrue(db.query(DispatchAudit).filter(DispatchAudit.action == "job_closed_out").count())
         self.assertEqual(self.texts(), 0)
@@ -147,6 +169,7 @@ class JobFlowTests(_Setup):
     def test_close_out_done_but_not_picked_up_then_picked_up(self):
         r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2", "3"], "source": "phone"})
         self.assertEqual(r.headers["location"], "/ro/3?closed_out=complete")
+        self.owner.post("/invoices/create/3")
         self.assertIn("delivered", self.options("owner"))
         self.assertEqual(self.move("delivered").status_code, 302)
 
@@ -229,10 +252,29 @@ class JobFlowTests(_Setup):
     def test_parts_ordered_is_offered_once_work_is_approved(self):
         self.assertNotIn("waiting_parts", self.options("owner"))
         self.owner.post("/ro/3/approve-in-person", data={"source": "in_person", "line_ids": ["1", "2"]})
+        self.assertNotIn("waiting_parts", self.options("owner"))  # approved, but no deposit yet
+        self.deposit()
         self.assertIn("waiting_parts", self.options("owner"))
         self.assertEqual(dict(RO_STATUSES)["waiting_parts"], "Parts ordered")
         self.assertEqual(self.move("waiting_parts").status_code, 302)
         self.assertIn("Parts ordered", self.owner.get("/ro/3").text)
+
+    def test_parts_ordered_needs_a_deposit_unless_the_owner_overrides(self):
+        self.owner.post("/ro/3/approve-in-person", data={"source": "in_person", "line_ids": ["1", "2"]})
+        blocked = self.move("waiting_parts")
+        self.assertEqual(blocked.status_code, 409)
+        self.assertIn("deposit", blocked.text)
+        self.assertEqual(self.job()[0], "approval_received")
+        self.assertIn('id="parts-no-deposit"', self.owner.get("/ro/3").text)
+        self.assertNotIn('id="parts-no-deposit"', self.office.get("/ro/3").text)
+        office = self.office.post("/ro/3/update-status", data={"status": "waiting_parts", "deposit_override": "1"})
+        self.assertEqual(office.status_code, 409)  # only the owner can override
+        r = self.owner.post("/ro/3/update-status", data={"status": "waiting_parts", "deposit_override": "1"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.job()[0], "waiting_parts")
+        with self.Session() as db:
+            self.assertEqual(db.query(DispatchAudit).filter(DispatchAudit.action == "parts_without_deposit").count(), 1)
+        self.assertEqual(self.texts(), 0)
 
     def test_closed_not_going_ahead_is_owner_only_and_leaves_open_lists(self):
         self.assertEqual(self.move("cancelled", self.office).status_code, 403)

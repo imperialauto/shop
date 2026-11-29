@@ -43,7 +43,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLS
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app import agent_keys, board_agent, change_review, shop_board, website_alerts
+from app import agent_keys, board_agent, change_review, question_agent, shop_board, website_alerts
 from app.auth import get_current_user
 from app.config import SECRET_KEY
 from app.database import get_db
@@ -338,6 +338,10 @@ class _LineRemove(BaseModel):
     line_id: int = Field(gt=0, description="The line's id from get_job.")
 
 
+class _LineApproval(agent_api.LineApprovalIn):
+    job_id: int = Field(gt=0)
+
+
 class _Deposit(agent_api.DepositIn):
     job_id: int = Field(gt=0)
 
@@ -450,7 +454,8 @@ TOOLS = {
                         _CustomerUpdate, _call_update_customer, False),
     "add_vehicle": ("customers:write", "Add a vehicle to a customer. A VIN already on that customer returns the existing vehicle.",
                     _Vehicle, _call_vehicle, False),
-    "get_job": ("estimates:read", "One job (repair order) with its estimate lines.", _Job,
+    "get_job": ("estimates:read", "One job (repair order) with its estimate lines and its parts PO number. A PO "
+                "like IAC-PO-0021 on a parts receipt is job 21.", _Job,
                 lambda db, key, a: agent_api.get_job(a.job_id, db, key), True),
     "start_estimate": ("estimates:write", "Start a job with draft estimate lines. Nothing is sent to the customer.",
                        agent_api.EstimateIn, lambda db, key, a: agent_api.create_estimate(a, db, key), False),
@@ -459,7 +464,9 @@ TOOLS = {
                  agent_api.JobIn, lambda db, key, a: agent_api.open_job(a, db, key), False),
     "add_estimate_lines": ("estimates:write", "Add draft lines to an open job that has no invoice. For money off, send a line with "
                            "item_type discount and unit_price as the positive amount off (75 for $75 off); it shows as "
-                           "a discount on the approval page and invoice. Nothing is sent to the customer.", _Lines,
+                           "a discount on the approval page and invoice. A part line can carry image_url (a picture of the part) "
+                           "or part_link (the supplier product page), so the shop sees what it is adding and picking "
+                           "up; customers never see it. Nothing is sent to the customer.", _Lines,
                            lambda db, key, a: agent_api.add_lines(a.job_id, a.lines, db, key), False),
     "set_job_status": ("estimates:write", "Move a job (repair order) to another column on the job board: "
                        + ", ".join(agent_api.AGENT_STATUSES) + ". Same checks as the job page, so In Progress and "
@@ -484,6 +491,14 @@ TOOLS = {
                              "removed until they next answer. Totals come back recalculated and the removal is logged "
                              "on the job. Nothing is sent to anyone.", _LineRemove,
                              lambda db, key, a: agent_api.remove_line(a.job_id, a.line_id, db, key), False),
+    "set_line_approval": ("estimates:write", "Only when the owner says so: record the customer's answer on estimate "
+                          "lines: approved, declined, or waiting (back to waiting on them). source is how the customer "
+                          "told the owner (in_person or phone). Same limits as the job page: not on a finished, picked-up "
+                          "or closed job, not while it has an invoice, and not on discount lines or lines marked done. "
+                          "Declined lines drop out of the totals and the deposit. Logged on the job as recorded by the "
+                          "assistant on the owner's word. Nothing is sent to anyone.", _LineApproval,
+                          lambda db, key, a: agent_api.set_line_approval(a.job_id, agent_api.LineApprovalIn(
+                              line_ids=a.line_ids, decision=a.decision, source=a.source, note=a.note), db, key), False),
     "close_out_job": ("estimates:write", "Only when the owner says a job is done: record the customer's in-person "
                       "or phone approval of the listed lines, mark the work done, and move the job to Complete, or "
                       "Picked up when picked_up is true. Unlisted lines that were never agreed are marked not agreed "
@@ -526,6 +541,23 @@ TOOLS = {
     "set_board_todo": ("board", "Tick a shop TV to-do off (it moves to Completed) or put it back, by todo_id or task_key. "
                        "Ticking off a customer alert also clears it from Needs attention; alerts can't be put back.",
                        board_agent.BoardSet, lambda db, key, a: board_agent.set_todo(db, key, a), False),
+    "ask_owner_question": ("board", "Put a question for the owner in his Questions queue (dashboard Home and the "
+                           "Questions page), oldest first, with tap-to-answer buttons. Use it every time you ask him "
+                           "something a task waits on, so it can't go stale. Read his answer with "
+                           "list_owner_questions. Nothing is sent to anyone.", question_agent.QuestionAsk,
+                           lambda db, key, a: question_agent.ask(db, key, a), False),
+    "list_owner_questions": ("board", "The owner's Questions queue: questions still waiting on him (oldest first, "
+                             "with how long), and answers he gave that you haven't picked up yet. Act on each answer, "
+                             "then mark_answer_picked_up. Read only.", question_agent.QuestionList,
+                             lambda db, key, a: question_agent.list_questions(db, a), True),
+    "mark_answer_picked_up": ("board", "Mark the owner's answer as picked up once you've acted on it, so the "
+                              "Questions page shows Claude has it. By question_id or task_key. If he changes his "
+                              "answer later it comes back to list_owner_questions.", question_agent.QuestionRef,
+                              lambda db, key, a: question_agent.pick_up(db, key, a), False),
+    "withdraw_owner_question": ("board", "Take a question off the owner's queue when it no longer holds (it already "
+                                "happened, or he answered it somewhere else). By question_id or task_key.",
+                                question_agent.QuestionWithdraw,
+                                lambda db, key, a: question_agent.withdraw(db, key, a), False),
     "list_board_timers": ("board", "Countdown timers showing on the shop TV, soonest first, with time left; one that "
                           "ran out shows as time up for a while.", _Empty,
                           lambda db, key, a: board_agent.list_timers(db), True),
@@ -544,7 +576,8 @@ TOOLS = {
                      "only the TV, never the job.", board_agent.CarHere,
                      lambda db, key, a: board_agent.set_here(db, key, a), False),
     "set_job_clock": ("board", "Start or stop the work clock on a job, so the TV shows time worked against book time. "
-                      "Changes only the TV, never the job.", board_agent.JobClock,
+                      "Starting it on an approved job that hasn't started moves the job to In progress; stopping "
+                      "changes only the clock.", board_agent.JobClock,
                       lambda db, key, a: board_agent.set_clock(db, key, a), False),
     "update_job_notes": ("estimates:write", "Add a dated line to a job's tech notes and/or set its concern, as on the "
                          "job page. Nothing is sent to anyone.", _JobNotes, _call_job_notes, False),

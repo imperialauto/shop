@@ -8,7 +8,8 @@ billed. Ticked lines are marked done. The job moves to Complete, or straight to 
 
 Nothing is texted: the ready-for-pickup text and the review request that the status buttons
 start are skipped on purpose, any queued approval text is cancelled, and the website request is
-closed. No invoice is made here; make one from the job page if the customer owes anything.
+closed. No invoice is made here. Picked up is refused while the job has billable work and no
+invoice, so money owed never drops off the owed lists: close out as Complete, invoice, then pick up.
 """
 from datetime import datetime, timezone
 
@@ -76,6 +77,11 @@ def close_out(db: Session, ro: RepairOrder, actor: str, approved_ids, picked_up:
         if li.item_type == "discount" and li.approval in (None, "pending"):
             li.approval, li.decided_at, li.approval_source = "approved", now, "shop"
     ro.removed_since_approval = None
+    if picked_up:
+        from app import money_rules
+        owed = money_rules.pickup_error(ro)
+        if owed:
+            raise CloseOutError(409, owed + " Close it out as Complete, make the invoice, then mark it picked up.")
     before = ro.status
     ro.status = "delivered" if picked_up else "complete"
     from app import approval_links, website_alerts

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Questions — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "_question_styles.html" %}
+<div class="page-header">
+  <h1 class="page-title">Questions for you</h1>
+</div>
+<div class="page-body" style="max-width:720px; display:grid; gap:14px;">
+  <p style="margin:0; color:var(--imp-muted); font-size:13px;">
+    Everything Claude is waiting on you to answer, oldest first. Tap an answer or type your own; it goes straight back to Claude and the task moves.
+    Answering here doesn't send anything to a customer.
+  </p>
+
+  {% if saved %}<p class="card-sm" style="margin:0;" role="status">Got it. Claude picks your answer up from here.</p>{% endif %}
+
+  <section class="card-sm" aria-label="Waiting on you">
+    <h2 style="margin:0 0 6px; font-size:16px;">Waiting on you <span class="pill">{{ waiting|length }}</span></h2>
+    {% for q in waiting %}{% set back = "/questions" %}{% include "_question.html" %}
+    {% else %}<p style="margin:0; color:var(--imp-muted);">Nothing waiting on you. Nice.</p>{% endfor %}
+  </section>
+
+  {% if answered %}
+  <section class="card-sm" aria-label="Answered recently">
+    <h2 style="margin:0 0 6px; font-size:16px;">Answered recently</h2>
+    {% for q in answered %}
+    <div class="q-done" id="answered-{{ q.question_id }}">
+      <span>{{ q.question }}</span>
+      <span class="q-ans">{{ q.answer }}</span>
+      <span style="color:var(--imp-muted); font-size:12px;">{% if q.about %}{{ q.about }} · {% endif %}{{ q.answered_label or '' }} · {{ 'Claude has it' if q.status == 'picked_up' else 'Claude hasn’t picked it up yet' }}</span>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

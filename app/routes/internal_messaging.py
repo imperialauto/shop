@@ -127,6 +127,8 @@ def get_messaging_context(
         ],
         "openRepairOrder": None,
         "openInvoice": None,
+        # Any job ever, open or closed: the missed-call text skips past customers.
+        "repairOrderCount": db.query(RepairOrder).filter(RepairOrder.customer_id == customer.id).count(),
     }
 
     if open_ro:

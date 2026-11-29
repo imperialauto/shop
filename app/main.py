@@ -14,8 +14,10 @@ from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, 
 from app.routes import account_security, local_node, security_center, ro_evidence, agent_api, shop_board
 from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
+from app.routes import owner_questions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import mail as mail_routes
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_scheduler
 
@@ -31,6 +33,10 @@ import hashlib
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
+
+from app import shop_supplies  # noqa: E402
+
+shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
@@ -57,6 +63,7 @@ app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
@@ -67,6 +74,7 @@ app.include_router(invoices.router, prefix="/invoices", tags=["invoices"])
 app.include_router(finance_bank.router, prefix="/finance/bank", tags=["finance"])
 app.include_router(owner_estimates.router, prefix="/finance", tags=["finance"])
 app.include_router(finance.router, prefix="/finance", tags=["finance"])
+app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
@@ -77,6 +85,7 @@ app.include_router(security_center.router, tags=["settings"])
 app.include_router(alert_center.router, tags=["alerts"])
 app.include_router(my_day.router, tags=["my_day"])
 app.include_router(change_routes.router, tags=["changes"])
+app.include_router(owner_questions_page.router, tags=["questions"])
 app.include_router(shop_board.router, tags=["shop_board"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
@@ -566,6 +575,10 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
             context["scoreboard"] = None
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
+    context["questions"] = None
+    if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
+        from app import owner_questions
+        context["questions"] = owner_questions.home_card(db)
     return templates.TemplateResponse("dashboard.html", context)
 
 
