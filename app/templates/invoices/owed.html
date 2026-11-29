@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Money owed — Imperial Auto Care{% endblock %}
+{% block content %}
+
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold text-yellow-400">Money owed</h1>
+  <a href="/invoices" class="text-sm text-gold-400">All invoices</a>
+</div>
+
+{% if note %}
+<div class="card mb-4 text-sm" id="owed-note">{{ note }}</div>
+{% endif %}
+
+<div class="card mb-6" id="owed-total">
+  <div class="text-sm text-stone-400">Owed on finished work</div>
+  <div class="text-3xl font-bold text-yellow-400" data-owed="{{ '%.2f'|format(total) }}">{{ total|money }}</div>
+  <div class="text-sm text-stone-400">{{ invoiced_total|money }} on invoices{% if not_invoiced %} · {{ not_invoiced_total|money }} on finished jobs with no invoice yet{% endif %}</div>
+  <div class="text-xs text-stone-500 mt-1">Quotes that haven't been approved never show here.</div>
+</div>
+
+<h2 class="text-lg font-semibold text-yellow-400 mb-2">Invoices with a balance ({{ invoices|length }})</h2>
+<div class="card mb-6">
+  {% if invoices %}
+  <div class="overflow-x-auto">
+  <table id="owed-invoices">
+    <thead>
+      <tr><th>Job</th><th>Customer</th><th>Vehicle</th><th class="text-right">Owed</th><th class="text-right">Days</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in invoices %}
+      <tr data-invoice="{{ r.invoice_id }}">
+        <td class="font-mono"><a href="/invoices/{{ r.invoice_id }}" class="text-gold-400">Job #{{ r.job_id }}</a></td>
+        <td>{{ r.customer or '—' }}</td>
+        <td class="text-stone-400">{{ r.vehicle or '—' }}</td>
+        <td class="text-right font-semibold text-yellow-400">{{ r.balance|money }}</td>
+        <td class="text-right {% if r.days is not none and r.days >= 14 %}text-red-300{% endif %}">{{ r.days if r.days is not none else '—' }}</td>
+        <td class="text-right">
+          {% if can_text and r.can_text %}
+          <form method="post" action="/invoices/{{ r.invoice_id }}/text-balance" class="inline"
+                data-confirm="Text {{ r.customer or 'the customer' }} the {{ r.balance|money }} balance from the shop line?"
+                onsubmit="return confirm(this.dataset.confirm);">
+            <input type="hidden" name="confirm" value="send">
+            <button type="submit" class="btn-primary text-xs">Text balance</button>
+          </form>
+          {% if r.last_texted %}<div class="text-xs text-stone-500">Last texted {{ (r.last_texted|shop_time).strftime('%m/%d') }}</div>{% endif %}
+          {% elif can_text %}
+          <span class="text-xs text-stone-500">No cell on file</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="text-stone-500 text-sm">No invoice has money left on it.</p>{% endif %}
+</div>
+
+<h2 class="text-lg font-semibold text-yellow-400 mb-2">Finished, not invoiced ({{ not_invoiced|length }})</h2>
+<div class="card mb-6">
+  {% if not_invoiced %}
+  <div class="overflow-x-auto">
+  <table id="owed-jobs">
+    <thead>
+      <tr><th>Job</th><th>Customer</th><th>Vehicle</th><th class="text-right">Left after deposits</th><th class="text-right">Days</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in not_invoiced %}
+      <tr data-job="{{ r.job_id }}">
+        <td class="font-mono"><a href="/ro/{{ r.job_id }}" class="text-gold-400">Job #{{ r.job_id }}</a></td>
+        <td>{{ r.customer or '—' }}</td>
+        <td class="text-stone-400">{{ r.vehicle or '—' }}</td>
+        <td class="text-right font-semibold text-yellow-400">{{ r.balance|money }}</td>
+        <td class="text-right">{{ r.days if r.days is not none else '—' }}</td>
+        <td class="text-right">
+          <form method="post" action="/invoices/create/{{ r.job_id }}" class="inline">
+            <button type="submit" class="btn-secondary text-xs">Make invoice</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="text-stone-500 text-sm">Every finished job has an invoice.</p>{% endif %}
+</div>
+
+{% endblock %}
