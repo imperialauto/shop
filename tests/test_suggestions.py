@@ -14,7 +14,7 @@ from app.imperial_task_model import SUGGESTION_CATEGORY, ImperialTask
 from app.routes import imperial_tasks
 
 
-class SuggestionTests(_Flow):
+class _SuggestionBase(_Flow):
     def setUp(self):
         super().setUp()
         self.tasks_env = patch.dict(os.environ, {"IMPERIAL_TASKS_ENABLED": "true"})
@@ -35,6 +35,8 @@ class SuggestionTests(_Flow):
         self.assertFalse(error, out)
         return out
 
+
+class SuggestionTests(_SuggestionBase):
     def test_tools_are_listed(self):
         names = {t["name"] for t in self.rpc(self.headers, "tools/list").json()["result"]["tools"]}
         self.assertTrue({"add_suggestion", "list_suggestions", "update_suggestion"} <= names)
@@ -146,6 +148,48 @@ class SuggestionTests(_Flow):
             self.assertEqual(self.sign_in().get("/suggestions").status_code, 503)
         finally:
             self.tasks_env.start()
+
+
+class LiveTableRuleTests(_SuggestionBase):
+    """The live table only allows open/in_progress/blocked/done_verified/cancelled (imperial_task_status_ck)."""
+
+    ALLOWED = {"open", "in_progress", "blocked", "done_verified", "cancelled"}
+
+    def statuses(self):
+        with self.Session() as db:
+            return {t.status for t in db.query(ImperialTask).filter_by(category=SUGGESTION_CATEGORY).all()}
+
+    def test_every_stage_saves_an_allowed_status(self):
+        a = self.add("Leave-the-house shortcut")["suggestion"]["suggestion_id"]
+        b = self.add("Cancel the unused Railway services")["suggestion"]["suggestion_id"]
+        c = self.add("Zebra-stripe the parts list")["suggestion"]["suggestion_id"]
+        owner = self.sign_in()
+        owner.post(f"/suggestions/{a}", data={"move": "approve"})
+        self.tool("update_suggestion", suggestion_id=a, status="building")
+        self.assertLessEqual(self.statuses(), self.ALLOWED)
+        self.tool("update_suggestion", suggestion_id=a, status="built")
+        owner.post(f"/suggestions/{b}", data={"move": "pass"})
+        self.tool("update_suggestion", suggestion_id=c, status="withdrawn")
+        self.assertLessEqual(self.statuses(), self.ALLOWED)
+        out, _ = self.tool("list_suggestions")
+        self.assertEqual(out["counts"], {"suggested": 0, "approved": 0, "building": 0, "built": 1, "passed": 1,
+                                         "withdrawn": 1})
+        self.assertEqual(out["passed_titles"], ["Cancel the unused Railway services"])
+        # Approved and building share a table status but stay apart on the list.
+        d = self.add("Hey Siri what's next")["suggestion"]["suggestion_id"]
+        e = self.add("Hey Siri shop timer")["suggestion"]["suggestion_id"]
+        owner.post("/suggestions/approve-all", data={"ids": [str(d), str(e)]})
+        self.tool("update_suggestion", suggestion_id=e, status="building")
+        out, _ = self.tool("list_suggestions")
+        self.assertEqual([s["suggestion_id"] for s in out["approved_to_build"]], [d])
+        self.assertEqual([s["suggestion_id"] for s in out["building"]], [e])
+
+    def test_open_suggestions_stay_off_the_owner_task_lists(self):
+        self.add("Zebra-stripe the parts list")
+        with self.Session() as db:
+            self.assertEqual(self.statuses(), {"open"})
+            self.assertEqual(imperial_tasks.owner_dashboard_tasks(db, "owner")["tasks"], [])
+            self.assertNotIn("Zebra-stripe", json.dumps(task_board.board(db), default=str))
 
 
 class FingerprintTests(_Flow):

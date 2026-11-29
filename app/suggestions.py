@@ -7,7 +7,9 @@ Pass. Approved ones go back to Claude (list_suggestions) to build; passed ones d
 but are kept, so the same idea is never suggested twice.
 
 Stored as imperial_tasks rows in their own category, like the Questions queue, so no new table is
-needed. The statuses are this list's own words, so a suggestion never shows on another to-do list:
+needed. The live table only allows its own status words (open, in_progress, blocked, done_verified,
+cancelled), so each row keeps the list's own stage in its details and a matching table status
+(DB_STATUS). Every other to-do list leaves this category out. The stages:
 
 * suggested  waiting on the owner
 * approved   he said yes, waiting on Claude to start it
@@ -37,6 +39,17 @@ PASSED = "passed"
 WITHDRAWN = "withdrawn"
 STATUSES = (SUGGESTED, APPROVED, BUILDING, BUILT, PASSED, WITHDRAWN)
 ACTIVE = (SUGGESTED, APPROVED, BUILDING)
+# The table status each stage is saved under (the table's check constraint allows only these).
+DB_STATUS = {
+    SUGGESTED: "open",
+    APPROVED: "in_progress",
+    BUILDING: "in_progress",
+    BUILT: "done_verified",
+    PASSED: "cancelled",
+    WITHDRAWN: "cancelled",
+}
+_FROM_DB = {"open": SUGGESTED, "in_progress": APPROVED, "blocked": APPROVED, "done_verified": BUILT,
+            "cancelled": PASSED}
 
 # Rough effort, in words he'd use. The key is what Claude sends.
 EFFORTS = {
@@ -99,6 +112,17 @@ def info(task: ImperialTask) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def stage(task: ImperialTask) -> str:
+    """The suggestion's stage (suggested, approved, ...), kept in its details."""
+    value = info(task).get("stage")
+    return value if value in STATUSES else _FROM_DB.get(task.status, SUGGESTED)
+
+
+def _set_stage(task: ImperialTask, data: dict, value: str) -> None:
+    data["stage"] = value
+    task.status = DB_STATUS[value]
+
+
 def _save(task: ImperialTask, data: dict) -> None:
     task.details = json.dumps(data)
     task.updated_at = utc_now()
@@ -132,7 +156,7 @@ def to_json(task: ImperialTask) -> dict:
         "area": data.get("area"),
         "area_label": AREAS.get(data.get("area"), ""),
         "came_from": data.get("came_from"),
-        "status": task.status,
+        "status": stage(task),
         "added_at": added.isoformat() if added else None,
         "added_label": _shop_day(added),
         "owner_note": data.get("owner_note"),
@@ -149,17 +173,18 @@ def _query(db: Session):
 
 def by_status(db: Session, *statuses: str, newest_first: bool = False) -> list[ImperialTask]:
     order = (ImperialTask.updated_at.desc(), ImperialTask.id.desc()) if newest_first else (ImperialTask.created_at, ImperialTask.id)
-    return _query(db).filter(ImperialTask.status.in_(statuses)).order_by(*order).all()
+    rows = _query(db).filter(ImperialTask.status.in_({DB_STATUS[s] for s in statuses})).order_by(*order).all()
+    return [t for t in rows if stage(t) in statuses]
 
 
 def waiting_count(db: Session) -> int:
-    return _query(db).filter(ImperialTask.status == SUGGESTED).count()
+    return len(by_status(db, SUGGESTED))
 
 
 def counts(db: Session) -> dict:
     out = {status: 0 for status in STATUSES}
-    for (status,) in _query(db).with_entities(ImperialTask.status).all():
-        out[status] = out.get(status, 0) + 1
+    for task in _query(db).all():
+        out[stage(task)] += 1
     return out
 
 
@@ -190,9 +215,11 @@ def add(db: Session, actor: str, title: str, why: str, effort: str | None = None
     if existing is not None:
         return existing, False
     task = ImperialTask(title=title, source=SOURCE, external_id=key, category=SUGGESTION_CATEGORY,
-                        priority="normal", status=SUGGESTED)
-    _save(task, {"title": title, "why": why, "effort": effort, "area": area,
-                 "came_from": _clean(came_from, 200) or None, "added_by": actor})
+                        priority="normal")
+    data = {"title": title, "why": why, "effort": effort, "area": area,
+            "came_from": _clean(came_from, 200) or None, "added_by": actor}
+    _set_stage(task, data, SUGGESTED)
+    _save(task, data)
     db.add(task)
     db.flush()
     _audit(db, task, actor, "suggestion_added")
@@ -208,9 +235,10 @@ def decide(db: Session, suggestion_id: int, move: str, actor: str, note: str | N
     if task is None:
         raise LookupError("That suggestion isn't on the list.")
     allowed_from, to = OWNER_MOVES[move]
-    if task.status == to:
+    current = stage(task)
+    if current == to:
         return task  # a double tap changes nothing
-    if task.status not in allowed_from:
+    if current not in allowed_from:
         raise ValueError("Claude already started or finished that one, so it can't be changed here.")
     data = info(task)
     note = _clean(note, 500)
@@ -218,7 +246,7 @@ def decide(db: Session, suggestion_id: int, move: str, actor: str, note: str | N
         data["owner_note"] = note
     data["decided_at"] = utc_now().isoformat()
     data["decided_by"] = actor
-    task.status = to
+    _set_stage(task, data, to)
     _save(task, data)
     _audit(db, task, actor, f"suggestion_{move}")
     db.commit()
@@ -228,11 +256,13 @@ def decide(db: Session, suggestion_id: int, move: str, actor: str, note: str | N
 def approve_all(db: Session, ids: list[int], actor: str) -> int:
     """Approve several waiting suggestions in one tap. Returns how many moved."""
     moved = 0
-    for task in _query(db).filter(ImperialTask.id.in_(ids), ImperialTask.status == SUGGESTED).all():
+    for task in _query(db).filter(ImperialTask.id.in_(ids)).all():
+        if stage(task) != SUGGESTED:
+            continue
         data = info(task)
         data["decided_at"] = utc_now().isoformat()
         data["decided_by"] = actor
-        task.status = APPROVED
+        _set_stage(task, data, APPROVED)
         _save(task, data)
         _audit(db, task, actor, "suggestion_approve")
         moved += 1
@@ -246,20 +276,21 @@ def claude_update(db: Session, task: ImperialTask, status: str, actor: str, note
         raise ValueError("Status is building, built or withdrawn.")
     data = info(task)
     note = _clean(note, 500)
-    if task.status == status:
+    current = stage(task)
+    if current == status:
         if note and note != data.get("claude_note"):
             data["claude_note"] = note
             _save(task, data)
             db.commit()
             return True
         return False
-    if task.status not in CLAUDE_MOVES[status]:
+    if current not in CLAUDE_MOVES[status]:
         if status == WITHDRAWN:
             raise ValueError("Only a suggestion still waiting on him can be taken back.")
         raise ValueError("Only a suggestion he approved can be started or marked built.")
     if note:
         data["claude_note"] = note
-    task.status = status
+    _set_stage(task, data, status)
     _save(task, data)
     _audit(db, task, actor, f"suggestion_{status}")
     db.commit()
