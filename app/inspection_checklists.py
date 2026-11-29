@@ -29,15 +29,15 @@ DEFAULTS = [
         "Tires and tread", "Brakes", "Steering, front end and suspension", "Engine oil and coolant",
         "Fuel filters and water separator", "Air filter and intake", "Turbo and boost leaks",
         "Injectors and fuel leaks", "Cooling system and EGR cooler", "Exhaust, DPF and DEF",
-        "Belts and hoses", "Batteries and charging", "Glow plugs or grid heater",
+        "Belts and hoses", "Battery and charging", "Glow plugs or grid heater",
         "Transmission fluid and leaks", "Lights and wipers", "Warning lights and codes"]},
     {"key": "sprinter", "name": "Sprinter and European van", "items": [
         "Tires and tread", "Brakes", "Steering and suspension", "Engine oil and coolant",
         "Fuel filter and fuel leaks", "Injector seals", "Intake, EGR and boost leaks",
-        "Exhaust, DPF and AdBlue/DEF", "Glow plugs", "Belts and hoses", "Batteries and charging",
+        "Exhaust, DPF and AdBlue/DEF", "Glow plugs", "Belts and hoses", "Battery and charging",
         "Front and rear A/C and heat", "Lights and wipers", "Warning lights and codes"]},
     {"key": "uhaul", "name": "U-Haul fleet", "items": [
-        "Tires, tread and lug nuts", "Brakes", "Steering and suspension", "Fluids and leaks",
+        "Tires and tread", "Wheels and lug nuts", "Brakes", "Steering and suspension", "Fluids and leaks",
         "Belts and hoses", "Battery and charging", "Lights and reflectors", "Mirrors, glass and wipers",
         "Horn, seat belts and doors", "Cargo box, roll-up door and ramp", "Hitch, wiring and trailer plug",
         "A/C and heat", "Exhaust", "Warning lights and codes"]},
