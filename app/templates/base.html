@@ -322,7 +322,7 @@
   if (window.matchMedia('(max-width: 767px)').matches) {
     // On a phone the whole card opens the record, not just the small number.
     document.querySelectorAll('.main-content tbody tr').forEach((row) => {
-      const link = row.querySelector('a[href]');
+      const link = row.querySelector('a[href]:not(.part-thumb):not(.part-link)');  // a part picture is not the record
       if (!link || row.querySelector('form')) return;
       row.style.cursor = 'pointer';
       row.addEventListener('click', (event) => { if (!event.target.closest('a,button')) window.location = link.href; });

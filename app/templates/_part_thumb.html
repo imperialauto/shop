@@ -1,0 +1,11 @@
+{# Part picture thumbnail for shop pages only (never a customer page). pic is {"src", "href"} from
+   app/part_images.py. Tapping opens the product link, or the picture, in a new tab. A picture that fails
+   to load removes itself, so nothing broken shows. #}
+{% macro part_thumb(pic, alt, size=56) -%}
+{%- if pic and pic.src -%}
+<a href="{{ pic.href or pic.src }}" target="_blank" rel="noopener noreferrer" class="part-thumb" title="Open picture" aria-label="Open picture of {{ alt }}"
+   style="display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:{{ size }}px;height:{{ size }}px;border-radius:8px;overflow:hidden;background:#fff;border:1px solid rgba(120,113,108,.5);vertical-align:middle;"><img src="{{ pic.src }}" alt="{{ alt }}" loading="lazy" referrerpolicy="no-referrer" width="{{ size }}" height="{{ size }}" style="width:100%;height:100%;object-fit:contain;display:block;" onerror="this.parentNode.remove()"></a>
+{%- elif pic and pic.href -%}
+<a href="{{ pic.href }}" target="_blank" rel="noopener noreferrer" class="part-link text-xs text-stone-400 underline" style="display:inline-flex;align-items:center;min-height:32px;">Part link</a>
+{%- endif -%}
+{%- endmacro %}
