@@ -277,15 +277,19 @@ async def scheduled_sync():
 def _scheduled_sync_blocking():
     from sqlalchemy.exc import SQLAlchemyError
     from app.database import SessionLocal
+    import logging
+    log = logging.getLogger("uvicorn.error")  # the stream Railway shows
     db = SessionLocal()
     try:
         result = sync(db)
         db.commit()
-        if result.get("ok") and result.get("new"):
-            print(f"[Mail] {result['mode']}: {result['new']} new")
+        if not result.get("ok"):
+            log.warning("mail_sync failed: %s", result.get("reason"))
+        elif result.get("new"):
+            log.info("mail_sync %s: %s new", result["mode"], result["new"])
     except SQLAlchemyError as e:
         db.rollback()
-        print(f"[Mail] Sync skipped: {e.__class__.__name__}")
+        log.warning("mail_sync skipped: %s", e.__class__.__name__)
     finally:
         db.close()
 
