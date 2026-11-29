@@ -2,6 +2,7 @@
 {% block title %}Costs — Imperial Auto Care{% endblock %}
 {% macro usd(c) %}{% if c < 0 %}-{% endif %}${{ '{:,.2f}'.format((c|abs) / 100) }}{% endmacro %}
 {% macro price(m) %}${{ ('%.6f' % (m / 1000000)).rstrip('0').rstrip('.') if m % 10000 else '{:,.2f}'.format(m / 1000000) }}{% endmacro %}
+{% macro keep_range() %}{% if view.key != '30d' %}<input type="hidden" name="range" value="{{ view.key }}">{% endif %}{% endmacro %}
 {% macro cost_row(l) %}
 <div class="cost-row{% if not l.confirmed %} check{% endif %}">
   <div class="cost-main">
@@ -10,6 +11,7 @@
       {% if l.usage and l.usage.live %}<span class="cost-tag live">Live</span>{% endif %}
       {% if l.is_new %}<span class="cost-tag new">New</span>{% endif %}
       {% if not l.confirmed %}<span class="cost-tag warn">Not confirmed</span>{% endif %}
+      {% if l.to_cut %}<span class="cost-tag cut">To cut</span>{% endif %}
     </h3>
     <p>{{ l.billing_label }}{% if l.billing != 'per_use' and l.billing != 'monthly' %} · {{ usd(l.charge_cents) }} a charge{% endif %} · {{ l.category|capitalize }}{% if l.next_charge and l.billing != 'per_use' %} · next {{ l.next_charge.strftime('%a %b %-d') }}{% endif %}{% if l.source == 'bank' %} · found in a bank download{% endif %}</p>
     {% if l.usage %}<p class="cost-use">{{ '{:,}'.format(l.usage.units) }} {{ l.usage.unit_label }}{{ '' if l.usage.units == 1 else 's' }} {% if l.usage.live %}so far in {{ month_label }}{% else %}a month (typed){% endif %} × {{ price(l.usage.unit_micros) }} = {{ usd(l.usage.so_far_cents) }}{% if l.usage.live %} · about {{ '{:,}'.format(l.usage.month_end) }} by month end{% endif %}{% if l.charge_cents %} · plus {{ usd(l.charge_cents) }} base{% endif %}</p>{% endif %}
@@ -21,14 +23,15 @@
     <div class="amount">{{ usd(l.monthly_cents) }}<span>/mo</span></div>
     {% if l.from_bills %}<a class="cost-link" href="/finance/">Change on Money</a>
     {% else %}<div class="cost-actions">
-      {% if not l.confirmed %}<form method="post" action="/finance/costs/{{ l.cost_id }}/confirm"><button class="btn-secondary text-xs" type="submit">Confirm</button></form>{% endif %}
-      {% if l.status == 'active' %}<form method="post" action="/finance/costs/{{ l.cost_id }}/pause"><button class="cost-link" type="submit">Pause</button></form>
-      <form method="post" action="/finance/costs/{{ l.cost_id }}/cancel" data-confirm="Mark {{ l.name }} canceled? This only changes the dashboard. Cancel it with the company too."><button class="cost-link" type="submit">Mark canceled</button></form>
-      {% else %}<form method="post" action="/finance/costs/{{ l.cost_id }}/resume"><button class="cost-link" type="submit">Put back</button></form>{% endif %}
-      <form method="post" action="/finance/costs/{{ l.cost_id }}/delete" data-confirm="Remove {{ l.name }} from the list?"><button class="cost-link" type="submit">Remove</button></form>
+      {% if not l.confirmed %}<form method="post" action="/finance/costs/{{ l.cost_id }}/confirm">{{ keep_range() }}<button class="btn-secondary text-xs" type="submit">Confirm</button></form>{% endif %}
+      {% if l.status == 'active' %}<form method="post" action="/finance/costs/{{ l.cost_id }}/{{ 'keep' if l.to_cut else 'cut' }}">{{ keep_range() }}<button class="cost-link" type="submit">{{ 'Keep it' if l.to_cut else 'Mark to cut' }}</button></form>
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/pause">{{ keep_range() }}<button class="cost-link" type="submit">Pause</button></form>
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/cancel" data-confirm="Mark {{ l.name }} canceled? This only changes the dashboard. Cancel it with the company too.">{{ keep_range() }}<button class="cost-link" type="submit">Mark canceled</button></form>
+      {% else %}<form method="post" action="/finance/costs/{{ l.cost_id }}/resume">{{ keep_range() }}<button class="cost-link" type="submit">Put back</button></form>{% endif %}
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/delete" data-confirm="Remove {{ l.name }} from the list?">{{ keep_range() }}<button class="cost-link" type="submit">Remove</button></form>
     </div>
     <details class="cost-edit"><summary>Edit</summary>
-      <form method="post" action="/finance/costs/{{ l.cost_id }}/edit" class="cost-form">
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/edit" class="cost-form">{{ keep_range() }}
         <div><label class="form-label">Amount</label><input class="form-input" name="amount" inputmode="decimal" value="{{ '%.2f' % (l.charge_cents / 100) }}"></div>
         <div><label class="form-label">Billed</label><select class="form-select" name="billing">{% for b in billings %}<option value="{{ b }}"{% if b == l.billing %} selected{% endif %}>{{ billing_labels[b] }}</option>{% endfor %}</select></div>
         <div><label class="form-label">Next charge</label><input class="form-input" type="date" name="next_charge" value="{{ l.next_charge.isoformat() if l.next_charge else '' }}"></div>
@@ -78,6 +81,15 @@
   .cost-tag.live { background:var(--imp-ok-tint); color:var(--imp-ok); }
   .cost-tag.new { background:var(--imp-purple-soft); }
   .cost-tag.warn { background:var(--imp-warn-tint); color:var(--imp-warn); }
+  .cost-tag.cut { background:var(--imp-danger-tint); color:var(--imp-danger); }
+  .cost-ranges { display:flex; flex-wrap:wrap; gap:6px; margin:14px 0 0; }
+  .cost-ranges a { display:inline-flex; align-items:center; min-height:40px; padding:0 14px; border-radius:99px; border:1px solid var(--imp-line); color:var(--imp-ink); font-size:13px; text-decoration:none; }
+  .cost-ranges a[aria-current="page"] { background:var(--imp-gold-dark); border-color:var(--imp-gold-dark); color:#fff; font-weight:650; }
+  .cost-range { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:12px 0 0; }
+  .cost-cut { padding:9px 0; border-bottom:1px solid var(--imp-line); font-size:13px; color:var(--imp-ink); }
+  .cost-cut:last-child { border-bottom:0; }
+  .cost-cut .top { display:flex; justify-content:space-between; gap:10px; font-weight:600; }
+  .cost-cut p { margin:3px 0 0; font-size:12px; color:var(--imp-muted); line-height:1.45; }
   .cost-actions { display:flex; gap:8px; justify-content:flex-end; align-items:center; flex-wrap:wrap; margin-top:6px; }
   .cost-actions form { margin:0; }
   .cost-actions .btn-secondary { min-height:36px; }
@@ -101,7 +113,7 @@
   .cost-soon span { color:var(--imp-muted); }
   .cost-meter { display:flex; justify-content:space-between; font-size:13px; padding:6px 0; color:var(--imp-ink); }
   .cost-meter strong { font-variant-numeric:tabular-nums; }
-  @media (max-width: 900px) { .cost-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .cost-grid { grid-template-columns:1fr; } }
+  @media (max-width: 900px) { .cost-range { grid-template-columns:1fr; } .cost-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .cost-grid { grid-template-columns:1fr; } }
   @media (max-width: 520px) { .cost-stats { gap:8px; } .cost-stat { padding:12px; } .cost-form { grid-template-columns:1fr; } .cost-row { flex-direction:column; } .cost-side { text-align:left; max-width:none; } .cost-actions { justify-content:flex-start; } }
 </style>
 <div class="page-body cost-wrap">
@@ -114,6 +126,15 @@
   {% if notice %}<div class="cost-banner ok" role="status">{{ notice }}</div>{% endif %}
   {% for p in problems %}<div class="cost-banner bad" role="alert">{{ p }}</div>{% endfor %}
   {% if business.unconfirmed %}<div class="cost-banner warn" role="status">{{ business.unconfirmed }} cost{{ '' if business.unconfirmed == 1 else 's' }} found automatically need{{ 's' if business.unconfirmed == 1 else '' }} a look. Tap Confirm if right, Remove if not.</div>{% endif %}
+
+  <nav class="cost-ranges" aria-label="Date range">
+    {% for key, label, d, m in ranges %}<a href="/finance/costs{{ '' if key == '30d' else '?range=' ~ key }}"{% if key == view.key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  <div class="cost-range">
+    <div class="card cost-stat"><div class="name">Shop costs, {{ view.phrase }}</div><div class="value">{{ usd(view.spread.business) }}</div><div class="hint">{{ view.start.strftime('%b %-d') }}{% if view.days > 1 %} to {{ view.last_day.strftime('%b %-d, %Y') }}{% endif %}, every cost spread evenly over {{ view.days }} day{{ '' if view.days == 1 else 's' }}</div></div>
+    <div class="card cost-stat"><div class="name">Shop charges dated in this range</div><div class="value">{{ usd(view.dated_total.business) }}</div><div class="hint">What actually comes out on those days{% if view.undated.business %}; {{ view.undated.business }} cost{{ '' if view.undated.business == 1 else 's' }} with no date aren't in this{% endif %}</div></div>
+    <div class="card cost-stat"><div class="name">Personal, same range</div><div class="value">{{ usd(view.spread.personal) }}</div><div class="hint">{{ usd(view.dated_total.personal) }} dated in the range</div></div>
+  </div>
 
   <div class="cost-stats">
     <div class="card cost-stat"><div class="name">Shop costs a month</div><div class="value">{{ usd(business.monthly) }}</div><div class="hint">{{ business.lines|length }} cost{{ '' if business.lines|length == 1 else 's' }}, pay-per-use at this month's pace</div></div>
@@ -147,10 +168,18 @@
     </div>
 
     <div class="cost-col">
+      <section class="card cost-card" aria-labelledby="cost-cut-h">
+        <h2 id="cost-cut-h">Worth a look</h2>
+        <p class="cap">Costs you marked to cut, several costs doing the same job, and prices that went up. Nothing here cancels anything.{% if business.to_cut or personal.to_cut %} Cutting the ones you marked saves {{ usd(business.to_cut + personal.to_cut) }} a month.{% endif %}</p>
+        {% for c in cuts %}<div class="cost-cut"><div class="top"><span>{{ c.title }}</span><span>{{ usd(c.monthly_cents) }}/mo</span></div><p>{{ c.detail }}</p></div>
+        {% else %}<p class="cap">Nothing stands out. Tap Mark to cut on any cost you want to drop.</p>{% endfor %}
+      </section>
+
       <section class="card cost-card" aria-labelledby="cost-soon-h">
-        <h2 id="cost-soon-h">Charges in the next 7 days</h2>
-        {% for l in soon %}<div class="cost-soon"><div>{{ l.name }} <span>· {{ l.next_charge.strftime('%a %b %-d') }}{{ ' · personal' if l.scope == 'personal' }}</span></div><strong>{{ usd(l.charge_cents) }}</strong></div>
-        {% else %}<p class="cap">Nothing due this week with a date on it.</p>{% endfor %}
+        <h2 id="cost-soon-h">Charges {{ view.phrase if view.key == '1d' else 'in the ' ~ view.phrase }}</h2>
+        {% for c in view.dated[:40] %}<div class="cost-soon"><div>{{ c.name }} <span>· {{ c.day.strftime('%a %b %-d') }}{{ ' · personal' if c.scope == 'personal' }}{{ ' · not confirmed' if not c.confirmed }}</span></div><strong>{{ usd(c.amount_cents) }}</strong></div>
+        {% else %}<p class="cap">Nothing with a date on it in this range.</p>{% endfor %}
+        {% if view.dated|length > 40 %}<p class="cap">And {{ view.dated|length - 40 }} more. Pick a shorter range to see them.</p>{% endif %}
       </section>
 
       <section class="card cost-card" aria-labelledby="cost-cat-h">

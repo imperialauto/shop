@@ -33,13 +33,13 @@ router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 NOT_SET_UP = "The cost tracker isn't set up on this server yet, so nothing was saved."
 MAX_STATEMENT_BYTES = 2_000_000
-ACTIONS = ("confirm", "pause", "resume", "cancel", "delete", "edit")
+ACTIONS = ("confirm", "pause", "resume", "cancel", "delete", "edit", "cut", "keep")
 PASTE_HELP = ("One cost a line: name | amount | then any of: monthly, yearly, weekly, quarterly, per use | "
               "next charge date | business or personal | category | each 0.0079 text | texts_out | used 300 | unconfirmed")
 
 
-def _back(notice: str = "", problems: list[str] | None = None) -> RedirectResponse:
-    query = []
+def _back(notice: str = "", problems: list[str] | None = None, range_key: str = "") -> RedirectResponse:
+    query = [("range", range_key)] if range_key in cplan.RANGE_KEYS and range_key != cplan.DEFAULT_RANGE else []
     if notice:
         query.append(("notice", notice))
     query += [("problem", p) for p in (problems or [])[:10]]
@@ -77,6 +77,7 @@ def costs_page(request: Request, db: Session = Depends(get_db)):
         bills = []
     meters = usage_meter.counts(db, today) if ready else {}
     summary = cplan.summarize(costs, bills, meters, today)
+    view = cplan.range_view(summary, today, request.query_params.get("range"))
     return templates.TemplateResponse("finance/costs.html", {
         "request": request,
         "user": user,
@@ -85,6 +86,9 @@ def costs_page(request: Request, db: Session = Depends(get_db)):
         "business": summary["business"],
         "personal": summary["personal"],
         "soon": cplan.charges_soon(summary, today),
+        "view": view,
+        "ranges": cplan.RANGES,
+        "cuts": cplan.cut_list(summary),
         "meters": meters,
         "meter_names": usage_meter.METERS,
         "month_label": today.strftime("%B"),
@@ -129,8 +133,8 @@ async def _save(request: Request, db: Session, work) -> RedirectResponse:
         db.commit()
     except SQLAlchemyError:
         db.rollback()
-        return _back("", [NOT_SET_UP])
-    return _back(notice, problems)
+        return _back("", [NOT_SET_UP], str(form.get("range", "")))
+    return _back(notice, problems, str(form.get("range", "")))
 
 
 @router.post("/add")
@@ -256,6 +260,14 @@ async def cost_action(cost_id: int, action: str, request: Request, db: Session =
             cost.status, cost.ended_on = "canceled", today
             _log(db, user.username, "cost_canceled", cost.name)
             return f"Marked {cost.name} canceled. This only changes the dashboard, not the account with the company.", []
+        if action == "cut":
+            cost.to_cut = True
+            _log(db, user.username, "cost_marked_to_cut", cost.name)
+            return f"{cost.name} is on your cut list. Nothing is canceled with the company.", []
+        if action == "keep":
+            cost.to_cut = False
+            _log(db, user.username, "cost_kept", cost.name)
+            return f"{cost.name} is off your cut list.", []
         if action == "delete":
             _log(db, user.username, "cost_deleted", f"{cost.name} {plan.dollars(cost.amount_cents)} {cost.billing}")
             db.delete(cost)

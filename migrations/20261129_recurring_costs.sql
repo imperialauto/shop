@@ -27,11 +27,14 @@ CREATE TABLE IF NOT EXISTS recurring_costs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   ended_on DATE,
+  to_cut BOOLEAN NOT NULL DEFAULT FALSE,
   CONSTRAINT recurring_cost_scope_ck CHECK (scope IN ('business','personal')),
   CONSTRAINT recurring_cost_billing_ck CHECK (billing IN ('weekly','monthly','quarterly','yearly','per_use')),
   CONSTRAINT recurring_cost_status_ck CHECK (status IN ('active','paused','canceled')),
   CONSTRAINT recurring_cost_amount_ck CHECK (amount_cents >= 0 AND unit_micros >= 0)
 );
+-- Added the same night as the table, before it was applied anywhere but a disposable test copy:
+ALTER TABLE recurring_costs ADD COLUMN IF NOT EXISTS to_cut BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS ix_recurring_costs_scope_status ON recurring_costs (scope, status);
 CREATE TABLE IF NOT EXISTS usage_counts (
   id SERIAL PRIMARY KEY,

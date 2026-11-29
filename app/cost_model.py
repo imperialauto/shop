@@ -48,6 +48,7 @@ class RecurringCost(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
     ended_on = Column(Date)
+    to_cut = Column(Boolean, nullable=True, default=False)   # he marked it to cut; only a flag, changes nothing
 
 
 class UsageCount(Base):

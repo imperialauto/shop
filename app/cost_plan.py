@@ -128,6 +128,7 @@ class CostLine:
     last_charged_cents: int | None = None
     meter: str | None = None
     units_typed: int | None = None
+    to_cut: bool = False
 
     @property
     def from_bills(self) -> bool:
@@ -153,6 +154,7 @@ class ScopeCosts:
     added_recently: int = 0      # monthly total of costs added in the last NEW_DAYS days
     unconfirmed: int = 0
     saved: int = 0               # monthly total of paused and canceled costs
+    to_cut: int = 0              # monthly total of costs he marked to cut
 
     @property
     def yearly(self) -> int:
@@ -188,7 +190,7 @@ def cost_line(cost, meter_counts: dict, today: date) -> CostLine:
         confirmed=bool(cost.confirmed), source=cost.source, note=cost.note, cost_id=cost.id,
         is_new=created is not None and (today - created).days <= NEW_DAYS, usage=usage,
         last_charged_on=cost.last_charged_on, last_charged_cents=cost.last_charged_cents,
-        meter=cost.meter, units_typed=cost.units_typed)
+        meter=cost.meter, units_typed=cost.units_typed, to_cut=bool(getattr(cost, "to_cut", False)))
 
 
 def bill_lines(bills, taken: set, today: date) -> list:
@@ -242,6 +244,8 @@ def summarize(costs, bills, meter_counts: dict, today: date) -> dict:
                 totals.added_recently += line.monthly_cents
             if not line.confirmed:
                 totals.unconfirmed += 1
+            if line.to_cut:
+                totals.to_cut += line.monthly_cents
     return out
 
 
@@ -251,6 +255,121 @@ def charges_soon(summary: dict, today: date, days: int = 7) -> list:
     found = [line for totals in summary.values() for line in totals.lines
              if line.next_charge and today <= line.next_charge <= end and line.billing != "per_use"]
     return sorted(found, key=lambda l: (l.next_charge, l.name.lower()))
+
+
+# --- a chosen date range ----------------------------------------------------------------------------------
+
+# key, label, days, months: a range counts days from today, or whole months for the longer ones.
+RANGES = (("1d", "Today", 1, 0), ("3d", "3 days", 3, 0), ("7d", "1 week", 7, 0), ("14d", "2 weeks", 14, 0),
+          ("30d", "30 days", 30, 0), ("3m", "3 months", 0, 3), ("6m", "6 months", 0, 6), ("12m", "12 months", 0, 12))
+RANGE_KEYS = {key for key, *_ in RANGES}
+RANGE_PHRASES = {"1d": "today", "3d": "next 3 days", "7d": "next 7 days", "14d": "next 14 days", "30d": "next 30 days",
+                 "3m": "next 3 months", "6m": "next 6 months", "12m": "next 12 months"}
+DEFAULT_RANGE = "30d"
+DAYS_PER_MONTH = 365.25 / 12
+
+
+@dataclass
+class DatedCharge:
+    day: date
+    name: str
+    scope: str
+    amount_cents: int
+    confirmed: bool
+
+
+@dataclass
+class RangeView:
+    key: str
+    label: str
+    phrase: str               # "next 7 days", "today"
+    start: date
+    last_day: date            # inclusive
+    days: int
+    spread: dict              # {scope: cents} the monthly total spread over these days
+    dated: list               # DatedCharge, soonest first
+    dated_total: dict         # {scope: cents} charges that fall on a date in the range
+    undated: dict             # {scope: count} costs with no next charge date (only in the spread)
+
+
+def range_view(summary: dict, today: date, key: str | None) -> RangeView:
+    """What the costs come to over the chosen range, from today. Two figures: every cost spread evenly over
+    the days (so a yearly plan counts its share), and the charges that actually land on a date inside it."""
+    key = key if key in RANGE_KEYS else DEFAULT_RANGE
+    _, label, days, months = next(r for r in RANGES if r[0] == key)
+    end = add_months(today, months) if months else today + timedelta(days=days)
+    days = (end - today).days
+    spread, dated_total, undated, dated = {}, {}, {}, []
+    for scope, totals in summary.items():
+        spread[scope] = round(totals.monthly * days / DAYS_PER_MONTH)
+        dated_total[scope], undated[scope] = 0, 0
+        for line in totals.lines:
+            if line.billing == "per_use" and not line.charge_cents:
+                continue  # usage only: it's in the spread, but it has no charge date of its own
+            day = line.next_charge
+            if day is None:
+                undated[scope] += 1
+                continue
+            guard = 0
+            while day is not None and day < end and guard < 400:
+                if day >= today:
+                    dated.append(DatedCharge(day, line.name, scope, line.charge_cents, line.confirmed))
+                    dated_total[scope] += line.charge_cents
+                day, guard = step(day, line.billing), guard + 1
+    dated.sort(key=lambda c: (c.day, c.name.lower()))
+    return RangeView(key=key, label=label, phrase=RANGE_PHRASES[key], start=today, last_day=end - timedelta(days=1), days=days,
+                     spread=spread, dated=dated, dated_total=dated_total, undated=undated)
+
+
+# --- costs worth a look before they renew ---------------------------------------------------------------
+
+OVERLAP_CATEGORIES = ("phone", "internet", "software", "ai", "storage", "data", "hosting", "insurance")
+CATEGORY_WORDS = {"phone": "phone", "internet": "internet", "software": "software", "ai": "AI",
+                  "storage": "storage", "data": "repair data", "hosting": "hosting", "insurance": "insurance"}
+
+
+@dataclass
+class CutItem:
+    kind: str          # overlap, price_up, unused, marked
+    title: str
+    detail: str
+    monthly_cents: int  # what it costs a month (for an overlap, all of them together)
+
+
+def cut_list(summary: dict) -> list:
+    """Costs worth a look: ones he marked to cut, several costs doing the same job, a price that went up,
+    and pay-per-use plans with a monthly fee that weren't used this month. Only flags; changes nothing."""
+    items = []
+    for scope, totals in summary.items():
+        where = "" if scope == "business" else " (personal)"
+        marked = [l for l in totals.lines if l.to_cut]
+        for line in marked:
+            items.append(CutItem("marked", f"{line.name}{where}", "You marked this to cut. Cancel it with the company, "
+                                 "then tap Mark canceled here.", line.monthly_cents))
+        groups = {}
+        for line in totals.lines:
+            if line.category in OVERLAP_CATEGORIES:
+                groups.setdefault(line.category, []).append(line)
+        for category, lines in groups.items():
+            if len(lines) < 2:
+                continue
+            names = ", ".join(f"{l.name} {_dollars(l.monthly_cents)}" for l in lines[:4])
+            items.append(CutItem("overlap", f"{len(lines)} {CATEGORY_WORDS[category]} costs{where}",
+                                 f"{names}. Could one of them go?", sum(l.monthly_cents for l in lines)))
+        for line in totals.lines:
+            if line.price_changed and line.last_charged_cents > line.charge_cents:
+                items.append(CutItem("price_up", f"{line.name}{where} went up",
+                                     f"Last charge {_dollars(line.last_charged_cents)}, usually "
+                                     f"{_dollars(line.charge_cents)}.", line.last_charged_cents - line.charge_cents))
+            if line.usage and line.charge_cents and line.usage.live and line.usage.units == 0:
+                items.append(CutItem("unused", f"{line.name}{where} not used this month",
+                                     f"It still charges {_dollars(line.charge_cents)} a month.", line.charge_cents))
+    order = {"marked": 0, "overlap": 1, "price_up": 2, "unused": 3}
+    return sorted(items, key=lambda i: (order[i.kind], -i.monthly_cents))
+
+
+def _dollars(cents_value: int) -> str:
+    return f"${cents_value / 100:,.2f}"
 
 
 # --- typing or pasting costs in ------------------------------------------------------------------------

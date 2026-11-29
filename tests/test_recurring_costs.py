@@ -177,6 +177,51 @@ class SummaryTests(unittest.TestCase):
         same = cplan.cost_line(cost(id=9, name="Railway", amount_cents=500, last_charged_cents=500), {}, TODAY)
         self.assertFalse(same.price_changed)
 
+    def test_date_ranges(self):
+        out = cplan.summarize(self.costs, self.bills, {}, TODAY)
+        week = cplan.range_view(out, TODAY, "7d")
+        self.assertEqual((week.key, week.phrase, week.days, week.last_day), ("7d", "next 7 days", 7, date(2026, 11, 27)))
+        self.assertEqual([(c.name, c.day) for c in week.dated],
+                         [("ALLDATA", date(2026, 11, 25)), ("Gone tool", date(2026, 11, 26))])
+        self.assertEqual(week.dated_total["business"], 28444 + 3000)
+        self.assertEqual(week.undated["business"], 2)               # Canva and Cloud API have no charge date
+        self.assertEqual(week.spread["business"], round(out["business"].monthly * 7 / cplan.DAYS_PER_MONTH))
+        quarter = cplan.range_view(out, TODAY, "3m")
+        self.assertEqual(quarter.days, (date(2027, 2, 21) - TODAY).days)
+        names = [c.name for c in quarter.dated]
+        self.assertEqual((names.count("ALLDATA"), names.count("Shop rent"), names.count("Gone tool")), (3, 3, 3))
+        self.assertNotIn("Quo texts", names)                          # usage only, no charge of its own
+        self.assertEqual(quarter.dated_total["business"], 3 * (28444 + 187900 + 3000))
+        self.assertEqual(quarter.undated["personal"], 1)
+        self.assertEqual(cplan.range_view(out, TODAY, "1d").dated, [])
+        self.assertEqual(cplan.range_view(out, TODAY, "forever").key, "30d")
+        year = cplan.range_view(out, TODAY, "12m")
+        self.assertEqual(year.days, 365)
+        self.assertEqual([c.name for c in year.dated].count("ALLDATA"), 12)
+
+    def test_cut_list(self):
+        found = [
+            cost(id=1, name="Cox", scope="personal", category="internet", amount_cents=15200),
+            cost(id=2, name="Spectrum", scope="personal", category="internet", amount_cents=17900),
+            cost(id=3, name="Old app", category="software", amount_cents=2000, to_cut=True),
+            cost(id=4, name="Railway", category="hosting", amount_cents=500, last_charged_cents=931),
+            cost(id=5, name="Groq", category="ai", billing="per_use", amount_cents=1000, unit_micros=2000,
+                 meter="ai_calls"),
+            cost(id=6, name="Paused dupe", scope="personal", category="internet", amount_cents=5000, status="paused"),
+        ]
+        out = cplan.summarize(found, [], {"ai_calls": 0}, TODAY)
+        self.assertEqual(out["business"].to_cut, 2000)
+        cuts = cplan.cut_list(out)
+        self.assertEqual([(c.kind, c.title) for c in cuts], [
+            ("marked", "Old app"),
+            ("overlap", "2 internet costs (personal)"),
+            ("price_up", "Railway went up"),
+            ("unused", "Groq not used this month")])
+        self.assertEqual(cuts[1].monthly_cents, 15200 + 17900)       # the paused one isn't counted
+        self.assertIn("Cox $152.00", cuts[1].detail)
+        self.assertEqual(cuts[2].monthly_cents, 431)
+        self.assertEqual(cplan.cut_list(cplan.summarize([], [], {}, TODAY)), [])
+
 
 class UsageMeterTests(unittest.TestCase):
     def setUp(self):
@@ -342,6 +387,37 @@ class CostsPageTests(unittest.TestCase):
         self.assertEqual(owner.post(f"/finance/costs/{ids['Railway']}/wipe").status_code, 404)
         self.assertIn("That+cost+is+gone", owner.post("/finance/costs/999/confirm").headers["location"])
         self.assertEqual(list(self.saved()), ["Railway"])
+
+    def test_date_range_and_cut_list(self):
+        owner = self.sign_in()
+        owner.post("/finance/costs/paste", data={"costs": (
+            "ALLDATA | 284.44 | 11/25 | data\nCox | 152 | personal | internet\nSpectrum | 179 | personal | internet")})
+        with self.Session() as db:
+            ids = {c.name: c.id for c in db.query(RecurringCost)}
+        page = owner.get("/finance/costs").text
+        self.assertIn('href="/finance/costs" aria-current="page">30 days', page)
+        self.assertIn("Worth a look", page)
+        self.assertIn("2 internet costs (personal)", page)
+        week = owner.get("/finance/costs?range=7d").text
+        self.assertIn('aria-current="page">1 week', week)
+        self.assertIn("Shop costs, next 7 days", week)
+        self.assertIn('name="range" value="7d"', week)
+        self.assertIn("Wed Nov 25", week)
+        today = owner.get("/finance/costs?range=1d").text
+        self.assertNotIn("Wed Nov 25", today[today.index("Charges today"):today.index("Where it goes")])
+        cut = owner.post(f"/finance/costs/{ids['Spectrum']}/cut", data={"range": "7d"})
+        self.assertIn("range=7d", cut.headers["location"])
+        self.assertIn("on+your+cut+list", cut.headers["location"])
+        page = owner.get("/finance/costs").text
+        self.assertIn("To cut", page)
+        self.assertIn("saves $179.00 a month", page)
+        self.assertEqual(self.saved()["Spectrum"][2], "active")       # a flag only; nothing is canceled
+        kept = owner.post(f"/finance/costs/{ids['Spectrum']}/keep")
+        self.assertNotIn("range=", kept.headers["location"])
+        self.assertNotIn("saves $179.00", owner.get("/finance/costs").text)
+        with self.Session() as db:
+            self.assertEqual([c.action for c in db.query(FinanceChange).order_by(FinanceChange.id)][-2:],
+                             ["cost_marked_to_cut", "cost_kept"])
 
     def test_bank_download_adds_new_and_updates_known(self):
         owner = self.sign_in()
