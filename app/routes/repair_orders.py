@@ -230,6 +230,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
         "inspection_areas": _evidence().INSPECTION_AREAS,
+        "earlier_inspection": _inspection_followup().for_job(db, ro),
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS,
         "progress": _evidence().progress(ro),
@@ -249,6 +250,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
     })
+
+
+def _inspection_followup():
+    from app import inspection_followup
+
+    return inspection_followup
 
 
 def _receipts():
