@@ -10,7 +10,7 @@
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap; margin-left:auto;">
     <a href="/mail/compose" class="btn-primary">New email</a>
-    <form method="post" action="/mail/sync" style="margin:0;"><input type="hidden" name="next" value="{{ request.url.path }}?{{ request.url.query }}"><button class="btn-secondary">Check now</button></form>
+    <form method="post" action="/mail/sync" onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='Checking…';" style="margin:0;"><input type="hidden" name="next" value="{{ request.url.path }}?{{ request.url.query }}"><button class="btn-secondary">Check now</button></form>
     <a href="/mail/settings" class="btn-secondary" aria-label="Email settings">Settings</a>
   </div>
 </div>
