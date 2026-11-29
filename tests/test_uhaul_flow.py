@@ -370,6 +370,8 @@ class FlowTests(_Flow):
             ro = db.get(RepairOrder, ro_id)
             self.assertTrue(ro_status_policy.paid_by_uhaul(ro))
             self.assertIsNone(ro_status_policy.status_error(ro, "waiting_parts", "tech"))
+            with patch.dict(os.environ, {"UHAUL_ENABLED": "false"}):  # switched off: the usual deposit rule
+                self.assertFalse(ro_status_policy.paid_by_uhaul(ro))
             c = Customer(first_name="Pat", last_name="Example", phone="+15555550100", customer_type="fleet",
                          fleet_name="Other Fleet Co")
             db.add(c); db.flush()

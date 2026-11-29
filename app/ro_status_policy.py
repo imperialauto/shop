@@ -6,6 +6,8 @@ estimate-approval routes remain independent and keep their existing semantics.
 
 This module has no side effects, database writes, or outbound messaging.
 """
+import os
+
 from app.models import RepairOrder
 
 
@@ -36,7 +38,10 @@ def has_deposit(ro) -> bool:
 
 def paid_by_uhaul(ro) -> bool:
     """A U-Haul job: U-Haul okays the work on its repair PO and pays through its vendor portal, so there is
-    no customer deposit to wait for before ordering parts."""
+    no customer deposit to wait for before ordering parts. Only once the U-Haul page is switched on, so a
+    live U-Haul customer's jobs keep the usual approval and deposit rules until then."""
+    if os.getenv("UHAUL_ENABLED", "").strip().lower() != "true":
+        return False
     customer = getattr(ro, "customer", None)
     return (getattr(customer, "customer_type", None) == "fleet"
             and (getattr(customer, "fleet_name", None) or "").strip().lower().startswith("u-haul"))
