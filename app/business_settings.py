@@ -68,6 +68,9 @@ KEYS = {
     "change_approvals": "CHANGE_APPROVALS_JSON",
     # Automatic shop supplies (app/shop_supplies.py): {"on": true, "rate": 0.08, "cap": 35, "waived": [job ids]}.
     "shop_supplies_rules": "SHOP_SUPPLIES_RULES_JSON",
+    # Inspection checklists by vehicle (app/inspection_checklists.py): the lists, and each job's switched list.
+    "inspection_checklists": "INSPECTION_CHECKLISTS_JSON",
+    "inspection_checklist_picks": "INSPECTION_CHECKLIST_PICKS_JSON",
 }
 CACHE_SECONDS = 15
 _cache: dict = {"at": 0.0, "values": None}

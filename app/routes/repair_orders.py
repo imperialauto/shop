@@ -229,7 +229,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
-        "inspection_areas": _evidence().INSPECTION_AREAS,
+        **_checklist_context(ro),
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS,
         "progress": _evidence().progress(ro),
@@ -282,6 +282,14 @@ def _today():
     from datetime import datetime as _dt
     from app.routes.invoices import _shop_day
     return _shop_day(_dt.utcnow()).isoformat()
+
+
+def _checklist_context(ro) -> dict:
+    """The job's inspection checklist by vehicle (app/inspection_checklists.py)."""
+    from app import inspection_checklists
+    checklist = inspection_checklists.for_job(ro)
+    return {"inspection_areas": checklist["items"], "checklist": checklist,
+            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.lists()]}
 
 
 def _evidence():
