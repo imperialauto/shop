@@ -14,6 +14,7 @@
   {% if note == 'moved' %}<p class="text-sm text-green-400 mb-2">All parts are here, so the job moved to In Progress. Nobody was texted.</p>
   {% elif note == 'arrived' %}<p class="text-sm text-green-400 mb-2">Marked arrived.</p>
   {% elif note == 'held' %}<p class="text-sm text-green-400 mb-2">Job is now waiting on parts. It moves on by itself when they all arrive.</p>
+  {% elif note == 'nopic' %}<p class="text-sm text-amber-300 mb-2">Saved. That store's page didn't share a picture, so the link is kept and opens from the part. To see the picture here, open the link, press and hold the part's picture, copy its address and paste that instead.</p>
   {% elif note in ('added', 'saved', 'ordered', 'returned') %}<p class="text-sm text-green-400 mb-2">Saved.</p>{% endif %}
   {% if perr %}<p class="text-sm text-red-400 mb-2">{{ perr }}</p>{% endif %}
   {% if pc.stuck %}<p class="text-sm text-amber-300 mb-2">Flag: this job is waiting on parts, but no part is on order here. Add the part or move the job on.</p>{% endif %}

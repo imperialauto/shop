@@ -261,7 +261,10 @@ def for_parts(parts, ro, line_pics: dict[int, dict]) -> dict[int, dict]:
     out = {}
     for p in parts:
         src = clean_image_url(p.image_url)
-        pic = {"src": src, "href": src} if src else by_key.get(_key(p.description))
+        link = clean_image_url(getattr(p, "part_link", None))
+        pic = {"src": src, "href": link or src} if src else by_key.get(_key(p.description))
+        if not pic and link:
+            pic = {"src": None, "href": link}  # no picture from the store's page: the link still opens
         if pic:
             out[p.id] = pic
     return out
