@@ -225,6 +225,42 @@ def refresh_draft(db, invoice, ro) -> None:
         [li for li in ro.line_items if li.billable])
 
 
+OWED_ROLES = ("owner", "admin")
+
+
+@router.get("/owed", response_class=HTMLResponse)
+def money_owed_page(request: Request, db: Session = Depends(get_db)):
+    """Finished work with money left on it, oldest first. Reads only."""
+    from app import money_owed
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in ("owner", "admin", "office"):
+        raise HTTPException(403, "Office access required.")
+    return templates.TemplateResponse("invoices/owed.html", {
+        "request": request, "user": user, "can_text": user.role in OWED_ROLES,
+        "note": request.query_params.get("note", "")[:200], **money_owed.rows(db)})
+
+
+@router.post("/{invoice_id}/text-balance")
+def text_balance(request: Request, invoice_id: int, db: Session = Depends(get_db), confirm: str = Form(default="")):
+    """The owner's tap on Text balance. Queues one text with the balance and how to pay; nothing else sends it."""
+    from app import money_owed
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in OWED_ROLES:
+        raise HTTPException(403, "Only the owner can text a customer their balance.")
+    if confirm != "send":
+        raise HTTPException(400, "Press Text balance and confirm to send.")
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None:
+        raise HTTPException(404)
+    outcome, note = money_owed.queue_text(db, invoice, user.username)
+    db.commit()
+    return RedirectResponse(f"/invoices/owed?note={quote(note)}", status_code=303)
+
+
 @router.post("/create/{ro_id}")
 def create_invoice(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
