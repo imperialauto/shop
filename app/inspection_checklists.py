@@ -33,21 +33,25 @@ DEFAULTS = [
         "Belts and hoses", "Battery and charging", "Glow plugs or grid heater",
         "Transmission fluid and leaks", "Lights and wipers", "Warning lights and codes"]},
     {"key": "sprinter", "name": "Sprinter and European van", "diesel": True, "items": [
-        "Tires and tread", "Brakes", "Steering and suspension", "Engine oil and coolant",
-        "Fuel filter and fuel leaks", "Injector seals", "Intake, EGR and boost leaks",
+        "Tires and tread", "Brakes", "Parking brake", "Steering and suspension", "Engine oil and coolant",
+        "Transmission, axle and power steering fluids", "Fuel filter, water separator and fuel leaks",
+        "Air filter and cabin filters", "Injector seals", "Intake, EGR and boost leaks",
         "Exhaust, DPF and AdBlue/DEF", "Glow plugs", "Belts and hoses", "Battery and charging",
-        "Front and rear A/C and heat", "Lights and wipers", "Warning lights and codes"]},
+        "Front and rear A/C and heat", "Lights, wipers and washers", "Seat belts, doors and body",
+        "Warning lights and codes"]},
     {"key": "uhaul", "name": "U-Haul fleet", "items": [
-        "Tires and tread", "Wheels and lug nuts", "Brakes", "Steering and suspension", "Fluids and leaks",
-        "Belts and hoses", "Battery and charging", "Lights and reflectors", "Mirrors, glass and wipers",
-        "Horn, seat belts and doors", "Cargo box, roll-up door and ramp", "Hitch, wiring and trailer plug",
-        "A/C and heat", "Exhaust", "Warning lights and codes"]},
+        "Tires and tread", "Wheels and lug nuts", "Brakes", "Parking brake", "Steering and suspension",
+        "Fluids and leaks", "Belts and hoses", "Battery and charging", "Lights and reflectors",
+        "Mirrors, glass and wipers", "Horn, seat belts and doors", "Cargo box, roll-up door and ramp",
+        "Hitch, wiring and trailer plug", "A/C and heat", "Exhaust", "Warning lights and codes"]},
     {"key": "semi", "name": "Semi / 18-wheeler", "diesel": True, "items": [
         "Steer, drive and trailer tires", "Wheels, lug nuts and hubs", "Brakes, chambers and slack adjusters",
-        "Air system, lines and compressor", "Steering, kingpins and drag link", "Springs, air bags and shocks",
-        "Fifth wheel and locks", "Engine oil, coolant and leaks", "Fuel filters and fuel leaks",
+        "Parking brake", "Air system, compressor and low-air warning", "Glad hands and trailer air and electric lines",
+        "Steering gear, kingpins, drag link and tie rods", "Springs, air bags and shocks", "Frame and crossmembers",
+        "Fifth wheel and locks", "Engine oil, coolant and leaks", "Fuel tanks, filters and fuel leaks",
         "Belts and hoses", "Batteries and charging", "Exhaust, DPF and DEF",
-        "Lights, reflectors and mud flaps", "Mirrors, glass and wipers", "Warning lights and codes"]},
+        "Lights, reflectors and mud flaps", "Mirrors, glass and wipers", "Horn and emergency equipment",
+        "Warning lights and codes"]},
 ]
 
 UHAUL_RE = re.compile(r"u[\s-]?haul", re.I)
