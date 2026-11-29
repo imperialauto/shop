@@ -208,7 +208,10 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         .all()
     )
     from app import job_texts  # the read-only "Texts with ..." card
+    from app import uhaul  # U-Haul jobs: no customer approval text, Snap or deposit
+    uhaul_job = uhaul.for_job(db, ro.id)
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "uhaul_job": uhaul_job,
         "request": request, "user": user, "ro": ro, "techs": techs,
         "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES), "subtotal": subtotal, "comms": comms,
         "sourced_parts": sourced_parts,
@@ -223,11 +226,11 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "inspection": _evidence().inspection_for(db, ro.id),
         "inspection_areas": _evidence().INSPECTION_AREAS,
         "conditions": _evidence().CONDITIONS,
-        "can_text_link": user.role in SENDERS,
+        "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
-        "deposits": _deposits().summary(ro) if user.role != "tech" else None,
+        "deposits": _deposits().summary(ro) if user.role != "tech" and uhaul_job is None else None,
         "deposit_methods": _deposit_methods() if user.role in ("owner", "admin", "office") else [],
         "deposit_method_labels": _method_labels(),
         "today": _today(),

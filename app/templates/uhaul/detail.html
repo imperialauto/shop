@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <div style="min-width:0;">
-    <div class="page-title">{{ kinds[r.kind] }}: {% if r.kind == 'roadside' %}{{ r.customer_name or 'U-Haul customer' }}{% else %}RPO {{ r.rpo_number }}{% endif %}</div>
+    <div class="page-title">{{ kinds[r.kind] }}: {% if r.kind == 'roadside' %}{{ r.customer_name or 'U-Haul customer' }}{% else %}{{ r.rpo_number }}{% endif %}</div>
     <div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">{{ label[shown] }}{% if r.repair_order_id %} · <a href="/ro/{{ r.repair_order_id }}" class="underline">Job #{{ r.repair_order_id }}</a>{% if sheet %} · PO <span class="font-mono select-all">{{ sheet.po }}</span>{% endif %}{% endif %}</div>
   </div>
   <div style="margin-left:auto;"><a href="/uhaul" class="btn-secondary">← U-Haul</a></div>
@@ -184,7 +184,7 @@
   <h2>{{ 'Paid' if r.status == 'paid' else 'Waiting on U-Haul' }}</h2>
   <dl>
     <dt>Billed</dt><dd>${{ '%.2f'|format(r.submitted_amount or 0) }}{% if r.submitted_invoice %} · invoice {{ r.submitted_invoice }}{% endif %} · {{ local(r.submitted_at) }}</dd>
-    <dt>Paid</dt><dd>${{ '%.2f'|format(paid) }}{% for p in r.payments %}<br><span class="text-stone-400 text-sm">${{ '%.2f'|format(p.amount) }}{% if p.paid_on %} on {{ p.paid_on.strftime('%m/%d/%Y') }}{% endif %}{% if p.reference %} · ref {{ p.reference }}{% endif %}</span>{% endfor %}</dd>
+    <dt>Paid</dt><dd>{% if r.payments|length == 1 %}{% set p = r.payments[0] %}${{ '%.2f'|format(p.amount) }}{% if p.paid_on %} on {{ p.paid_on.strftime('%m/%d/%Y') }}{% endif %}{% if p.reference %} · ref {{ p.reference }}{% endif %}{% else %}${{ '%.2f'|format(paid) }}{% for p in r.payments %}<br><span class="text-stone-400 text-sm">${{ '%.2f'|format(p.amount) }}{% if p.paid_on %} on {{ p.paid_on.strftime('%m/%d/%Y') }}{% endif %}{% if p.reference %} · ref {{ p.reference }}{% endif %}</span>{% endfor %}{% endif %}</dd>
     {% if short %}<dt class="text-amber-300">Short</dt><dd class="text-amber-300">${{ '%.2f'|format(short) }} less than billed. Check the RPO in the portal or ask repair dispatch.</dd>{% endif %}
   </dl>
   {% if office and r.rpo_number %}

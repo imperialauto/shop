@@ -41,6 +41,10 @@ def for_job(db: Session, ro: RepairOrder, role: str) -> dict | None:
 
     if ro.status in ("delivered", "cancelled"):
         return None
+    from app import uhaul  # a U-Haul job is billed in U-Haul's portal, not by approval text
+    fleet = uhaul.for_job(db, ro.id)
+    if fleet is not None:
+        return uhaul.job_step(fleet)
     # An invoice may be issued or paid before repair work is finished.
     # Payment alone never means the vehicle is ready to be released.
     if invoice is not None and ro.status == "complete":

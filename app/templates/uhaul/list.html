@@ -37,7 +37,7 @@
     {% for r in b.new %}
     <div class="uh-row" id="req-{{ r.id }}">
       <div class="uh-what">
-        <a class="t" href="/uhaul/{{ r.id }}">{{ kinds[r.kind] }}: {% if r.kind == 'roadside' %}{{ r.customer_name or 'U-Haul customer' }}{% else %}RPO {{ r.rpo_number }}{% endif %}</a>
+        <a class="t" href="/uhaul/{{ r.id }}">{{ kinds[r.kind] }}: {% if r.kind == 'roadside' %}{{ r.customer_name or 'U-Haul customer' }}{% else %}{{ r.rpo_number }}{% endif %}</a>
         <div class="uh-sub">{{ age(r.received_at, now) }}{% if r.resend_count %} · sent {{ r.resend_count + 1 }} times{% endif %}{% if r.equipment_number %} · {{ r.equipment_number }}{% endif %}{% if r.estimated_amount %} · est ${{ '%.2f'|format(r.estimated_amount) }}{% endif %}{% if r.reason %} · {{ r.reason.splitlines()[0][:90] }}{% endif %}</div>
       </div>
       {% if office %}
@@ -68,7 +68,7 @@
     {% for r in b.working %}{% set nx = next_step.get(r.status) %}
     <div class="uh-row">
       <div class="uh-what">
-        <a class="t" href="/uhaul/{{ r.id }}">{{ label[shown(r)] }} · {% if r.kind == 'roadside' %}{{ r.customer_name or 'Roadside' }}{% else %}RPO {{ r.rpo_number }}{% endif %}</a>
+        <a class="t" href="/uhaul/{{ r.id }}">{{ label[shown(r)] }} · {% if r.kind == 'roadside' %}{{ r.customer_name or 'Roadside' }}{% else %}{{ r.rpo_number }}{% endif %}</a>
         <div class="uh-sub">{% if r.repair_order_id %}<a href="/ro/{{ r.repair_order_id }}" class="underline">Job #{{ r.repair_order_id }}</a> · {% endif %}{{ r.equipment_number or '' }}</div>
       </div>
       {% if nx %}<div class="uh-acts"><form method="post" action="/uhaul/{{ r.id }}/step?back=list"><input type="hidden" name="to" value="{{ nx[0] }}"><button class="btn-primary" type="submit">{{ nx[1] }}</button></form></div>{% endif %}
@@ -132,7 +132,7 @@
   <section class="card" aria-label="Closed">
     <details><summary class="text-sm text-stone-400 cursor-pointer" style="min-height:44px; display:flex; align-items:center;">Closed, passed and missed · {{ b.closed|length }}</summary>
     {% for r in b.closed %}
-    <div class="uh-row"><div class="uh-what"><a href="/uhaul/{{ r.id }}" class="text-sm">{{ label[shown(r)] }} · {% if r.kind == 'roadside' %}{{ r.customer_name or 'Roadside' }}{% else %}RPO {{ r.rpo_number }}{% endif %}</a><div class="uh-sub">{{ age(r.received_at, now) }}</div></div></div>
+    <div class="uh-row"><div class="uh-what"><a href="/uhaul/{{ r.id }}" class="text-sm">{{ label[shown(r)] }} · {% if r.kind == 'roadside' %}{{ r.customer_name or 'Roadside' }}{% else %}{{ r.rpo_number }}{% endif %}</a><div class="uh-sub">{{ age(r.received_at, now) }}</div></div></div>
     {% endfor %}
     </details>
   </section>

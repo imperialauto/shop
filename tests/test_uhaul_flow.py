@@ -314,6 +314,58 @@ class FlowTests(_Setup):
             s = uhaul.sheet(db, db.get(UhaulRequest, row.id))
         self.assertTrue(any("over U-Haul's $150.00 estimate" in f["text"] for f in s["flags"]))
 
+    def test_steps_start_the_job_and_job_page_is_uhaul_not_customer(self):
+        self.post(rpo_mail(1, "rpo_dispatch.txt", "U-Haul Repair 5108 DC 9999X RPO: 478-00888BA"))
+        [row] = self.rows()
+        self.owner.post(f"/uhaul/{row.id}/take")
+        ro_id = self.rows()[0].repair_order_id
+        with self.Session() as db:
+            db.add(LineItem(repair_order_id=ro_id, description="A/C evacuate and recharge", item_type="labor",
+                            quantity=1, unit_price=150))
+            db.commit()
+        page = self.owner.get(f"/ro/{ro_id}").text
+        self.assertIn("Start the U-Haul job", page)
+        self.assertIn(f'href="/uhaul/{row.id}"', page)
+        for customer_only in ("their approval link now", "Offer Snap Finance", "Ask customer to approve", 'id="deposits"'):
+            self.assertNotIn(customer_only, page)
+        self.assertIn("uhaul-billing-note", page)
+        self.owner.post(f"/uhaul/{row.id}/step", data={"to": "shop"})
+        with self.Session() as db:
+            self.assertEqual(db.get(RepairOrder, ro_id).status, "in_progress")
+        self.owner.post(f"/uhaul/{row.id}/step", data={"to": "done"})
+        with self.Session() as db:
+            self.assertEqual(db.get(RepairOrder, ro_id).status, "in_progress")  # Complete stays the owner's tap
+        self.assertIn("Fill in the U-Haul bill-out sheet", self.owner.get(f"/ro/{ro_id}").text)
+        detail = self.owner.get(f"/uhaul/{row.id}").text
+        self.assertIn("Repair PO: 478-00888BA", detail)
+        self.assertNotIn("RPO RPO", detail)
+        self.assertNotIn("Repair PO: RPO", detail)
+
+    def test_one_payment_shows_once(self):
+        rid = self._start()
+        with self.Session() as db:
+            req = db.get(UhaulRequest, rid)
+            req.status, req.rpo_number, req.submitted_amount = "submitted", "478-00555AB", 210.0
+            db.commit()
+        self.owner.post("/uhaul/payments", data={"rpo_number": "478-00555AB", "amount": "180", "reference": "T1"})
+        page = self.owner.get(f"/uhaul/{rid}").text
+        self.assertEqual(page.count("$180.00"), 1)
+
+    def test_ordinary_job_still_offers_the_approval_text(self):
+        with self.Session() as db:
+            c = Customer(first_name="Pat", last_name="Example", phone="+15555550100")
+            db.add(c); db.flush()
+            v = Vehicle(customer_id=c.id, year=2015, make="Ford", model="Focus")
+            db.add(v); db.flush()
+            ro = RepairOrder(customer_id=c.id, vehicle_id=v.id, concern="Brakes", public_token="t" * 32)
+            db.add(ro); db.flush()
+            db.add(LineItem(repair_order_id=ro.id, description="Pads", item_type="labor", quantity=1, unit_price=150))
+            db.commit()
+            ro_id = ro.id
+        page = self.owner.get(f"/ro/{ro_id}").text
+        self.assertNotIn("uhaul-billing-note", page)
+        self.assertNotIn("U-Haul job", page)
+
     def test_nothing_is_sent_anywhere(self):
         with patch("httpx.AsyncHTTPTransport.handle_async_request") as http_post, \
                 patch("httpx.HTTPTransport.handle_request") as sync_post:

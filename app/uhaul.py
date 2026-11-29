@@ -542,6 +542,52 @@ def pass_on(db: Session, req: UhaulRequest, who: str, now: datetime | None = Non
     req.decided_at, req.decided_by = now or datetime.now(timezone.utc), who[:64]
 
 
+# The job's own status while the U-Haul steps run. Only moves a job that hasn't started; never
+# sets Complete or Picked up, which stay the owner's taps (and the bill-out goes through the portal).
+_JOB_NOT_STARTED = ("intake", "diagnosing", "waiting_approval", "approval_received")
+
+
+def _start_job(req: UhaulRequest) -> None:
+    ro = req.repair_order
+    if ro is not None and (ro.status or "intake") in _JOB_NOT_STARTED:
+        ro.status = "in_progress"
+
+
+def for_job(db: Session, ro_id: int):
+    """The U-Haul request behind a job, or None for an ordinary customer job."""
+    if not ro_id or not enabled():
+        return None
+    try:
+        return (db.query(UhaulRequest).filter(UhaulRequest.repair_order_id == ro_id)
+                .order_by(UhaulRequest.id.desc()).first())
+    except Exception:  # table not there yet (migration not applied): treat as an ordinary job
+        db.rollback()
+        return None
+
+
+_JOB_STEP = {
+    "accepted": ("Tech", "Start the U-Haul job", "Tap Leaving now on the U-Haul page, or Work at the shop for a repair PO."),
+    "en_route": ("Tech", "On the way to the U-Haul unit", "Tap On site when you get there."),
+    "on_site": ("Tech", "Working on the U-Haul unit", "Add the work and parts here, then tap Work done on the U-Haul page."),
+    "done": ("Office", "Fill in the U-Haul bill-out sheet", "Add the work and parts here; the sheet fills from them."),
+    "back": ("Office", "Fill in the U-Haul bill-out sheet", "Add the work and parts here; the sheet fills from them."),
+    "ready": ("Office", "Submit the bill-out in U-Haul's portal", "Type the sheet into the Vendor RPO form, then tap I submitted it."),
+    "submitted": ("Office", "Waiting on U-Haul's payment", "Record it from RPO History when it pays."),
+    "paid": ("Office", "U-Haul paid. Close the job", "Set the job status when you're done with it."),
+}
+
+
+def job_step(req) -> dict | None:
+    """The job page's Next step for a U-Haul job: U-Haul is billed in its portal, so no customer
+    approval text, deposit or Snap. Points at the U-Haul page."""
+    hit = _JOB_STEP.get(req.status)
+    if not hit:
+        return None
+    who, title, detail = hit
+    return {"who": who, "title": title, "detail": detail, "href": f"/uhaul/{req.id}",
+            "button": "Open U-Haul page", "fields": {}}
+
+
 def step(req: UhaulRequest, to: str, now: datetime | None = None) -> None:
     """En route, on site, done, back at shop: each one stamps its time. Only forward, one step at a time."""
     expected = NEXT_STEP.get(req.status)
@@ -549,6 +595,7 @@ def step(req: UhaulRequest, to: str, now: datetime | None = None) -> None:
         raise ValueError("That step doesn't come next for this job.")
     setattr(req, TIME_FIELD[to], now or datetime.now(timezone.utc))
     req.status = to
+    _start_job(req)
 
 
 def skip_travel(req: UhaulRequest, now: datetime | None = None) -> None:
@@ -557,6 +604,7 @@ def skip_travel(req: UhaulRequest, now: datetime | None = None) -> None:
         raise ValueError("Only a job that hasn't started can skip the trip.")
     req.on_site_at = now or datetime.now(timezone.utc)
     req.status = "on_site"
+    _start_job(req)
 
 
 def undo_step(req: UhaulRequest) -> None:
