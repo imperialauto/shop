@@ -211,14 +211,19 @@ def jobs_today(db: Session, now: datetime) -> list[dict]:
 
     A job counts as here when it was marked here on the phone page, or work on it has started
     (unless it was marked gone). Booked visits for cars not here yet show under Coming in."""
+    from app import mobile_visits
     marks = lot_marks(db)
     clocks = job_clocks(db)
+    visits = mobile_visits.all_visits(db)
     today = now.date()
     out = []
     for order in open_orders(db):
-        if not _is_here(order, marks):
+        on_site = mobile_visits.board_stage(db, order, visits)  # a mobile job on the move: On the way, On site...
+        if not on_site and not _is_here(order, marks):
             continue
-        job = _job(order)
+        job = _job(order, mobile=bool(on_site))
+        if on_site:
+            job["stage"] = on_site
         arrived = _arrived(order, marks)
         job["days"] = max(0, (today - arrived.astimezone(PHOENIX).date()).days) if arrived else None
         job.update(_time_vs_book(db, order, clocks.get(order.id), now))

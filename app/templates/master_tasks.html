@@ -121,10 +121,11 @@
     {% endif %}
 
     {% if tab != 'done' and item and not read_only %}
-    <form method="post" action="/dispatch/{{ item.id }}/decide" class="mt-reply">
+    <form method="post" action="/dispatch/{{ item.id }}/decide" class="mt-reply" data-text-compose>
       <input type="hidden" name="expected_message_id" value="{{ item.last_message_id }}">
       <input type="hidden" name="next" value="/dashboard/tasks?tab={{ tab }}&amp;scope={{ scope }}&amp;sort={{ sort }}">
-      <textarea name="reply_text" maxlength="1500" placeholder="Write a reply…" aria-label="Reply to {{ card.name or card.phone }}">{{ item.draft_reply or '' }}</textarea>
+      <textarea name="reply_text" maxlength="1500" placeholder="Write a reply, rough is fine…" aria-label="Reply to {{ card.name or card.phone }}" data-reply-box>{{ item.draft_reply or '' }}</textarea>
+      <div class="mt-actions">{% with draft_url="/dispatch/" ~ item.id ~ "/ai-draft", clean_url="/dispatch/" ~ item.id ~ "/clean-up" %}{% include "_draft_buttons.html" %}{% endwith %}</div>
       <span class="hint">{% if item.draft_reply %}Imperial's draft. Edit it, then send.{% else %}No draft yet. Write your own.{% endif %}{% if sending_paused %} Texting is stopped, so sending won't work until you resume it.{% endif %} Nothing goes out until you press Send.</span>
       <div class="mt-actions"><label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" name="offer_snap" value="1"> Offer Snap Finance</label><button class="send" name="decision" value="approve">Send</button></div>
     </form>
@@ -144,7 +145,7 @@
         <button name="operation" value="defer">Backburner</button>
       </form>
       {% endif %}
-      {% if card.phone %}<a href="tel:{{ card.phone }}">Call</a>{% endif %}
+      {% if card.phone %}<a {{ call_attrs(card.phone) }}>Call</a>{% endif %}
       {% if card.customer_id %}<a href="/customers/{{ card.customer_id }}#file">File</a>{% endif %}
       {% if card.repair_order_id %}<a href="/ro/{{ card.repair_order_id }}">RO {{ card.repair_order_id }}</a>{% endif %}
       {% if tab != 'done' %}

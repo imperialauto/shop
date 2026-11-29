@@ -68,6 +68,11 @@ KEYS = {
     "change_approvals": "CHANGE_APPROVALS_JSON",
     # Automatic shop supplies (app/shop_supplies.py): {"on": true, "rate": 0.08, "cap": 35, "waived": [job ids]}.
     "shop_supplies_rules": "SHOP_SUPPLIES_RULES_JSON",
+    # Mobile visit taps per job: On the way, I'm here, In progress, Done (app/mobile_visits.py).
+    "mobile_visits": "MOBILE_VISITS_JSON",
+    # "off" makes Call buttons plain phone links again; otherwise a phone opens the Quo app on the shop line
+    # (app/quo_calls.py).
+    "quo_calling": "QUO_CALLING",
 }
 CACHE_SECONDS = 15
 _cache: dict = {"at": 0.0, "values": None}

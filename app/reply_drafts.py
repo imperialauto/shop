@@ -472,3 +472,63 @@ def card_draft(item, context: dict) -> Draft:
     if saved:
         return Draft(sign(saved)[:MAX_LEN], rules.intent, rules.needs_info, "ai")
     return rules
+
+
+DRAFT_PROMPT = """You write the next text message from Jae, owner of Imperial Auto Care (an auto repair shop), \
+to a customer. Read the conversation and the job facts and reply to where the conversation stands: answer what \
+the customer last asked, or give a short useful update if Jae spoke last. Short, warm, direct SMS in his voice, \
+1-3 sentences, plain words, no emoji, at most one exclamation mark. Use only facts given here. Never make up a \
+price, time, date, part, diagnosis or promise; if a fact is missing, say you'll check and get back to them. \
+Greet the customer by first name if one is given. Do not sign off; the app adds "- Jae". Output only the message."""
+
+
+def _job_facts(context: dict) -> str:
+    job = context.get("job") or {}
+    lines = []
+    name = (context.get("customer") or {}).get("first_name")
+    if name:
+        lines.append(f"Customer first name: {name}")
+    if (context.get("vehicle") or {}).get("label"):
+        lines.append(f"Vehicle: {context['vehicle']['label']}")
+    if job:
+        lines.append(f"Job status: {STATUS_WORDS.get(job.get('status'), job.get('status'))}")
+        if job.get("concern"):
+            lines.append(f"Concern: {job['concern']}")
+        if job.get("total"):
+            lines.append(f"Quote total: {money(job['total'])}")
+        if (job.get("invoice") or {}).get("balance") is not None:
+            lines.append(f"Balance due: {money(job['invoice']['balance'])}")
+        if job.get("appointment"):
+            when = _day(job["appointment"].get("starts_at"), with_time=True)
+            if when:
+                lines.append(f"Next appointment: {when} ({job['appointment'].get('location')})")
+        for part in (job.get("parts") or [])[:5]:
+            lines.append(f"Part: {part['description']} ({part['status']})")
+    return "\n".join(lines)
+
+
+def _conversation_text(context: dict, limit: int = 12) -> str:
+    out = []
+    for message in (context.get("conversation") or [])[-limit:]:
+        who = "Customer" if message.get("direction") == "inbound" else "Jae"
+        body = " ".join((message.get("body") or "").split())[:400]
+        if body:
+            out.append(f"{who}: {body}")
+    return "\n".join(out)
+
+
+def ai_draft(context: dict) -> Draft:
+    """A reply written from the whole conversation and the job. AI when configured; the rule draft otherwise,
+    or when the AI put in a number, price, time or link that isn't in the texts or the job."""
+    rules = draft(context)
+    convo = _conversation_text(context)
+    if not ai_configured() or not convo:
+        return rules
+    try:
+        facts = _job_facts(context)
+        candidate = _ai_complete(DRAFT_PROMPT, f"{facts}\n\nConversation, oldest first:\n{convo}").strip().strip('"').strip()
+    except Exception:  # noqa: BLE001 - any AI trouble falls back to the rule draft
+        return rules
+    if candidate and len(candidate) <= 600 and not _adds_facts(candidate, f"{convo}\n{facts}", context):
+        return Draft(sign(candidate)[:MAX_LEN], rules.intent, rules.needs_info, "ai")
+    return rules

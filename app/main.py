@@ -65,6 +65,7 @@ app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(__import__("app.routes.mobile_visits", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
 app.include_router(ro_evidence.public_router, tags=["public"])

@@ -1,0 +1,70 @@
+{# Mobile visit buttons: On the way, I'm here, In progress, Done. Each can text the customer from the shop line.
+   Texts go out only on "Mark and text", with the words shown (and editable) first. #}
+{% macro mins(m) %}{% if m is none %}not yet{% elif m >= 60 %}{{ m // 60 }}h {{ m % 60 }}m{% else %}{{ m }}m{% endif %}{% endmacro %}
+{% set mv = mobile_visit %}
+{% set flash_step = request.query_params.get('mobile_done') %}
+<div class="card mb-4" id="mobile">
+  <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide">Mobile visit{% if mv.stage %} · <span class="text-gold-400">{{ mv.stage }}</span>{% endif %}</h3>
+    <form method="post" action="/ro/{{ ro.id }}/mobile">
+      <input type="hidden" name="on" value="{{ '' if mv.mobile else '1' }}">
+      <button type="submit" class="text-xs underline text-stone-400" style="min-height:44px;">{{ 'Not a mobile job' if mv.mobile else 'Make this a mobile job' }}</button>
+    </form>
+  </div>
+  {% if flash_step %}
+  <p class="text-sm text-green-400 mb-2" role="status">Marked {{ mobile_buttons.get(flash_step, flash_step) }}.
+    {% if request.query_params.get('texted') %}The text is queued from the shop line and goes out in a moment.{% else %}No text went out.{% endif %}
+    {% if request.query_params.get('text_note') %}{{ request.query_params.get('text_note') }}{% endif %}
+    {% if request.query_params.get('job_note') %}The job's status stayed put: {{ request.query_params.get('job_note') }}{% endif %}</p>
+  {% endif %}
+  {% if request.query_params.get('mobile_undone') %}
+  <p class="text-sm text-green-400 mb-2" role="status">Took off the {{ mobile_buttons.get(request.query_params.get('mobile_undone'), '') }} time. Any text that already went out stays sent.</p>
+  {% endif %}
+  {% if mv.mobile %}
+  {% if mv.times %}
+  <div class="mb-3" id="port-to-port">
+    <p class="text-sm"><strong>Port to port:</strong> {{ mins(mv.port.total) }}{% if mv.port.total is none and mv.times.get('on_the_way') %} (tap Back at shop when you get back){% endif %}</p>
+    <p class="text-xs text-stone-400">Out {{ mins(mv.port.out) }} · On site {{ mins(mv.port.on_site) }} · Back {{ mins(mv.port.back) }}</p>
+    <p class="text-xs text-stone-500">{% for step, label in mobile_buttons.items() %}{% if mv.times.get(step) %}{{ label }} {{ mv.times[step].strftime('%-I:%M %p') }} · {% endif %}{% endfor %}</p>
+    <form method="post" action="/ro/{{ ro.id }}/mobile-undo"><button type="submit" class="text-xs underline text-stone-400" style="min-height:44px;">Undo last tap</button></form>
+  </div>
+  {% endif %}
+  <div style="display:grid;gap:10px;">
+    {% for step, label in mobile_buttons.items() %}
+    {% set reached = mv.times.get(step) %}
+    <details {% if step == mv.next %}open{% endif %} style="border:1px solid rgba(120,113,108,.4);border-radius:12px;padding:8px 12px;">
+      <summary style="min-height:44px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:600;">
+        <span>{{ label }}</span>
+        <span class="text-xs text-stone-500">{% if reached %}Done {{ reached.strftime('%-I:%M %p') }}{% elif step == mv.next %}Next{% endif %}</span>
+      </summary>
+      <form method="post" action="/ro/{{ ro.id }}/mobile-step" style="display:grid;gap:8px;margin-top:8px;" data-text-compose>
+        <input type="hidden" name="step" value="{{ step }}">
+        {% if step == 'back' %}
+        <p class="text-xs text-stone-500">Stops the port-to-port clock. The customer gets no text.</p>
+        <div><button type="submit" name="action" value="mark" class="btn-primary">{{ label }}</button></div>
+        {% elif can_compose and ro.customer and ro.customer.phone %}
+        {% if step == 'on_the_way' %}
+        <label class="text-sm" style="display:inline-flex;align-items:center;gap:6px;">Minutes away
+          <input type="number" inputmode="numeric" min="1" max="599" data-eta-minutes class="form-input" style="width:6rem;"></label>
+        {% endif %}
+        <label class="text-xs text-stone-400" for="mobile-text-{{ step }}">Text to {{ ro.customer.first_name or 'the customer' }}</label>
+        <textarea id="mobile-text-{{ step }}" name="text" rows="3" maxlength="1500" class="form-input" data-reply-box>{{ mobile_texts[step] }}</textarea>
+        {% with draft_url=None, clean_url="/dispatch/customer/" ~ ro.customer_id ~ "/clean-up" %}{% include "_draft_buttons.html" %}{% endwith %}
+        {% if step == 'done' %}
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" name="offer_snap" value="1"> Offer Snap Finance</label>
+        {% endif %}
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button type="submit" name="action" value="text" class="btn-primary">{{ label }} and text</button>
+          <button type="submit" name="action" value="mark" class="btn-secondary">{{ label }} only</button>
+        </div>
+        {% else %}
+        <p class="text-xs text-stone-500">{% if not (ro.customer and ro.customer.phone) %}No phone number on file, so this only marks the job.{% else %}Your login marks the job; texting is for the office.{% endif %}</p>
+        <div><button type="submit" name="action" value="mark" class="btn-primary">{{ label }}</button></div>
+        {% endif %}
+      </form>
+    </details>
+    {% endfor %}
+  </div>
+  <p class="text-xs text-stone-500 mt-2">On the way starts the port-to-port clock and Back at shop stops it. In progress moves the job to In progress, and Done moves it to Complete when its lines allow. Nothing is texted unless you tap "and text".</p>
+  {% endif %}
+</div>
