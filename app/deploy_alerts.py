@@ -115,7 +115,7 @@ def _open_task(db, service, detail, now):
     title = f"Fix the {service} app: Railway says it went down"[:200]
     if task is None:
         task = ImperialTask(source=TASK_SOURCE, external_id=service[:64], category=PERSONAL_CATEGORY,
-                            assigned_user_id=_owner_id(db), status="open", priority="high", title=title)
+                            assigned_user_id=_owner_id(db), status="open", priority="urgent", title=title)
         db.add(task)
         action = "created"
     elif task.status in OPEN:
