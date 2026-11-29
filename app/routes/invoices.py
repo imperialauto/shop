@@ -210,9 +210,10 @@ SHOP_TAX_RATE = 0.092  # 7915 N Glen Harbor Blvd: AZTaxes address lookup Nov 24 
 
 
 def totals_for(billable) -> tuple[float, float, float, float]:
-    """(subtotal, tax rate, tax on parts, total), rounded to cents."""
+    """(subtotal, tax rate, tax on taxable parts, total), rounded to cents."""
+    from app import money_rules
     subtotal = round(sum(li.total for li in billable), 2)
-    tax_amount = round(sum(li.total for li in billable if li.item_type == "part") * SHOP_TAX_RATE, 2)
+    tax_amount = money_rules.tax_on(billable)
     return subtotal, SHOP_TAX_RATE, tax_amount, round(subtotal + tax_amount, 2)
 
 
@@ -266,13 +267,18 @@ def create_invoice(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
-    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    # Lock the job so a double tap on Create invoice can't make two invoices.
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).with_for_update().first()
     if not ro:
         raise HTTPException(status_code=404)
 
     existing = db.query(Invoice).filter(Invoice.repair_order_id == ro_id, Invoice.status != "void").first()
     if existing:
         return RedirectResponse(f"/invoices/{existing.id}", status_code=303)
+    from app import money_rules
+    blocked = money_rules.invoice_block(ro)
+    if blocked:
+        return RedirectResponse(f"/ro/{ro_id}?invoice_error={blocked}", status_code=303)
     if not any(li.billable for li in ro.line_items):
         return RedirectResponse(f"/ro/{ro_id}", status_code=303)
     next_visit.apply(db, ro, user.username)  # 10% off labor from their last paid job, when on
@@ -440,7 +446,8 @@ def mark_sent(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     if not user:
         return RedirectResponse("/login", status_code=302)
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if invoice:
+    # Only a draft becomes "sent"; this must never bring a paid or void invoice back to life.
+    if invoice and invoice.status == "draft":
         invoice.status = "sent"
         db.commit()
     return RedirectResponse(f"/invoices/{invoice_id}", status_code=302)
