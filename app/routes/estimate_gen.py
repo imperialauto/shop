@@ -78,13 +78,13 @@ Rules:
 
 @router.get("/", response_class=HTMLResponse)
 async def estimate_gen_page(request: Request, db: Session = Depends(get_db)):
+    """Estimates are the jobs waiting on the customer's approval. The old AI estimate
+    guesser is gone; its page sends you there."""
     try:
-        user = get_current_user(request, db)
+        get_current_user(request, db)
     except HTTPException:
         return RedirectResponse("/login", status_code=302)
-    return templates.TemplateResponse(
-        "estimates/generate.html", {"request": request, "user": user}
-    )
+    return RedirectResponse("/ro/?status=waiting_approval", status_code=302)
 
 
 @router.post("/generate", response_class=HTMLResponse)
