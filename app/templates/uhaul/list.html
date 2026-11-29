@@ -6,7 +6,7 @@
     <div class="page-title">U-Haul</div>
     <div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">Roadside offers and repair POs, from the email to the payment. Nothing here acts at U-Haul.</div>
   </div>
-  <div style="margin-left:auto;"><a href="https://vendor.uhaul.com/" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="min-height:44px; display:inline-flex; align-items:center;">Vendor portal ↗</a></div>
+  <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">{% if ready and user.role == 'owner' %}<a href="/uhaul/phone" class="btn-secondary" style="min-height:44px; display:inline-flex; align-items:center;">Phone times</a>{% endif %}<a href="https://vendor.uhaul.com/" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="min-height:44px; display:inline-flex; align-items:center;">Vendor portal ↗</a></div>
 </div>
 <div class="page-body uh" style="display:grid; gap:14px; max-width:880px;">
 <style>

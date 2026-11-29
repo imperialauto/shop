@@ -14,6 +14,7 @@ from app import uhaul
 from app.auth import hash_password
 from app.models import Customer, LineItem, PartsOrder, RepairOrder, User, Vehicle
 from app.uhaul import UhaulPayment, UhaulRequest
+from app.uhaul_location import geocode as real_geocode
 
 FIX = Path(__file__).parent / "fixtures" / "uhaul"
 KEY = "k" * 32
@@ -65,18 +66,21 @@ class ParseTests(unittest.TestCase):
             self.assertFalse(uhaul.from_uhaul(sender), sender)
 
 
-class FlowTests(_Setup):
+class _Flow(_Setup):
     def setUp(self):
         super().setUp()
         self.uenv = patch.dict(os.environ, {"UHAUL_ENABLED": "true", "UHAUL_INTAKE_KEY": KEY})
         self.uenv.start()
         uhaul._ready.clear()
+        self.no_lookups = patch("app.uhaul_location.geocode", return_value=None)  # never call the map service
+        self.no_lookups.start()
         with self.Session() as db:
             db.add(User(id=3, username="tech", password_hash=hash_password(PASSWORD), role="tech"))
             db.commit()
         self.owner = self.sign_in("owner")
 
     def tearDown(self):
+        self.no_lookups.stop()
         self.uenv.stop()
         uhaul._ready.clear()
         super().tearDown()
@@ -89,6 +93,14 @@ class FlowTests(_Setup):
         with self.Session() as db:
             return db.query(UhaulRequest).order_by(UhaulRequest.id).all()
 
+    def _start(self):
+        self.post(mail(1))
+        [row] = self.rows()
+        self.owner.post(f"/uhaul/{row.id}/take")
+        return row.id
+
+
+class FlowTests(_Flow):
     # ------------------------------------------------ intake
 
     def test_webhook_needs_the_key_and_is_off_without_one(self):
@@ -191,12 +203,6 @@ class FlowTests(_Setup):
         self.assertIn("error=", bad.headers["location"])
 
     # ------------------------------------------------ the whole roadside job, to paid
-
-    def _start(self):
-        self.post(mail(1))
-        [row] = self.rows()
-        self.owner.post(f"/uhaul/{row.id}/take")
-        return row.id
 
     def test_steps_go_forward_in_order_and_undo(self):
         rid = self._start()
@@ -423,6 +429,141 @@ class FlowTests(_Setup):
         http_post.assert_not_called()
         sync_post.assert_not_called()
 
+
+class PhoneTimesTests(_Flow):
+    """Phase 1: the phone stamps Leaving now, On site and Back at shop. Nothing is looked up for real."""
+    SHOP = (33.4484, -112.0740)
+
+    def setUp(self):
+        super().setUp()
+        self.geo = patch("app.uhaul_location.geocode", return_value=self.SHOP)
+        self.geo.start()
+
+    def tearDown(self):
+        self.geo.stop()
+        super().tearDown()
+
+    def _link(self, user_id=3):
+        page = self.owner.post("/uhaul/phone", data={"user_id": str(user_id), "label": "Test phone"})
+        self.assertEqual(page.status_code, 200)
+        import re
+        found = re.search(r"/webhooks/uhaul-phone/([A-Za-z0-9_-]{20,})/leave", page.text)
+        self.assertIsNotNone(found)
+        return found.group(1)
+
+    def phone(self, token, event):
+        return self.client.post(f"/webhooks/uhaul-phone/{token}/{event}")
+
+    def test_phone_page_is_owners_only_and_shows_the_link_once(self):
+        self.assertEqual(self.owner.get("/uhaul/phone").status_code, 200)
+        self.assertNotEqual(self.sign_in("tech").get("/uhaul/phone").status_code, 200)
+        self.assertNotEqual(self.sign_in("tech").post("/uhaul/phone", data={"user_id": "3"}).status_code, 200)
+        token = self._link()
+        again = self.owner.get("/uhaul/phone").text
+        self.assertNotIn(token, again)
+        self.assertIn("Test phone", again)
+        with self.Session() as db:
+            from app.uhaul_location import UhaulPhoneLink
+            [link] = db.query(UhaulPhoneLink).all()
+            self.assertNotEqual(link.token_hash, token)  # only a hash is kept
+        self.assertEqual(self.owner.post("/uhaul/phone", data={"user_id": "999"}).status_code, 422)
+
+    def test_leave_then_back_stamp_the_one_job(self):
+        token = self._link()
+        rid = self._start()
+        out = self.phone(token, "leave")
+        self.assertEqual(out.status_code, 200)
+        self.assertIn("Left the shop", out.json()["said"])
+        row = self.rows()[0]
+        self.assertEqual((row.status, row.auto_steps), ("en_route", "en_route"))
+        self.assertIn("Work done", self.phone(token, "back").json()["said"])
+        self.assertEqual(self.rows()[0].status, "en_route")  # still out, nothing changed
+        for to in ("on_site", "done"):
+            self.owner.post(f"/uhaul/{rid}/step", data={"to": to})
+        self.assertIn("Back at the shop", self.phone(token, "back").json()["said"])
+        row = self.rows()[0]
+        self.assertEqual((row.status, row.auto_steps), ("back", "back,en_route"))
+        self.assertIn("by phone", self.owner.get(f"/uhaul/{rid}").text)
+
+    def test_leave_changes_nothing_with_no_job_or_two(self):
+        token = self._link()
+        self.assertIn("nothing changed", self.phone(token, "leave").json()["said"])
+        self.post(mail(1))
+        self.post(mail(2, subject="U-Haul Customer Lee Example needs roadside assistance!"))
+        for row in self.rows():
+            self.owner.post(f"/uhaul/{row.id}/take")
+        self.assertIn("2 U-Haul jobs", self.phone(token, "leave").json()["said"])
+        self.assertEqual({r.status for r in self.rows()}, {"accepted"})
+
+    def test_bad_wrong_or_turned_off_links_do_nothing(self):
+        token = self._link()
+        self._start()
+        self.assertEqual(self.phone("x" * 32, "leave").status_code, 404)
+        self.assertEqual(self.phone(token, "arrive").status_code, 404)
+        with self.Session() as db:
+            from app.uhaul_location import UhaulPhoneLink
+            link_id = db.query(UhaulPhoneLink).one().id
+        self.assertEqual(self.owner.post(f"/uhaul/phone/{link_id}/revoke").status_code, 303)
+        self.assertEqual(self.phone(token, "leave").status_code, 404)
+        self.assertEqual(self.rows()[0].status, "accepted")
+        with patch.dict(os.environ, {"UHAUL_ENABLED": "false"}):
+            uhaul._ready.clear()
+            self.assertEqual(self.phone(token, "leave").status_code, 404)
+
+    def test_on_site_only_when_the_phone_is_at_the_unit(self):
+        rid = self._start()
+        self.assertEqual(self.owner.post(f"/uhaul/{rid}/where", data={"location": "1 E Washington St, Phoenix AZ 85004"}).status_code, 303)
+        row = self.rows()[0]
+        self.assertEqual((row.site_lat, row.site_lng), self.SHOP)
+        lat, lng = self.SHOP
+        tech = self.sign_in("tech")
+        near = {"lat": lat + 0.001, "lng": lng, "accuracy": 20}
+        self.assertEqual(tech.post(f"/uhaul/{rid}/arrived", json=near).status_code, 409)  # not left yet
+        tech.post(f"/uhaul/{rid}/step", data={"to": "en_route"})
+        far = tech.post(f"/uhaul/{rid}/arrived", json={"lat": lat + 0.05, "lng": lng, "accuracy": 20})
+        self.assertEqual(far.status_code, 409)
+        self.assertIn("miles", far.json()["said"])
+        self.assertEqual(tech.post(f"/uhaul/{rid}/where", data={"location": "1 E Washington St, Phoenix AZ 85004"}).status_code, 303)
+        rough = tech.post(f"/uhaul/{rid}/arrived", json={**near, "accuracy": 900})
+        self.assertEqual(rough.status_code, 409)
+        self.assertEqual(tech.post(f"/uhaul/{rid}/arrived", json={"lat": "x"}).status_code, 400)
+        ok = tech.post(f"/uhaul/{rid}/arrived", json=near)
+        self.assertEqual((ok.status_code, ok.json()["ok"]), (200, True))
+        row = self.rows()[0]
+        self.assertEqual((row.status, row.auto_steps), ("on_site", "on_site"))
+        tech.post(f"/uhaul/{rid}/step", data={"to": "undo"})
+        row = self.rows()[0]
+        self.assertEqual((row.status, row.auto_steps, row.on_site_at), ("en_route", None, None))
+
+    def test_address_not_found_falls_back_to_tapping(self):
+        rid = self._start()
+        with patch("app.uhaul_location.geocode", return_value=None):
+            r = self.owner.post(f"/uhaul/{rid}/where", data={"location": "somewhere off I-10"})
+        self.assertEqual(r.status_code, 303)
+        row = self.rows()[0]
+        self.assertIsNone(row.site_lat)
+        self.owner.post(f"/uhaul/{rid}/step", data={"to": "en_route"})
+        out = self.owner.post(f"/uhaul/{rid}/arrived", json={"lat": 33.4, "lng": -112.0, "accuracy": 10})
+        self.assertIn("Tap On site", out.json()["said"])
+        self.assertEqual(self.owner.post(f"/uhaul/{rid}/where", data={"location": " "}).status_code, 422)
+
+    def test_geocoder_reads_census_answers_and_refuses_junk(self):
+        good = {"result": {"addressMatches": [{"coordinates": {"x": -112.07, "y": 33.45}}]}}
+        self.assertEqual(real_geocode("1 E Washington St, Phoenix AZ", fetch=lambda _l: good), (33.45, -112.07))
+        self.assertIsNone(real_geocode("1 E Washington St, Phoenix AZ", fetch=lambda _l: {"result": {"addressMatches": []}}))
+        self.assertIsNone(real_geocode("no numbers here at all", fetch=lambda _l: good))
+        bad = {"result": {"addressMatches": [{"coordinates": {"x": 500, "y": 33}}]}}
+        self.assertIsNone(real_geocode("1 E Washington St, Phoenix AZ", fetch=lambda _l: bad))
+
+    def test_a_time_typed_by_hand_is_no_longer_the_phones(self):
+        token = self._link()
+        rid = self._start()
+        self.phone(token, "leave")
+        row = self.rows()[0]
+        typed = uhaul._local(uhaul._aware(row.en_route_at) - timedelta(minutes=10), "%Y-%m-%dT%H:%M")
+        r = self.owner.post(f"/uhaul/{rid}/billing", data={"en_route_at": typed, "travel_basis": "hours"})
+        self.assertEqual(r.status_code, 303)
+        self.assertIsNone(self.rows()[0].auto_steps)
 
 if __name__ == "__main__":
     unittest.main()

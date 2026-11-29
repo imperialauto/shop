@@ -60,11 +60,27 @@
     {% if r.status != 'accepted' %}<form method="post" action="/uhaul/{{ r.id }}/step"><input type="hidden" name="to" value="undo"><button class="btn-secondary" type="submit">Undo last step</button></form>{% endif %}
   </div>
   <ul class="uh-times" style="list-style:none; margin:10px 0 0; padding:0;">
-    <li><span class="text-stone-400">Left shop</span><span>{{ local(r.en_route_at) or '—' }}</span></li>
-    <li><span class="text-stone-400">On site</span><span>{{ local(r.on_site_at) or '—' }}</span></li>
-    <li><span class="text-stone-400">Work done</span><span>{{ local(r.done_at) or '—' }}</span></li>
-    <li><span class="text-stone-400">Back at shop</span><span>{{ local(r.back_at) or '—' }}</span></li>
+    {% for stage, name, when in (('en_route', 'Left shop', r.en_route_at), ('on_site', 'On site', r.on_site_at), ('done', 'Work done', r.done_at), ('back', 'Back at shop', r.back_at)) %}
+    <li><span class="text-stone-400">{{ name }}</span><span>{{ local(when) or '—' }}{% if when and stage in by_phone %} <span class="text-xs text-stone-500">by phone</span>{% endif %}</span></li>
+    {% endfor %}
   </ul>
+  {% if r.status in ('accepted', 'en_route') %}
+  <div id="uh-where" style="margin-top:10px;">
+    {% if r.status == 'en_route' and r.site_lat is not none %}
+    <p id="uh-geo" class="text-sm text-stone-400" style="margin:0;" data-id="{{ r.id }}" data-lat="{{ r.site_lat }}" data-lng="{{ r.site_lng }}" data-near="{{ arrive_meters }}">Keep this page open on the way and On site marks itself when you get to the unit.</p>
+    {% elif r.location and r.site_lat is none and r.site_checked_at %}
+    <p class="text-sm text-stone-400" style="margin:0;">That address didn't come up on the map, so tap On site when you get there.</p>
+    {% elif r.location and r.site_lat is not none %}
+    <p class="text-sm text-stone-400" style="margin:0;">The unit is on the map. Once you tap Leaving now, keep this page open and On site marks itself when you get there.</p>
+    {% endif %}
+    {% if not (r.status == 'en_route' and r.site_lat is not none) %}
+    <form method="post" action="/uhaul/{{ r.id }}/where" class="space-y-2" style="margin-top:8px;">
+      <label class="form-label" for="w-loc">{{ 'Unit address' if r.location else "Where's the unit? Copy the address from U-Haul's page" }}</label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><input id="w-loc" name="location" value="{{ r.location or '' }}" maxlength="600" class="form-input" style="min-height:44px; flex:1 1 220px;" placeholder="Street, city"><button class="btn-secondary" type="submit" style="min-height:44px;">Save address</button></div>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if r.repair_order_id %}<p class="text-xs text-stone-500" style="margin:8px 0 0;">Add the work and parts on <a href="/ro/{{ r.repair_order_id }}" class="underline">job #{{ r.repair_order_id }}</a>, and save part receipts there. The bill-out sheet below fills from it.</p>{% endif %}
 </section>
 {% endif %}
@@ -202,6 +218,28 @@
 {% endif %}
 </div>
 <script>
+(function () {
+  var el = document.getElementById('uh-geo');
+  if (!el || !navigator.geolocation) { if (el) el.textContent = "This phone can't share its location here. Tap On site when you get there."; return; }
+  var lat = +el.dataset.lat, lng = +el.dataset.lng, near = +el.dataset.near, sent = false, watch;
+  var meters = function (a, b, c, d) {
+    var r = 6371000, p1 = a * Math.PI / 180, p2 = c * Math.PI / 180, dp = (c - a) * Math.PI / 180, dl = (d - b) * Math.PI / 180;
+    var h = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+    return 2 * r * Math.asin(Math.sqrt(h));
+  };
+  watch = navigator.geolocation.watchPosition(function (pos) {
+    var c = pos.coords, away = meters(c.latitude, c.longitude, lat, lng);
+    if (away > near) { el.textContent = 'About ' + (away / 1609.34).toFixed(1) + ' miles to the unit. On site marks itself when you get there.'; return; }
+    if (sent) return;
+    sent = true;
+    fetch('/uhaul/' + el.dataset.id + '/arrived', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ lat: c.latitude, lng: c.longitude, accuracy: c.accuracy }) })
+      .then(function (r) { return r.json().then(function (j) { return [r.ok, j]; }); })
+      .then(function (x) { el.textContent = x[1].said || ''; if (x[0]) { navigator.geolocation.clearWatch(watch); setTimeout(function () { location.reload(); }, 800); } else { sent = false; } })
+      .catch(function () { sent = false; });
+  }, function () { el.textContent = 'Location is off for this page. Tap On site when you get there.'; },
+  { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+})();
 document.querySelectorAll('.uh .copy').forEach(function (b) {
   b.addEventListener('click', function () {
     var t = b.getAttribute('data-copy') || '';

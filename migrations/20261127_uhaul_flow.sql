@@ -69,4 +69,21 @@ CREATE TABLE IF NOT EXISTS uhaul_payments (
 );
 CREATE INDEX IF NOT EXISTS ix_uhaul_payments_request_id ON uhaul_payments (request_id);
 CREATE INDEX IF NOT EXISTS ix_uhaul_payments_rpo_number ON uhaul_payments (rpo_number);
+-- Phase 1 automatic times: the unit's map point, which steps a phone stamped, and each phone's private link.
+ALTER TABLE uhaul_requests ADD COLUMN IF NOT EXISTS site_lat DOUBLE PRECISION;
+ALTER TABLE uhaul_requests ADD COLUMN IF NOT EXISTS site_lng DOUBLE PRECISION;
+ALTER TABLE uhaul_requests ADD COLUMN IF NOT EXISTS site_checked_at TIMESTAMPTZ;
+ALTER TABLE uhaul_requests ADD COLUMN IF NOT EXISTS auto_steps VARCHAR(64);
+CREATE TABLE IF NOT EXISTS uhaul_phone_links (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label VARCHAR(64),
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    created_by VARCHAR(64),
+    created_at TIMESTAMPTZ DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    last_said VARCHAR(200),
+    revoked_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_uhaul_phone_links_user_id ON uhaul_phone_links (user_id);
 COMMIT;

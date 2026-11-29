@@ -122,6 +122,11 @@ class UhaulRequest(Base):
     submitted_by = Column(String(64))
     submitted_invoice = Column(String(32))
     submitted_amount = Column(Float)
+    # Automatic times from the phone (uhaul_location): the unit's map point and which steps the phone stamped.
+    site_lat = Column(Float)
+    site_lng = Column(Float)
+    site_checked_at = Column(DateTime(timezone=True))
+    auto_steps = Column(String(64))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
                         onupdate=lambda: datetime.now(timezone.utc))
@@ -148,6 +153,7 @@ class UhaulPayment(Base):
 # ---------------------------------------------------------------- switched on?
 
 _ready: dict = {}
+TABLES = ("uhaul_requests", "uhaul_payments", "uhaul_phone_links")
 
 
 def enabled() -> bool:
@@ -165,7 +171,7 @@ def ready(db: Session) -> bool:
         return ok
     try:
         checker = inspect(bind)
-        ok = checker.has_table("uhaul_requests") and checker.has_table("uhaul_payments")
+        ok = all(checker.has_table(t) for t in TABLES)
     except SQLAlchemyError:
         ok = False
     _ready[id(bind)] = (time.monotonic(), ok)
@@ -613,6 +619,7 @@ def undo_step(req: UhaulRequest) -> None:
     if req.status not in order[1:]:
         raise ValueError("Nothing to undo.")
     setattr(req, TIME_FIELD[req.status], None)
+    req.auto_steps = ",".join(s for s in (req.auto_steps or "").split(",") if s and s != req.status) or None
     previous = order[order.index(req.status) - 1]
     if previous == "en_route" and req.en_route_at is None:
         previous = "accepted"

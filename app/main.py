@@ -195,7 +195,8 @@ async def preview_gate(request: Request):
     # The outbound workstation authenticates with its dedicated X-Local-Node-Key;
     # it cannot complete the browser-only preview access-code challenge.
     if (not code or request.url.path in ("/healthz", "/readyz")
-            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-"))):
+            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
+                                             "/webhooks/uhaul-phone/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):

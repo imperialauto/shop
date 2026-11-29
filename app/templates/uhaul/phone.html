@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Phone times — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div style="min-width:0;">
+    <div class="page-title">Phone times</div>
+    <div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">Left shop and Back at shop stamp themselves on U-Haul jobs from each tech's iPhone. Only the times are kept, never where anyone went.</div>
+  </div>
+  <div style="margin-left:auto;"><a href="/uhaul" class="btn-secondary">← U-Haul</a></div>
+</div>
+<div class="page-body uh" style="display:grid; gap:14px; max-width:880px;">
+<style>
+  .uh h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--imp-muted); margin:0 0 8px; }
+  .uh ol { margin:0; padding-left:20px; font-size:14px; } .uh ol li { padding:3px 0; }
+  .uh .uh-row { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; padding:10px 0; }
+  .uh .uh-row + .uh-row { border-top:1px solid var(--imp-line); }
+  .uh .copy { background:none; border:1px solid var(--imp-line); color:var(--imp-muted); border-radius:6px; font-size:12px; padding:4px 10px; min-height:36px; cursor:pointer; }
+  .uh code { overflow-wrap:anywhere; font-size:12.5px; }
+</style>
+
+{% if error %}<div class="card text-sm text-red-400" role="alert">{{ error }}</div>{% endif %}
+
+{% if new_url %}
+<section class="card" style="border-color:rgba(234,210,114,.6);" role="status">
+  <h2>{{ new_for }}'s phone links. Shown this once</h2>
+  <p class="text-sm text-stone-300" style="margin:0 0 8px;">Set these up on {{ new_for }}'s iPhone now. Anyone with these links can stamp U-Haul times, so keep them off texts and email. Lose one? Turn it off below and make a new one.</p>
+  <div class="uh-row"><b style="min-width:110px;">Leaving shop</b><code class="select-all">{{ new_url }}/leave</code><button type="button" class="copy" data-copy="{{ new_url }}/leave">Copy</button></div>
+  <div class="uh-row"><b style="min-width:110px;">Back at shop</b><code class="select-all">{{ new_url }}/back</code><button type="button" class="copy" data-copy="{{ new_url }}/back">Copy</button></div>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Set up an iPhone (about 5 minutes, once)</h2>
+  <ol>
+    <li>Make the phone's links below, then open this page on that iPhone so you can copy them.</li>
+    <li>Open the Shortcuts app, tap Automation, then New Automation, then Leave.</li>
+    <li>Pick the shop's address, leave the time as Any Time, and choose Run Immediately.</li>
+    <li>Add the action Get Contents of URL. Paste the Leaving shop link, tap Show More and set Method to POST.</li>
+    <li>Optional: add Show Notification and pick Contents of URL, so the phone says what it marked.</li>
+    <li>Make a second automation the same way with Arrive and the Back at shop link.</li>
+    <li>On the U-Haul job page in Safari, allow location When Using, so On site marks itself at the unit.</li>
+  </ol>
+  <p class="text-xs text-stone-500" style="margin:8px 0 0;">A link only marks a U-Haul job when exactly one fits: Leaving shop needs one job taken in the last 12 hours, and Back at shop needs one trip marked Work done. Otherwise it changes nothing and says why. Every time stays editable on the bill-out sheet, and Undo clears a wrong one.</p>
+</section>
+
+<section class="card">
+  <h2>Make links for a phone</h2>
+  <form method="post" action="/uhaul/phone" style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
+    <div style="flex:1 1 200px;"><label class="form-label" for="p-user">Whose phone</label>
+      <select id="p-user" name="user_id" class="form-input" style="min-height:44px;" required>
+        <option value="">Pick a person</option>
+        {% for s in staff %}<option value="{{ s.id }}">{{ s.full_name or s.username }} ({{ s.role }})</option>{% endfor %}
+      </select></div>
+    <div style="flex:1 1 200px;"><label class="form-label" for="p-label">Name for this phone</label><input id="p-label" name="label" maxlength="64" class="form-input" style="min-height:44px;" placeholder="Jae's iPhone"></div>
+    <button class="btn-primary" type="submit" style="min-height:44px;">Make links</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Phones</h2>
+  {% for l in links %}
+  <div class="uh-row">
+    <div style="flex:1 1 220px; min-width:0;">
+      <b>{{ l.label }}</b>{% if l.revoked_at %} <span class="text-xs text-stone-500">turned off {{ local(l.revoked_at) }}</span>{% endif %}
+      <div class="text-xs text-stone-500" style="margin-top:2px;">{% if l.last_used_at %}Last used {{ local(l.last_used_at) }}: {{ l.last_said }}{% else %}Not used yet{% endif %}</div>
+    </div>
+    {% if not l.revoked_at %}<form method="post" action="/uhaul/phone/{{ l.id }}/revoke" style="margin:0;"><button class="btn-secondary" type="submit" style="min-height:44px;">Turn off</button></form>{% endif %}
+  </div>
+  {% else %}<p class="text-sm text-stone-500" style="margin:0;">No phones set up yet.</p>{% endfor %}
+</section>
+</div>
+<script>
+document.querySelectorAll('.uh .copy').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var t = b.getAttribute('data-copy') || '';
+    var done = function () { var o = b.textContent; b.textContent = 'Copied'; setTimeout(function () { b.textContent = o; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(done, function () {}); }
+  });
+});
+</script>
+{% endblock %}

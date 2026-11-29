@@ -45,7 +45,7 @@ def database_audit(include_counts=True):
                     continue  # Assistant key tables are uncreated until separately approved migration
                 if not referrals_enabled and name in ("referral_codes", "referrals", "customer_credits"):
                     continue  # Referral tables are uncreated until separately approved migration
-                if not uhaul_enabled and name in ("uhaul_requests", "uhaul_payments"):
+                if not uhaul_enabled and name in ("uhaul_requests", "uhaul_payments", "uhaul_phone_links"):
                     continue  # U-Haul tables are uncreated until separately approved migration
                 if not mail_model.enabled() and name in mail_model.TABLES:
                     continue  # Email inbox tables are uncreated until separately approved migration
