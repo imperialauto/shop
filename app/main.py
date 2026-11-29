@@ -250,6 +250,7 @@ def startup():
 
     shop_board.register_alert_hooks()  # does nothing unless SHOP_BOARD_ALERTS is on
     preview_seed.seed()
+    preview_seed.seed_test_shop()
     preview_check.start()
     audit = database_audit()
     app.state.database_audit = audit
