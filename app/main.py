@@ -28,7 +28,7 @@ from app.security import limiter
 from app.permissions import ROLES, role_gate
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
-from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
+from app.public_site import preview_code, preview_open, indexable, visible_lines, hidden_slugs
 import hashlib
 import hmac
 
@@ -355,9 +355,42 @@ def root(request: Request):
     return RedirectResponse("/site/", status_code=302)  # customers land on the website; staff use its login button
 
 
+def _every_shop():
+    """Logins from every shop where shops exist; a plain block where they don't."""
+    try:
+        from app.tenancy import all_shops
+    except ImportError:
+        import contextlib
+        return contextlib.nullcontext()
+    return all_shops()
+
+
+def _preview_logins(db):
+    """Test copy only: the active logins to offer as one-tap buttons."""
+    if not preview_open():
+        return []
+    with _every_shop():
+        users = db.query(User).filter(User.is_active.isnot(False)).order_by(User.id).all()
+    return [{"id": u.id, "username": u.username, "role": u.role, "shop_id": getattr(u, "shop_id", None) or 1} for u in users]
+
+
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
-    return templates.TemplateResponse("login.html", {"request": request})
+def login_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse("login.html", {"request": request, "preview_logins": _preview_logins(db)})
+
+
+@app.post("/preview-signin")
+def preview_signin(request: Request, user_id: int = Form(...), db: Session = Depends(get_db)):
+    """Test copy only (PREVIEW_OPEN_ACCESS on a preview): sign in as a test login with one tap."""
+    if not preview_open():
+        raise HTTPException(404)
+    with _every_shop():
+        user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.is_active is False:
+        raise HTTPException(404)
+    request.session.clear()
+    login_user(request, user)
+    return RedirectResponse("/my-day" if user.role == "tech" else "/dashboard", status_code=303)
 
 
 @app.post("/login")
