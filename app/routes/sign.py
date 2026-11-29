@@ -6,6 +6,7 @@ from app.database import get_db
 from app.models import RepairOrder, Invoice
 from datetime import datetime, timezone
 
+from app import money_rules
 from app import line_changes, approval_links, approval_options, deposit_requests, next_visit, referrals, website_alerts
 import os
 import secrets
@@ -39,14 +40,24 @@ def _customer_photos(ro):
     return by_line, gallery
 
 
+CLOSED_NOTE = ("This estimate is closed because the job was already billed or picked up. "
+               "Call or text the shop if you'd like to add work.")
+
+
+def closed_for_approval(ro) -> bool:
+    """True when an approval link must no longer change the job's lines."""
+    if (ro.status or "") in ("delivered", "cancelled"):
+        return True
+    return any(inv.status not in ("void", "draft") for inv in ro.invoices)
+
+
 def _sign_page(request, ro, error=None, status=200):
     pending = [li for li in ro.line_items if li.approval == "pending"]
+    from app import money_rules
     from app.routes.invoices import SHOP_TAX_RATE
-    subtotal = sum(li.total for li in ro.line_items if li.approval in ("approved", "pending"))
-    # Same math as the deposit text and the invoice: tax on parts only.
-    subtotal = round(subtotal + round(sum(li.total for li in ro.line_items
-                                          if li.approval in ("approved", "pending") and li.item_type == "part")
-                                      * SHOP_TAX_RATE, 2), 2)
+    # Same math as the deposit text and the invoice: tax on parts not marked no tax, one option counted.
+    shown = money_rules.one_option([li for li in ro.line_items if li.approval in ("approved", "pending")])
+    subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
     fixed = [li for li in ro.line_items if li.approval == "approved"]
     from app import security_controls
     terms = None
@@ -59,7 +70,7 @@ def _sign_page(request, ro, error=None, status=200):
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
-        "fixed_taxable": round(sum(li.total for li in fixed if li.item_type == "part"), 2),
+        "fixed_taxable": money_rules.taxed_amount(fixed),
     }, status_code=status, headers=PRIVATE_PAGE)
 
 
@@ -68,6 +79,8 @@ def sign_ro_page(request: Request, token: str, db: Session = Depends(get_db)):
     ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first()
     if not ro or link_expired(ro):
         raise HTTPException(status_code=404, detail="Not found")
+    if closed_for_approval(ro) and any(li.approval == "pending" for li in ro.line_items):
+        return _sign_page(request, ro, CLOSED_NOTE)
     return _sign_page(request, ro)
 
 
@@ -86,6 +99,10 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
         if ro.signed_at:
             return _sign_page(request, ro)  # already decided
         return _sign_page(request, ro, "No estimate is ready for approval.", 422)
+    if closed_for_approval(ro):
+        # An old link must not approve work after the bill went out or the car left: the customer
+        # would be agreeing to lines that aren't on the invoice they were sent.
+        return _sign_page(request, ro, CLOSED_NOTE, 409)
     decisions = {li.id: form.get(f"line_{li.id}") for li in pending}
     if any(choice not in ("approved", "declined") for choice in decisions.values()):
         return _sign_page(request, ro, "Choose Approve or Decline for each item.", 422)
@@ -111,9 +128,16 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
     from app import discounts
     discounts.follow_decisions(ro)  # declined everything: the shop's discounts go with it
     line_changes.answered(ro)
-    ro.signature_data = signature_data
-    ro.approved_by = (approved_by or "Customer")[:128]
-    ro.signed_at = datetime.utcnow()
+    if ro.signature_data and ro.signed_at:
+        # Keep the first signature on file; a later approval of added work is logged on the job.
+        later = (f"Customer signed again on {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC as "
+                 f"{(approved_by or 'Customer')[:60]}: {sum(1 for li in pending if li.approval == 'approved')} "
+                 f"approved, {sum(1 for li in pending if li.approval == 'declined')} declined.")
+        ro.tech_notes = ((ro.tech_notes or "").rstrip() + "\n" + later).strip()
+    else:
+        ro.signature_data = signature_data
+        ro.approved_by = (approved_by or "Customer")[:128]
+        ro.signed_at = datetime.utcnow()
     if terms_note:  # durable proof of which terms were agreed (storage, deposits, pickup)
         ro.tech_notes = ((ro.tech_notes or "").rstrip() + "\n" + terms_note).strip()
     if pending:
@@ -123,7 +147,8 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
         approval_links.close_for(db, ro)
         try:  # owner's setting: text the 50% deposit request for what they just approved
             with db.begin_nested():
-                deposit_requests.queue(db, ro, [li for li in pending if li.approval == "approved"])
+                if not money_rules.has_live_invoice(ro):  # once invoiced, the invoice asks for the money
+                    deposit_requests.queue(db, ro, [li for li in pending if li.approval == "approved"])
         except Exception as exc:  # a deposit text must never stop the customer's approval from saving
             print(f"deposit_text_unavailable job={ro.id} {type(exc).__name__}")
     # A signature records authorization; starting repair work is a separate staff decision.

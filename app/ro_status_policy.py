@@ -59,9 +59,17 @@ def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool
             return 409, "This job was picked up. It can't be closed as not going ahead."
         if any(inv.status != "void" for inv in getattr(ro, "invoices", []) or []):
             return 409, "This job has an invoice. Void it first if the job really isn't going ahead."
+        held = round(sum(d.amount or 0 for d in getattr(ro, "deposits", None) or [] if d.removed_at is None), 2)
+        if held > 0:
+            return 409, (f"This job holds a ${held:,.2f} deposit. Refund it and take it off the job, or move "
+                         "it to the job that's going ahead, before closing this one.")
         return None
     if ro.status == "cancelled" and role != "owner":
         return 403, "Only the owner can reopen a job that was closed as not going ahead."
+    if ro.status == "delivered" and role != "owner":
+        # Moving it back and marking it Complete again would text "ready for pickup" to a
+        # customer who already has the car.
+        return 403, "Only the owner can reopen a job that was picked up."
 
     lines = ro.line_items
     approved = any(line.approval == "approved" for line in lines)
@@ -92,6 +100,12 @@ def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool
 
     if target == "delivered" and ro.status != "complete":
         return 409, "Mark work complete before recording vehicle delivery."
+
+    if target == "delivered":
+        from app import money_rules
+        owed = money_rules.pickup_error(ro)
+        if owed:
+            return 409, owed
 
     return None
 

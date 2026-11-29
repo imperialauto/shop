@@ -44,11 +44,12 @@ def is_optional(line) -> bool:
 
 
 def _sums(lines) -> dict:
+    from app import money_rules
     parts = sum(li.total for li in lines if li.item_type == "part")
     labor = sum(li.total for li in lines if li.item_type == "labor")
     discount = sum(li.total for li in lines if li.item_type == "discount")
     other = sum(li.total for li in lines if li.item_type not in ("part", "labor", "discount"))
-    tax = round(parts * tax_rate(), 2)
+    tax = money_rules.tax_on(lines)  # parts only, and not parts marked no tax
     return {"parts": round(parts, 2), "labor": round(labor, 2),
             "labor_hours": round(sum(li.quantity for li in lines if li.item_type == "labor"), 2),
             "other": round(other, 2), "discount": round(discount, 2), "tax": tax,
@@ -56,13 +57,26 @@ def _sums(lines) -> dict:
 
 
 def totals(ro: RepairOrder) -> dict:
-    """Recommended work, optional add-ons and the grand total. Declined lines are left out."""
+    """Recommended work, optional add-ons and the grand total. Declined lines are left out.
+
+    With OPTION 1 / OPTION 2 lines, the customer takes one option, so only one is counted in the
+    total and the deposit: the approved one, or the cheapest before they choose. "options" gives
+    each option's own total and deposit."""
+    from app import approval_options, money_rules
     counted = [li for li in ro.line_items if li.approval != "declined"]
-    main = _sums([li for li in counted if li.item_type == "discount" or not is_optional(li)])
+    main_lines = [li for li in counted if li.item_type == "discount" or not is_optional(li)]
+    main = _sums(money_rules.one_option(main_lines))
     optional = _sums([li for li in counted if li.item_type != "discount" and is_optional(li)])
+    options = []
+    for g in approval_options.groups(main_lines):
+        mine = [li for li in main_lines if approval_options.group_of(li.description) in (None, g["number"])]
+        total = _sums(mine)["total"]
+        options.append({"number": g["number"], "name": g["name"], "total": total,
+                        "deposit": round(total * DEPOSIT_SHARE, 2)})
     return {"tax_rate": tax_rate(), "recommended": main, "optional": optional,
             "total_with_options": round(main["total"] + optional["total"], 2),
-            "deposit": round(main["total"] * DEPOSIT_SHARE, 2),
+            "deposit": round(main["total"] * DEPOSIT_SHARE, 2), "options": options,
+            "counted_option": money_rules.option_choice(main_lines),
             "declined": sum(1 for li in ro.line_items if li.approval == "declined")}
 
 
@@ -192,8 +206,22 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
         rows.append([label, "", "", _money(part["total"])])
         return rows
 
+    if sums["options"]:
+        main_label = f"RECOMMENDED REPAIR TOTAL WITH OPTION {sums['counted_option']}"
+    else:
+        main_label = "RECOMMENDED REPAIR TOTAL"
     story += [para("RECOMMENDED REPAIR", "label"),
-              item_table(main, money_rows(sums["recommended"], "RECOMMENDED REPAIR TOTAL")), Spacer(1, 10)]
+              item_table(main, money_rows(sums["recommended"], main_label)), Spacer(1, 10)]
+    if sums["options"]:  # alternatives: the customer picks one, so each gets its own total
+        rows = [[f"OPTION {o['number']}" + (f" ({o['name']})" if o["name"] else ""),
+                 _money(o["total"]), _money(o["deposit"])] for o in sums["options"]]
+        pick = Table([["Pick one option", "Total", "50% deposit"]] + rows,
+                     colWidths=[width * 0.6, width * 0.2, width * 0.2])
+        pick.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), purple), ("TEXTCOLOR", (0, 0), (-1, 0), gold),
+                                  ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                                  ("ALIGN", (1, 0), (-1, -1), "RIGHT")]))
+        story += [para("OPTIONS (each total includes the items that go with every option)", "label"),
+                  pick, Spacer(1, 10)]
     if optional:
         grand = Table([["TOTAL WITH ALL ADD-ONS", _money(sums["total_with_options"])]],
                       colWidths=[width * 0.85, width * 0.15])
@@ -209,6 +237,8 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
     for line in TERMS:
         if line.startswith("A 50% deposit") and sums["deposit"] > 0:
             line = f"A 50% deposit is required before work begins: {_money(sums['deposit'])} for the recommended repair."
+            if sums["options"]:
+                line = "A 50% deposit of the option you pick is required before work begins (see Options)."
         terms.append(para(line, "small"))
     terms += [Spacer(1, 10), para("Thank you for choosing Imperial Auto Care", "small")]
     story.append(KeepTogether(terms))
