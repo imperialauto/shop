@@ -113,6 +113,11 @@ class WorkflowFixTests(unittest.TestCase):
             r = self.client.post(f"/ro/{self.ro_id}/add-line-item",
                                  data={"description": "Brake fluid flush", "item_type": "labor", "quantity": 1, "unit_price": 180})
             self.assertIn("line_added=invoice", r.headers["location"])
+            with self.Session() as db:  # not approved by the customer yet, so not billed yet
+                invoice = db.query(Invoice).filter_by(repair_order_id=self.ro_id).one()
+                self.assertAlmostEqual(invoice.total, 518.40)
+                added = db.query(LineItem).filter_by(repair_order_id=self.ro_id, description="Brake fluid flush").one().id
+            self.client.post(f"/ro/{self.ro_id}/approve-in-person", data={"line_ids": [str(added)], "source": "phone"})
         with self.Session() as db:
             invoice = db.query(Invoice).filter_by(repair_order_id=self.ro_id).one()
             self.assertAlmostEqual(invoice.total, 698.40)

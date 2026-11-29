@@ -33,10 +33,19 @@ def unapplied_total(ro: RepairOrder) -> float:
 
 
 def job_total(ro: RepairOrder) -> float:
-    """What the job comes to today: lines that are approved or not yet decided, with tax on parts."""
+    """What the job comes to today: lines that are approved or not yet decided, with tax on parts.
+    Two options count once (the approved or the cheapest one, see app/money_rules.py)."""
     from app import deposit_requests
     lines = [li for li in ro.line_items if li.approval != "declined"]
     return deposit_requests.amounts(lines)[0] if lines else 0.0
+
+
+def overpaid(ro: RepairOrder) -> float:
+    """Deposits beyond what the job now comes to (lines declined after the deposit came in)."""
+    if open_invoice(ro) is not None:
+        from app import money_rules
+        return money_rules.refund_owed(open_invoice(ro))
+    return round(max(total(ro) - job_total(ro), 0), 2)
 
 
 def summary(ro: RepairOrder) -> dict:
@@ -46,7 +55,8 @@ def summary(ro: RepairOrder) -> dict:
     paid = total(ro)
     due = round(job * DEPOSIT_SHARE, 2)
     return {"deposits": active(ro), "paid": paid, "job_total": job, "deposit_due": due,
-            "short": round(max(due - paid, 0), 2), "left_on_job": round(max(job - paid, 0), 2)}
+            "short": round(max(due - paid, 0), 2), "left_on_job": round(max(job - paid, 0), 2),
+            "overpaid": overpaid(ro)}
 
 
 def _payment_for(invoice: Invoice, dep: JobDeposit) -> Payment:

@@ -49,12 +49,17 @@ class FeaturesTogetherTests(test_job_flow.JobFlowTests):
         self.assertEqual(self.tech.post("/ro/3/clock", data={"operation": "stop"}).status_code, 303)
         self.assertIn("job-timer", self.owner.get("/ro/3").text)
 
-        # 5. Done and picked up from the owner's close-out: no text to the customer.
+        # 5. Done from the owner's close-out, invoiced, then picked up: no text to the customer.
         before = self.texts()
         with self.Session() as db:
             ids = [li.id for li in db.get(RepairOrder, 3).line_items if li.item_type != "discount"]
         r = self.owner.post("/ro/3/close-out", data={"line_ids": ids, "picked_up": "1", "source": "in_person"})
+        self.assertEqual(r.status_code, 409)  # picked up needs an invoice first
+        r = self.owner.post("/ro/3/close-out", data={"line_ids": ids, "source": "in_person"})
         self.assertIn(r.status_code, (302, 303))
+        self.assertEqual(self.job()[0], "complete")
+        self.assertIn(self.owner.post("/invoices/create/3").status_code, (302, 303))
+        self.move("delivered")
         self.assertEqual(self.job()[0], "delivered")
         self.assertEqual(self.texts(), before)
 

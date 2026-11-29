@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Suggestions — Imperial Auto Care{% endblock %}
+{% block content %}
+<style>
+  .sg-item { display: grid; gap: 7px; padding: 14px 0; border-top: 1px solid var(--imp-line); }
+  .sg-item:first-of-type { border-top: 0; padding-top: 4px; }
+  .sg-title { font-size: 15.5px; font-weight: 700; color: var(--imp-ink); overflow-wrap: anywhere; }
+  .sg-why { font-size: 14px; color: var(--imp-ink); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+  .sg-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; color: var(--imp-muted); }
+  .sg-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--imp-surface-2); color: var(--imp-ink); border: 1px solid var(--imp-line); }
+  .sg-pill.area { background: var(--imp-gold-tint); color: var(--imp-gold); border-color: #5A4C24; }
+  .sg-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sg-acts button { min-height: 44px; padding: 0 18px; }
+  .sg-note { flex: 1 1 200px; min-width: 0; min-height: 44px; font-size: 16px; }
+  .sg-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sg-filter a { text-decoration: none; }
+  .sg-filter a.on .sg-pill { background: var(--imp-gold); color: var(--imp-on-gold); border-color: var(--imp-gold); }
+  .sg-done { font-size: 13.5px; padding: 10px 0; border-top: 1px solid var(--imp-line); display: grid; gap: 3px; }
+  .sg-done:first-of-type { border-top: 0; }
+  .sg-claude { color: var(--imp-gold); font-weight: 600; overflow-wrap: anywhere; }
+  .sg-count { font-size: 13px; font-weight: 600; color: var(--imp-muted); }
+  details.sg-more summary { cursor: pointer; font-size: 15px; font-weight: 600; color: var(--imp-ink); min-height: 32px; }
+</style>
+<div class="page-header">
+  <h1 class="page-title">Suggestions</h1>
+</div>
+<div class="page-body" style="max-width:760px; display:grid; gap:14px;">
+  <p style="margin:0; color:var(--imp-muted); font-size:13px;">
+    Ideas Claude has for the dashboard, the website and the shop that nobody is building yet. Approve the ones you want and Claude picks them up; pass on the rest and they won't come back.
+    Approving doesn't change anything by itself, and nothing goes live without your okay.
+  </p>
+
+  {% if saved %}<p class="card-sm" style="margin:0;" role="status">{% if saved == 'approved' %}Approved. Claude picks it up from here.{% elif saved == 'approved_all' %}All approved. Claude picks them up from here.{% elif saved == 'passed' %}Passed. It won't be suggested again.{% else %}Back on the list.{% endif %}</p>{% endif %}
+
+  <section class="card-sm" aria-label="Waiting on you" id="waiting">
+    <h2 style="margin:0 0 8px; font-size:16px;">Waiting on you <span class="pill">{{ waiting|length }}</span></h2>
+    {% if areas_waiting|length > 1 or area %}
+    <nav class="sg-filter" aria-label="Show suggestions about" style="margin-bottom:6px;">
+      <a href="/suggestions#waiting" class="{{ 'on' if not area }}"><span class="sg-pill">All</span></a>
+      {% for key, label in areas.items() %}{% if areas_waiting.get(key) or area == key %}
+      <a href="/suggestions?area={{ key }}#waiting" class="{{ 'on' if area == key }}"><span class="sg-pill">{{ label }} {{ areas_waiting.get(key, 0) }}</span></a>
+      {% endif %}{% endfor %}
+    </nav>
+    {% endif %}
+    {% for s in waiting %}
+    <div class="sg-item" id="suggestion-{{ s.suggestion_id }}">
+      <div class="sg-title">{{ s.title }}</div>
+      <div class="sg-why">{{ s.why }}</div>
+      <div class="sg-meta">
+        {% if s.area_label %}<span class="sg-pill area">{{ s.area_label }}</span>{% endif %}
+        {% if s.effort_label %}<span class="sg-pill">{{ s.effort_label }}</span>{% endif %}
+        <span>{% if s.came_from %}From: {{ s.came_from }} · {% endif %}{{ s.added_label }}</span>
+      </div>
+      <form method="post" action="/suggestions/{{ s.suggestion_id }}" class="sg-acts">
+        <input type="hidden" name="area" value="{{ area }}">
+        <button class="btn-primary" name="move" value="approve">Approve</button>
+        <button class="btn-secondary" name="move" value="pass">Pass</button>
+        <input name="note" maxlength="500" class="form-input sg-note" placeholder="Note for Claude (optional)" aria-label="Note for Claude about: {{ s.title }}">
+      </form>
+    </div>
+    {% else %}
+    <p style="margin:0; color:var(--imp-muted);">{% if area %}Nothing waiting in {{ areas[area] }}.{% else %}Nothing waiting on you right now.{% endif %}</p>
+    {% endfor %}
+    {% if waiting|length > 1 %}
+    <form method="post" action="/suggestions/approve-all" style="margin-top:10px;" onsubmit="return confirm('Approve all {{ waiting|length }} shown here?');">
+      {% for s in waiting %}<input type="hidden" name="ids" value="{{ s.suggestion_id }}">{% endfor %}
+      <button class="btn-secondary" style="min-height:44px;">Approve all {{ waiting|length }} shown</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card-sm" aria-label="Approved" id="approved">
+    <h2 style="margin:0 0 6px; font-size:16px;">Approved <span class="pill">{{ approved|length }}</span></h2>
+    {% for s in approved %}
+    <div class="sg-done" id="suggestion-{{ s.suggestion_id }}">
+      <span style="font-weight:600;">{{ s.title }}</span>
+      <span class="sg-claude">{{ 'Claude is building it' if s.status == 'building' else 'Waiting for Claude to start' }}{% if s.claude_note %}: {{ s.claude_note }}{% endif %}</span>
+      <span style="color:var(--imp-muted); font-size:12px;">{% if s.area_label %}{{ s.area_label }} · {% endif %}approved {{ s.decided_label or s.updated_label }}{% if s.owner_note %} · your note: {{ s.owner_note }}{% endif %}</span>
+      {% if s.status == 'approved' %}
+      <form method="post" action="/suggestions/{{ s.suggestion_id }}"><button class="btn-secondary" name="move" value="pass" style="min-height:36px;">Changed my mind</button></form>
+      {% endif %}
+    </div>
+    {% else %}
+    <p style="margin:0; color:var(--imp-muted);">Nothing approved yet.</p>
+    {% endfor %}
+  </section>
+
+  {% if built %}
+  <section class="card-sm" aria-label="Built recently">
+    <h2 style="margin:0 0 6px; font-size:16px;">Built in the last 30 days</h2>
+    {% for s in built %}
+    <div class="sg-done" id="suggestion-{{ s.suggestion_id }}">
+      <span style="font-weight:600;">{{ s.title }}</span>
+      {% if s.claude_note %}<span class="sg-claude">{{ s.claude_note }}</span>{% endif %}
+      <span style="color:var(--imp-muted); font-size:12px;">{{ s.updated_label }}</span>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if passed %}
+  <section class="card-sm" aria-label="Passed">
+    <details class="sg-more">
+      <summary>Passed <span class="sg-count">{{ passed|length }}</span></summary>
+      {% for s in passed %}
+      <div class="sg-done" id="suggestion-{{ s.suggestion_id }}">
+        <span>{{ s.title }}</span>
+        <span style="color:var(--imp-muted); font-size:12px;">{{ s.decided_label or s.updated_label }}{% if s.owner_note %} · {{ s.owner_note }}{% endif %}</span>
+        <form method="post" action="/suggestions/{{ s.suggestion_id }}"><button class="btn-secondary" name="move" value="bring_back" style="min-height:36px;">Bring back</button></form>
+      </div>
+      {% endfor %}
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -84,7 +84,7 @@ class DeployAlertTests(unittest.TestCase):
         self.assertFalse(report["ok"])
         problem = [c for c in report["problems"] if c["name"] == "App deploys"][0]
         self.assertIn("The web app crashed.", problem["detail"])
-        self.assertEqual(self.tasks(), [("Fix the web app: Railway says it went down", "open", "high")])
+        self.assertEqual(self.tasks(), [("Fix the web app: Railway says it went down", "open", "urgent")])
 
     def test_repeat_crash_keeps_one_task(self):
         self.post(event("Deployment.crashed"))

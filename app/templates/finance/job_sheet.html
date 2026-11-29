@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_part_thumb.html" import part_thumb %}
 {% block title %}Job #{{ s.ro.id }} profit — Imperial Auto Care{% endblock %}
 {% macro usd(v) %}{% if v is none %}—{% else %}{% if v < 0 %}-{% endif %}${{ '{:,.2f}'.format(v|abs) }}{% endif %}{% endmacro %}
 {% macro pct(v) %}{% if v is none %}—{% else %}{{ '{:.0%}'.format(v) }}{% endif %}{% endmacro %}
@@ -13,7 +14,9 @@
   {% for ln in sec.lines %}{% set li = ln.item %}
     <tr id="line-{{ li.id }}" class="{% if ln.flags %}os-warn{% endif %}">
       <td>
-        <div>{{ li.description }}</div>
+        {% set pic = s.pictures.get(li.id) if li.item_type == 'part' else None %}
+        {% if pic %}<div style="display:flex;gap:8px;align-items:center;min-width:0">{{ part_thumb(pic, li.description) }}<div style="min-width:0">{{ li.description }}</div></div>
+        {% else %}<div>{{ li.description }}</div>{% endif %}
         <div class="text-xs text-stone-400">{{ s.bucket_labels[ln.bucket] }}{% if li.approval %} · {{ li.approval }}{% endif %}{% if li.item_type == 'part' and ln.source and ln.source.part_number %} · #{{ ln.source.part_number }}{% endif %}</div>
         {% if li.item_type == 'part' and ln.source and ln.source.vendor %}<div class="text-xs os-where">Get it: {{ ln.source.vendor }}</div>{% endif %}
         {% for f in ln.flags %}<div class="text-xs os-flag">{{ f }}</div>{% endfor %}
@@ -195,8 +198,8 @@
 <div class="card mb-4">
   <h3 class="card-title text-base mb-2">Parts run</h3>
   <ul class="text-sm" style="margin:0; padding-left:18px">
-  {% for ln in s.parts_to_get %}{% set src = ln.source %}
-    <li style="margin:4px 0">{{ '%g'|format(ln.item.quantity or 1) }} × {{ ln.item.description }}{% if src and src.part_number %} (#{{ src.part_number }}){% endif %} — {% if src and src.vendor %}<span class="os-where">{{ src.vendor }}</span>{% else %}<span class="os-flag">no store picked</span>{% endif %}</li>
+  {% for ln in s.parts_to_get %}{% set src = ln.source %}{% set pic = s.pictures.get(ln.item.id) %}
+    <li style="margin:4px 0">{% if pic %}{{ part_thumb(pic, ln.item.description) }} {% endif %}{{ '%g'|format(ln.item.quantity or 1) }} × {{ ln.item.description }}{% if src and src.part_number %} (#{{ src.part_number }}){% endif %} — {% if src and src.vendor %}<span class="os-where">{{ src.vendor }}</span>{% else %}<span class="os-flag">no store picked</span>{% endif %}</li>
   {% endfor %}
   </ul>
 </div>

@@ -68,6 +68,8 @@ KEYS = {
     "change_approvals": "CHANGE_APPROVALS_JSON",
     # Bell notifications someone cleared, by their key (app/notifications.py).
     "notifications_cleared": "NOTIFICATIONS_CLEARED_JSON",
+    # Automatic shop supplies (app/shop_supplies.py): {"on": true, "rate": 0.08, "cap": 35, "waived": [job ids]}.
+    "shop_supplies_rules": "SHOP_SUPPLIES_RULES_JSON",
 }
 CACHE_SECONDS = 15
 _cache: dict = {"at": 0.0, "values": None}

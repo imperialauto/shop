@@ -51,11 +51,11 @@ class DepositTextTests(unittest.TestCase):
         app.dependency_overrides.pop(get_db, None)
         self.engine.dispose()
 
-    def sign(self, *choices, on=True, fetch=thread):
+    def sign(self, *choices, on=True, fetch=thread, expect=200):
         form = {"signature_data": SIGNATURE, "approved_by": "Pat"}
         form.update({f"line_{i}": c for i, c in zip(self.lines, choices)})
         with patch.object(deposit_requests, "enabled", lambda: on), patch.object(customer_file, "_bridge", fetch):
-            self.assertEqual(self.customer.post("/sign/ro/made-up-token", data=form).status_code, 200)
+            self.assertEqual(self.customer.post("/sign/ro/made-up-token", data=form).status_code, expect)
 
     def deposits(self):
         with self.Session() as db:
@@ -138,7 +138,8 @@ class DepositTextTests(unittest.TestCase):
             db.flush()
             db.add(Payment(invoice_id=inv.id, amount=200, method="zelle"))
             db.commit()
-        self.sign("approved", "approved")
+        # The invoice already went out, so the old approval link is closed: nothing changes, no text.
+        self.sign("approved", "approved", expect=409)
         self.assertEqual(self.deposits(), [])
 
     def test_a_failure_never_blocks_the_approval(self):

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_part_thumb.html" import part_thumb %}
 {% block title %}Edit line item — RO #{{ ro_id }}{% endblock %}
 {% block content %}
 <div style="max-width:640px;margin:0 auto">
@@ -21,6 +22,23 @@
     <input id="edit-quantity" type="number" name="quantity" value="{{ li.quantity }}" min="0.001" step="any" required inputmode="decimal" class="form-input mb-4" style="min-height:44px">
     <label for="edit-price" class="form-label">Unit price ($)</label>
     <input id="edit-price" type="number" name="unit_price" value="{{ li.unit_price }}" min="0" step="0.01" required inputmode="decimal" class="form-input mb-4" style="min-height:44px">
+    <input type="hidden" name="part_link_shown" value="1">
+    <div id="edit-part-link-wrap" class="mb-4">
+      <label for="edit-part-link" class="form-label">Part picture or product link <span class="text-stone-500">(shop only)</span></label>
+      {% if picture and picture.src %}<div class="mb-2" id="edit-part-picture">{{ part_thumb(picture, li.description, 160) }}</div>{% endif %}
+      <input id="edit-part-link" type="url" name="part_link" value="{{ li.part_link or li.part_image_url or '' }}" maxlength="2000" inputmode="url" autocomplete="off"
+             placeholder="Paste the supplier's product page or a picture link" class="form-input" style="min-height:44px">
+      <p class="text-stone-500 text-xs mt-1">Changing only the picture doesn't send this line back to the customer. Clear the box to take the picture off.</p>
+    </div>
+    <script>
+      (function () {
+        var type = document.getElementById('edit-type'), wrap = document.getElementById('edit-part-link-wrap');
+        if (!type || !wrap) return;
+        function show() { wrap.hidden = type.value !== 'part'; }
+        type.addEventListener('change', show);
+        show();
+      })();
+    </script>
     <div style="display:flex;gap:12px;flex-wrap:wrap">
       <button type="submit" class="btn-primary" style="min-height:44px">Save changes</button>
       <a href="/ro/{{ ro_id }}#line-items" class="btn-secondary" style="display:inline-flex;align-items:center;min-height:44px">Cancel</a>
