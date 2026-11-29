@@ -92,7 +92,9 @@ def run(base: str):
         book = client.get("/site/book?service=brake-pads-rotors")
         assert book.status_code == 200, f"book {book.status_code} {book.headers.get('location')}"
         label = re.search(r"Times are ([A-Za-z ]+)\.", book.text)
-        assert "Arizona time" in book.text, f"book label {label.group(1) if label else 'none'}"
+        alert = re.search(r'class="alert[^"]*"[^>]*>(.*?)</p>', book.text, re.S)
+        alert_text = re.sub(r"<[^>]+>", "", alert.group(1)).strip()[:120] if alert else "no alert"
+        assert "Arizona time" in book.text, f"book label {label.group(1) if label else 'none'}; {alert_text}"
 
     for label, action in (("access code", gate), ("sign-up page", signup_page), ("sign-up", signup),
                           ("brake prices and terms", setup), ("shop's own site", shop_site),
