@@ -160,8 +160,12 @@ class LineItem(ShopScoped, Base):
 
     @property
     def billable(self):
-        """Declined or still-pending lines are never billed."""
-        return self.approval in (None, "approved")
+        """Declined or still-pending lines are never billed, and neither is a line added after the
+        estimate went out that nobody sent to the customer (see app/money_rules.py)."""
+        if self.approval not in (None, "approved"):
+            return False
+        from app import money_rules
+        return not money_rules.unsent(self)
 
 
 class RoAttachment(Base):
@@ -299,3 +303,6 @@ class EstimateSession(Base):
     follow_up_sent = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+from app import invoice_sync  # noqa: E402,F401  (registers the draft-invoice re-total hook)

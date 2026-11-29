@@ -2,10 +2,11 @@
 
 Off unless TEXT_YES_APPROVES=true. It only acts when every check below holds, and texts nobody:
 - the inbound text is a short, plain yes with no question and no "no", "wait", "but" and the like;
-- the shop's last text to that customer, within the past 7 days, was a quote: it names a price, or is the
-  estimate-link text or a quote follow-up. Deposit, pickup, diagnostic-credit, oil and Snap texts never count,
+- the shop's last text to that customer, within the past 7 days, was a quote: the estimate-link text, a
+  quote follow-up, or a text that names a price in quote words ("it'll be $450 for the brakes"). Deposit, pickup, diagnostic-credit, oil and Snap texts never count,
   even with a $ amount, because a "yes" or "ok" to those isn't a yes to new work;
-- the customer has exactly one open job with lines still waiting on a decision.
+- the customer has exactly one open job with lines still waiting on a decision, and those lines are not
+  two or more options (a yes doesn't say which option; the owner gets a task to ask).
 Then those lines are marked approved by text, the job moves to approval_received, any queued
 approval-link text is closed, and the owner gets one task to look it over. When the yes fits but
 the job is unclear (two open jobs), nothing changes and the owner gets a task to pick.
@@ -43,13 +44,21 @@ NOT_A_QUOTE = re.compile(
     r"from the diagnostic on your|since the last oil change|link to apply for snap finance", re.I)
 # The shop's own texts that are quotes even without a $ amount: the estimate link and the quote follow-up.
 QUOTE_WITHOUT_PRICE = re.compile(r"your estimate for the .* is ready|we quoted for your", re.I)
+# A hand-typed text with a price is a quote only when it also reads like one. "$80 core refund is on
+# the way" or "your total came to $95, thanks" answered with "ok" is not a yes to new work.
+QUOTE_WORDS = re.compile(
+    r"\b(estimate|quote|quoted|total|go ahead|parts and labor|labor|to (fix|replace|repair|do|install|swap)|"
+    r"(it'?ll|it will|that'?ll|that will|would) (be|run|cost)|comes? (out )?to|for the (job|repair|work))\b", re.I)
+NOT_NEW_WORK = re.compile(r"\b(refund|paid|receipt|came to|got your|received)\b", re.I)
 
 
 def is_quote(body: str) -> bool:
     text = body or ""
     if NOT_A_QUOTE.search(text):
         return False
-    return bool(PRICE.search(text) or QUOTE_WITHOUT_PRICE.search(text))
+    if QUOTE_WITHOUT_PRICE.search(text):
+        return True
+    return bool(PRICE.search(text) and QUOTE_WORDS.search(text) and not NOT_NEW_WORK.search(text))
 
 
 def enabled() -> bool:
@@ -138,6 +147,17 @@ def handle_inbound(db: Session, customer: Customer, comm: Communication) -> dict
         db.commit()
         return {"action": "unclear", "jobs": [ro.id for ro, _ in jobs]}
     ro, lines = jobs[0]
+    from app import approval_options
+    if approval_options.groups(lines):
+        # "Yes" to an estimate with OPTION 1 and OPTION 2 doesn't say which one. Approving both
+        # would bill both.
+        numbers = " or ".join(f"OPTION {g['number']}" for g in approval_options.groups(lines))
+        _owner_task(db, key, f"{name} texted yes: pick which option on job #{ro.id}",
+                    f'{name} replied "{(comm.body or "").strip()[:60]}" to your quote on job #{ro.id}, which has '
+                    f"{numbers}. Nothing was changed. Ask which one, then approve that option's lines.")
+        db.add(DispatchAudit(actor="customer_text", action="text_yes_unclear_option", detail=f"job {ro.id}"))
+        db.commit()
+        return {"action": "unclear_option", "job": ro.id}
     now = datetime.now(timezone.utc)
     for li in lines:
         li.approval, li.decided_at = "approved", now

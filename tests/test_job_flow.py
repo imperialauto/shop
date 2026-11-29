@@ -99,6 +99,9 @@ class JobFlowTests(_Setup):
             self.assertEqual(self.job()[0], step)
         self.assertNotIn("delivered", self.options("tech"))
         self.assertEqual(self.move("delivered", self.tech).status_code, 403)
+        self.assertNotIn("delivered", self.options("owner"))  # billed work and no invoice yet
+        self.assertEqual(self.move("delivered").status_code, 409)
+        self.assertEqual(self.owner.post("/invoices/create/3").status_code, 302)
         self.assertEqual(self.move("delivered").status_code, 302)
         self.assertEqual(self.job()[0], "delivered")
         self.assertNotIn("cancelled", self.options("owner"))
@@ -122,6 +125,7 @@ class JobFlowTests(_Setup):
         self.assertEqual(status, "approval_received")
         self.assertIn("complete", self.options("owner"))  # the dead end: approval_received could not finish
         self.assertEqual(self.move("complete").status_code, 302)
+        self.owner.post("/invoices/create/3")
         self.assertIn("delivered", self.options("owner"))
         self.assertEqual(self.move("delivered").status_code, 302)
         self.assertEqual(self.job()[0], "delivered")
@@ -135,8 +139,18 @@ class JobFlowTests(_Setup):
         with self.Session() as db:
             self.assertEqual(db.query(DispatchItem).filter(DispatchItem.status != "closed").count(), 0)
 
+    def test_close_out_picked_up_needs_an_invoice(self):
+        self.owner.post("/ro/3/request-approval")
+        r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2"], "picked_up": "1",
+                                                     "source": "in_person"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.job()[0], "waiting_approval")  # nothing saved
+
     def test_close_out_done_and_picked_up_texts_nobody(self):
         self.owner.post("/ro/3/request-approval")
+        # Agreed on the phone and billed first: close-out can then mark it picked up.
+        self.owner.post("/ro/3/approve-in-person", data={"source": "phone", "line_ids": ["1", "2"]})
+        self.assertEqual(self.owner.post("/invoices/create/3").status_code, 302)
         r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2"], "picked_up": "1",
                                                      "source": "in_person"})
         self.assertEqual(r.headers["location"], "/ro/3?closed_out=delivered")
@@ -146,7 +160,7 @@ class JobFlowTests(_Setup):
         with self.Session() as db:
             done = {li.id: bool(li.completed_at) for li in db.get(RepairOrder, 3).line_items}
             self.assertEqual(done, {1: True, 2: True, 3: False})
-            self.assertEqual(db.query(Invoice).count(), 0)
+            self.assertEqual(db.query(Invoice).count(), 1)  # close-out makes no invoice of its own
             self.assertEqual(db.query(DispatchItem).filter(DispatchItem.status != "closed").count(), 0)
             self.assertTrue(db.query(DispatchAudit).filter(DispatchAudit.action == "job_closed_out").count())
         self.assertEqual(self.texts(), 0)
@@ -155,6 +169,7 @@ class JobFlowTests(_Setup):
     def test_close_out_done_but_not_picked_up_then_picked_up(self):
         r = self.owner.post("/ro/3/close-out", data={"line_ids": ["1", "2", "3"], "source": "phone"})
         self.assertEqual(r.headers["location"], "/ro/3?closed_out=complete")
+        self.owner.post("/invoices/create/3")
         self.assertIn("delivered", self.options("owner"))
         self.assertEqual(self.move("delivered").status_code, 302)
 
