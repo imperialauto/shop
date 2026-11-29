@@ -64,7 +64,7 @@ def add(db, key, args: SuggestionAdd) -> dict:
         agent_keys.record(db, key, "suggestion_added", "imperial_task", task.id, task.title)
         db.commit()
         note = "It's on his Suggestions page waiting for Approve or Pass. Nothing was sent to anyone."
-    elif task.status == suggestions.PASSED:
+    elif suggestions.stage(task) == suggestions.PASSED:
         note = "He already passed on this idea, so it wasn't added again. Don't bring it up unless he asks."
     else:
         note = "This idea is already on the list; nothing was added."
