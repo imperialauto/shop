@@ -685,6 +685,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             offer_line,
         ])
         order = new_repair_order(db, customer, vehicle, concern, vehicle_details["mileage"])
+        estimate_prefill.oil_change_line(db, order, service)
         # A mobile visit is a request until the owner taps Confirm on the calendar.
         pending = bool(zone) and mobile_rules().needs_approval
         appointment = Appointment(repair_order_id=order.id, resource_id=slot.resource_id, starts_at=starts_at, ends_at=candidate.ends_at,

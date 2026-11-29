@@ -57,8 +57,39 @@ test("the dispatch loop sends booking confirmations without an owner notice", as
       dispatchOutbound: async () => {},
     };
     await deliverOwnerMessages({ quo, shopClient });
-    assert.deepEqual(ticks, [{ ownerTexts: false }]);
+    assert.deepEqual(ticks, [{ ownerTexts: false, followups: false, confirmations: true }]);
     assert.deepEqual(sends.map((m) => m.to), ["+16025550199"]);
+  } finally {
+    process.env = saved;
+  }
+});
+
+test("each texting switch stops its own texts, even when the dashboard hands them over", async () => {
+  const { deliverOwnerMessages } = require("../src/lib/dispatchActions");
+  const saved = { ...process.env };
+  process.env.OWNER_TEXTS_ENABLED = "true";
+  process.env.CUSTOMER_FOLLOWUP_WORKER_ENABLED = "false";
+  process.env.BOOKING_CONFIRMATIONS_ENABLED = "false";
+  try {
+    const sends = [];
+    const ticks = [];
+    const reports = [];
+    const quo = {
+      listMessages: async () => ({ data: [] }),
+      sendMessage: async (message) => { sends.push(message); return { id: "sent" }; },
+    };
+    const shopClient = {
+      dispatchTick: async (options) => { ticks.push(options); return { ownerPhone: "+16025550100",
+        bookingConfirmations: [{ key: "bookconf:9", phone: "+16025550199", text: "Fixture booked" }],
+        customerFollowups: [{ key: "followup:3", phone: "+16025550188", text: "Fixture follow-up", messageId: "m" }] }; },
+      logCommunication: async () => {},
+      checkCustomerFollowup: async () => ({ ok: true }),
+      dispatchOutbound: async (report) => reports.push(report),
+    };
+    await deliverOwnerMessages({ quo, shopClient });
+    assert.deepEqual(ticks, [{ ownerTexts: true, followups: false, confirmations: false }]);
+    assert.deepEqual(sends, []);
+    assert.deepEqual(reports, [{ key: "bookconf:9", status: "skipped" }, { key: "followup:3", status: "skipped" }]);
   } finally {
     process.env = saved;
   }

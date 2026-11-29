@@ -29,6 +29,8 @@ class Jinja2Templates(_Base):
         self.env.filters["money"] = discounts.money  # -$75.00 for a discount, never $-75.00
         self.env.globals["car_here"] = _car_here
         from app import mail_model
+        from app import notifications
+        self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist  # the job's car is at the shop, as the TV board counts it
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
