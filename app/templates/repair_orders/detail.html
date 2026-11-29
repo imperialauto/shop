@@ -242,6 +242,8 @@
     {% if progress.total %}<span class="ml-2 normal-case {{ 'text-green-400' if progress.all_done else 'text-stone-300' }}" id="work-progress">{{ progress.done }} of {{ progress.total }} done{% if progress.all_done %} · all work done. Set the job status when it's ready{% endif %}</span>{% endif %}
   </h3>
   {% set qp = request.query_params %}
+  {% if qp.get('invoice_error') == 'unsent' %}<p class="text-sm text-amber-300 mb-2" role="alert">No invoice was made: lines added after the estimate went out haven't been approved by the customer. Send them for approval, record their yes, or remove them.</p>
+  {% elif qp.get('invoice_error') == 'two_options' %}<p class="text-sm text-amber-300 mb-2" role="alert">No invoice was made: two options are approved. Decline the option the customer didn't pick first.</p>{% endif %}
   {% if qp.get('line_error') == 'amount' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the quantity has to be more than 0, and only a misc line can have a negative price. For money off, pick Discount and type the amount off.</p>
   {% elif qp.get('line_error') == 'discount_too_big' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the discounts would be more than the job's charges.</p>
   {% elif qp.get('line_error') == 'description' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: give the line a description.</p>
@@ -413,6 +415,7 @@
         {% else %}${{ "%.2f"|format(deposits.paid) }} paid, ${{ "%.2f"|format(deposits.short) }} short of 50%.{% endif %}
       </span>
       {% endif %}
+      {% if deposits.overpaid > 0 %}<span class="text-sm text-amber-300 font-semibold" role="alert">${{ "%.2f"|format(deposits.overpaid) }} more than the job now comes to. Refund it to the customer.</span>{% endif %}
     </div>
     {% set dep_msg = request.query_params.get('deposit', '') %}
     {% if dep_msg == 'recorded' %}<p class="text-sm text-green-400 mt-2">Deposit recorded. Nothing was sent to the customer.</p>

@@ -222,7 +222,8 @@ def _invoice_flags(ro, lines):
     flags = []
     billable = [li for li in lines if li.billable]
     subtotal = round(sum(li.total for li in billable), 2)
-    parts = sum(li.total for li in billable if li.item_type == "part")
+    from app import money_rules
+    parts = money_rules.taxed_amount(billable)  # parts only, not parts marked no tax
     for inv in ro.invoices:
         if inv.status == "void" or inv.total is None:
             continue

@@ -41,9 +41,10 @@ def conversation_key(ro_id: int) -> str:
 
 def amounts(lines) -> tuple[float, float]:
     """(total with tax on parts, 50% deposit), both rounded to cents."""
-    from app.routes.invoices import SHOP_TAX_RATE
+    from app import money_rules
+    lines = money_rules.one_option(lines)  # two options are alternatives: count one
     subtotal = sum(li.total for li in lines)
-    tax = round(sum(li.total for li in lines if li.item_type == "part") * SHOP_TAX_RATE, 2)
+    tax = money_rules.tax_on(lines)
     total = round(subtotal + tax, 2)
     return total, round(total * DEPOSIT_SHARE, 2)
 
