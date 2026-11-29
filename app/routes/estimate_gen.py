@@ -11,6 +11,7 @@ from datetime import date
 from app.database import get_db
 from app.auth import get_current_user
 from app.config import GROQ_API_KEY
+from app import usage_meter
 
 router = APIRouter()
 
@@ -125,6 +126,7 @@ async def generate_from_input(
     else:
         model = text_model()
     try:
+        usage_meter.record_soon("ai_calls")  # Costs page: counts paid AI calls; never raises
         response = await client.chat.completions.create(
             model=model,
             max_tokens=900,

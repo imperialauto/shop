@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}Costs — Imperial Auto Care{% endblock %}
+{% macro usd(c) %}{% if c < 0 %}-{% endif %}${{ '{:,.2f}'.format((c|abs) / 100) }}{% endmacro %}
+{% macro price(m) %}${{ ('%.6f' % (m / 1000000)).rstrip('0').rstrip('.') if m % 10000 else '{:,.2f}'.format(m / 1000000) }}{% endmacro %}
+{% macro cost_row(l) %}
+<div class="cost-row{% if not l.confirmed %} check{% endif %}">
+  <div class="cost-main">
+    <h3>{{ l.name }}
+      {% if l.from_bills %}<span class="cost-tag">From bills</span>{% endif %}
+      {% if l.usage and l.usage.live %}<span class="cost-tag live">Live</span>{% endif %}
+      {% if l.is_new %}<span class="cost-tag new">New</span>{% endif %}
+      {% if not l.confirmed %}<span class="cost-tag warn">Not confirmed</span>{% endif %}
+    </h3>
+    <p>{{ l.billing_label }}{% if l.billing != 'per_use' and l.billing != 'monthly' %} · {{ usd(l.charge_cents) }} a charge{% endif %} · {{ l.category|capitalize }}{% if l.next_charge and l.billing != 'per_use' %} · next {{ l.next_charge.strftime('%a %b %-d') }}{% endif %}{% if l.source == 'bank' %} · found in a bank download{% endif %}</p>
+    {% if l.usage %}<p class="cost-use">{{ '{:,}'.format(l.usage.units) }} {{ l.usage.unit_label }}{{ '' if l.usage.units == 1 else 's' }} {% if l.usage.live %}so far in {{ month_label }}{% else %}a month (typed){% endif %} × {{ price(l.usage.unit_micros) }} = {{ usd(l.usage.so_far_cents) }}{% if l.usage.live %} · about {{ '{:,}'.format(l.usage.month_end) }} by month end{% endif %}{% if l.charge_cents %} · plus {{ usd(l.charge_cents) }} base{% endif %}</p>{% endif %}
+    {% if l.price_changed %}<p class="cost-flag">Last charge {{ usd(l.last_charged_cents) }} on {{ l.last_charged_on.strftime('%b %-d') }}, usually {{ usd(l.charge_cents) }}</p>
+    {% elif l.last_charged_on %}<p>Last charged {{ l.last_charged_on.strftime('%b %-d') }}</p>{% endif %}
+    {% if l.note and l.source != 'bank' and not l.from_bills %}<p>{{ l.note }}</p>{% endif %}
+  </div>
+  <div class="cost-side">
+    <div class="amount">{{ usd(l.monthly_cents) }}<span>/mo</span></div>
+    {% if l.from_bills %}<a class="cost-link" href="/finance/">Change on Money</a>
+    {% else %}<div class="cost-actions">
+      {% if not l.confirmed %}<form method="post" action="/finance/costs/{{ l.cost_id }}/confirm"><button class="btn-secondary text-xs" type="submit">Confirm</button></form>{% endif %}
+      {% if l.status == 'active' %}<form method="post" action="/finance/costs/{{ l.cost_id }}/pause"><button class="cost-link" type="submit">Pause</button></form>
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/cancel" data-confirm="Mark {{ l.name }} canceled? This only changes the dashboard. Cancel it with the company too."><button class="cost-link" type="submit">Mark canceled</button></form>
+      {% else %}<form method="post" action="/finance/costs/{{ l.cost_id }}/resume"><button class="cost-link" type="submit">Put back</button></form>{% endif %}
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/delete" data-confirm="Remove {{ l.name }} from the list?"><button class="cost-link" type="submit">Remove</button></form>
+    </div>
+    <details class="cost-edit"><summary>Edit</summary>
+      <form method="post" action="/finance/costs/{{ l.cost_id }}/edit" class="cost-form">
+        <div><label class="form-label">Amount</label><input class="form-input" name="amount" inputmode="decimal" value="{{ '%.2f' % (l.charge_cents / 100) }}"></div>
+        <div><label class="form-label">Billed</label><select class="form-select" name="billing">{% for b in billings %}<option value="{{ b }}"{% if b == l.billing %} selected{% endif %}>{{ billing_labels[b] }}</option>{% endfor %}</select></div>
+        <div><label class="form-label">Next charge</label><input class="form-input" type="date" name="next_charge" value="{{ l.next_charge.isoformat() if l.next_charge else '' }}"></div>
+        <div><label class="form-label">Type</label><select class="form-select" name="category">{% for c in categories %}<option value="{{ c }}"{% if c == l.category %} selected{% endif %}>{{ c|capitalize }}</option>{% endfor %}</select></div>
+        <div><label class="form-label">Shop or personal</label><select class="form-select" name="scope">{% for s in scopes %}<option value="{{ s }}"{% if s == l.scope %} selected{% endif %}>{{ 'Shop' if s == 'business' else 'Personal' }}</option>{% endfor %}</select></div>
+        {% if l.billing == 'per_use' %}
+        <div><label class="form-label">Price each</label><input class="form-input" name="unit_price" inputmode="decimal" value="{{ price(l.usage.unit_micros)[1:] if l.usage else '' }}"></div>
+        <div><label class="form-label">Live count</label><select class="form-select" name="meter"><option value="">None, I'll type it</option>{% for k, name in meter_names.items() %}<option value="{{ k }}"{% if k == l.meter %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+        <div><label class="form-label">Used a month (typed)</label><input class="form-input" name="units_typed" inputmode="numeric" value="{{ l.units_typed if l.units_typed is not none else '' }}"></div>
+        {% endif %}
+        <div class="full"><button class="btn-primary" type="submit">Save</button></div>
+      </form>
+    </details>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+{% block content %}
+<style>
+  .cost-wrap { max-width:1100px; margin:0 auto; }
+  .cost-sub { color:var(--imp-muted); font-size:13px; margin-top:6px; }
+  .cost-banner { border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5; margin:14px 0 0; }
+  .cost-banner.ok { background:var(--imp-ok-tint); color:var(--imp-ok); }
+  .cost-banner.bad { background:var(--imp-danger-tint); color:var(--imp-danger); }
+  .cost-banner.warn { background:var(--imp-warn-tint); color:var(--imp-warn); }
+  .cost-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:16px 0; }
+  .cost-stat { padding:16px; min-width:0; }
+  .cost-stat .name { font-size:12px; color:var(--imp-muted); }
+  .cost-stat .value { font-size:clamp(22px,3vw,30px); font-weight:750; color:var(--imp-ink); letter-spacing:-.02em; margin-top:4px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .cost-stat .hint { color:var(--imp-muted); font-size:12px; line-height:1.5; margin-top:6px; }
+  .cost-stat.up .value { color:var(--imp-danger); }
+  .cost-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:14px; align-items:start; }
+  .cost-col { display:grid; gap:14px; min-width:0; }
+  .cost-card { padding:16px; min-width:0; }
+  .cost-card h2 { margin:0 0 4px; font-size:15px; font-weight:650; color:var(--imp-heading); }
+  .cost-card .cap { color:var(--imp-muted); font-size:12px; margin:0 0 8px; line-height:1.5; }
+  .cost-row { display:flex; justify-content:space-between; gap:10px; padding:11px 0; border-bottom:1px solid var(--imp-line); }
+  .cost-row:last-child { border-bottom:0; }
+  .cost-row h3 { margin:0; font-size:14px; font-weight:600; color:var(--imp-ink); overflow-wrap:anywhere; }
+  .cost-row p { margin:3px 0 0; font-size:12px; color:var(--imp-muted); line-height:1.45; }
+  .cost-row .cost-use { color:var(--imp-ink); }
+  .cost-flag { color:var(--imp-danger) !important; font-weight:600; }
+  .cost-main { min-width:0; }
+  .cost-side { text-align:right; flex-shrink:0; max-width:48%; }
+  .cost-side .amount { font-weight:700; color:var(--imp-ink); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .cost-side .amount span { font-weight:500; font-size:12px; color:var(--imp-muted); }
+  .cost-tag { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:99px; margin-left:4px; background:var(--imp-purple-tint); color:var(--imp-gold-text); vertical-align:1px; }
+  .cost-tag.live { background:var(--imp-ok-tint); color:var(--imp-ok); }
+  .cost-tag.new { background:var(--imp-purple-soft); }
+  .cost-tag.warn { background:var(--imp-warn-tint); color:var(--imp-warn); }
+  .cost-actions { display:flex; gap:8px; justify-content:flex-end; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  .cost-actions form { margin:0; }
+  .cost-actions .btn-secondary { min-height:36px; }
+  .cost-link { background:none; border:0; color:var(--imp-muted); font-size:12px; text-decoration:underline; cursor:pointer; padding:8px 2px; min-height:36px; display:inline-block; }
+  a.cost-link { color:var(--imp-link); }
+  details.cost-edit summary, details.cost-more summary { cursor:pointer; color:var(--imp-link); font-size:13px; padding:8px 0; min-height:36px; }
+  .cost-edit .cost-form { text-align:left; margin-top:6px; }
+  .cost-form { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .cost-form .full { grid-column:1 / -1; }
+  .cost-form .form-input, .cost-form .form-select, .cost-paste { min-height:44px; width:100%; font-size:16px; }
+  .cost-paste { min-height:150px; font-family:ui-monospace, Menlo, monospace; }
+  .cost-examples { font-family:ui-monospace, Menlo, monospace; font-size:12px; color:var(--imp-muted); line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0 10px; }
+  .cost-cat { padding:7px 0; }
+  .cost-cat .top { display:flex; justify-content:space-between; font-size:13px; color:var(--imp-ink); }
+  .cost-bar { height:8px; border-radius:99px; background:var(--imp-purple-tint); overflow:hidden; margin-top:6px; }
+  .cost-bar span { display:block; height:100%; background:var(--imp-gold-dark); }
+  .cost-total { display:flex; justify-content:space-between; font-size:13px; color:var(--imp-muted); padding-top:10px; border-top:1px solid var(--imp-line); margin-top:6px; }
+  .cost-total strong { color:var(--imp-ink); }
+  .cost-soon { display:flex; justify-content:space-between; gap:10px; padding:7px 0; font-size:13px; color:var(--imp-ink); border-bottom:1px solid var(--imp-line); }
+  .cost-soon:last-child { border-bottom:0; }
+  .cost-soon span { color:var(--imp-muted); }
+  .cost-meter { display:flex; justify-content:space-between; font-size:13px; padding:6px 0; color:var(--imp-ink); }
+  .cost-meter strong { font-variant-numeric:tabular-nums; }
+  @media (max-width: 900px) { .cost-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .cost-grid { grid-template-columns:1fr; } }
+  @media (max-width: 520px) { .cost-stats { gap:8px; } .cost-stat { padding:12px; } .cost-form { grid-template-columns:1fr; } .cost-row { flex-direction:column; } .cost-side { text-align:left; max-width:none; } .cost-actions { justify-content:flex-start; } }
+</style>
+<div class="page-body cost-wrap">
+  <div>
+    <div class="page-title">Costs</div>
+    <p class="cost-sub">Everything the shop pays on repeat, as a monthly figure. Pay-per-use charges update live as texts and AI calls go out. <a href="/finance/">Back to Money</a></p>
+  </div>
+
+  {% if not ready %}<div class="cost-banner warn" role="status">The cost tracker isn't set up on this server yet. Repeating bills from Money still show, but new costs can't be saved until it is.</div>{% endif %}
+  {% if notice %}<div class="cost-banner ok" role="status">{{ notice }}</div>{% endif %}
+  {% for p in problems %}<div class="cost-banner bad" role="alert">{{ p }}</div>{% endfor %}
+  {% if business.unconfirmed %}<div class="cost-banner warn" role="status">{{ business.unconfirmed }} cost{{ '' if business.unconfirmed == 1 else 's' }} found automatically need{{ 's' if business.unconfirmed == 1 else '' }} a look. Tap Confirm if right, Remove if not.</div>{% endif %}
+
+  <div class="cost-stats">
+    <div class="card cost-stat"><div class="name">Shop costs a month</div><div class="value">{{ usd(business.monthly) }}</div><div class="hint">{{ business.lines|length }} cost{{ '' if business.lines|length == 1 else 's' }}, pay-per-use at this month's pace</div></div>
+    <div class="card cost-stat"><div class="name">A year at this rate</div><div class="value">{{ usd(business.yearly) }}</div><div class="hint">Shop only</div></div>
+    <div class="card cost-stat"><div class="name">Pay-per-use so far in {{ month_label }}</div><div class="value">{{ usd(business.usage_so_far) }}</div><div class="hint">Texts and AI calls, counted live</div></div>
+    <div class="card cost-stat {{ 'up' if business.added_recently else '' }}"><div class="name">Added in the last 30 days</div><div class="value">{{ '+' if business.added_recently }}{{ usd(business.added_recently) }}</div><div class="hint">A month, from new costs</div></div>
+  </div>
+
+  <div class="cost-grid">
+    <div class="cost-col">
+      <section class="card cost-card" aria-labelledby="cost-shop-h">
+        <h2 id="cost-shop-h">Shop costs</h2>
+        <p class="cap">Biggest first. Bills that repeat on the Money page are included and marked From bills.</p>
+        {% for l in business.lines %}{{ cost_row(l) }}{% else %}<p class="cap">No costs yet. Add them below, paste a list, or read a bank download.</p>{% endfor %}
+        {% if business.lines %}<div class="cost-total"><span>Every month</span><strong>{{ usd(business.monthly) }}</strong></div>{% endif %}
+      </section>
+
+      <details class="card cost-card cost-more"{% if personal.lines %} open{% endif %}>
+        <summary>Personal costs · {{ usd(personal.monthly) }} a month</summary>
+        <p class="cap">Kept apart from the shop and never in the shop total.</p>
+        {% for l in personal.lines %}{{ cost_row(l) }}{% else %}<p class="cap">None yet.</p>{% endfor %}
+      </details>
+
+      {% if business.stopped or personal.stopped %}
+      <section class="card cost-card" aria-labelledby="cost-stop-h">
+        <h2 id="cost-stop-h">Paused or canceled</h2>
+        <p class="cap">Left out of the totals. Saves {{ usd(business.saved + personal.saved) }} a month.</p>
+        {% for l in business.stopped + personal.stopped %}{{ cost_row(l) }}{% endfor %}
+      </section>
+      {% endif %}
+    </div>
+
+    <div class="cost-col">
+      <section class="card cost-card" aria-labelledby="cost-soon-h">
+        <h2 id="cost-soon-h">Charges in the next 7 days</h2>
+        {% for l in soon %}<div class="cost-soon"><div>{{ l.name }} <span>· {{ l.next_charge.strftime('%a %b %-d') }}{{ ' · personal' if l.scope == 'personal' }}</span></div><strong>{{ usd(l.charge_cents) }}</strong></div>
+        {% else %}<p class="cap">Nothing due this week with a date on it.</p>{% endfor %}
+      </section>
+
+      <section class="card cost-card" aria-labelledby="cost-cat-h">
+        <h2 id="cost-cat-h">Where it goes</h2>
+        {% set top = (business.by_category()[0][1] if business.by_category() else 0) %}
+        {% for cat, amount in business.by_category() %}<div class="cost-cat"><div class="top"><span>{{ cat|capitalize }}</span><strong>{{ usd(amount) }}</strong></div><div class="cost-bar"><span style="width:{{ (amount * 100 / top)|round|int if top else 0 }}%"></span></div></div>
+        {% else %}<p class="cap">Shows once costs are added.</p>{% endfor %}
+      </section>
+
+      <section class="card cost-card" aria-labelledby="cost-meter-h">
+        <h2 id="cost-meter-h">Live counts this month</h2>
+        <p class="cap">Counted by the dashboard itself. Give a pay-per-use cost one of these and its price, and it's priced as it happens.</p>
+        {% for k, name in meter_names.items() %}<div class="cost-meter"><span>{{ name }}</span><strong>{{ '{:,}'.format(meters[k]) if k in meters else 'Not available' }}</strong></div>{% endfor %}
+      </section>
+
+      <section class="card cost-card" aria-labelledby="cost-add-h">
+        <h2 id="cost-add-h">Add a cost</h2>
+        <form method="post" action="/finance/costs/add" class="cost-form">
+          <div class="full"><label class="form-label" for="cost-name">Name</label><input id="cost-name" class="form-input" name="name" required maxlength="80" placeholder="ALLDATA, Quo texts, Railway"></div>
+          <div><label class="form-label" for="cost-amount">Amount each charge</label><input id="cost-amount" class="form-input" name="amount" inputmode="decimal" placeholder="284.44"></div>
+          <div><label class="form-label" for="cost-billing">Billed</label><select id="cost-billing" class="form-select" name="billing">{% for b in billings %}<option value="{{ b }}"{% if b == 'monthly' %} selected{% endif %}>{{ billing_labels[b] }}</option>{% endfor %}</select></div>
+          <div><label class="form-label" for="cost-next">Next charge</label><input id="cost-next" class="form-input" name="next_charge" type="date"></div>
+          <div><label class="form-label" for="cost-scope">Shop or personal</label><select id="cost-scope" class="form-select" name="scope">{% for s in scopes %}<option value="{{ s }}">{{ 'Shop' if s == 'business' else 'Personal' }}</option>{% endfor %}</select></div>
+          <div class="full"><label class="form-label" for="cost-cat">Type</label><select id="cost-cat" class="form-select" name="category">{% for c in categories %}<option value="{{ c }}"{% if c == 'software' %} selected{% endif %}>{{ c|capitalize }}</option>{% endfor %}</select></div>
+          <details class="full cost-more"><summary>Pay-per-use (texts, API calls)</summary>
+            <div class="cost-form">
+              <div><label class="form-label" for="cost-unit">Price each</label><input id="cost-unit" class="form-input" name="unit_price" inputmode="decimal" placeholder="0.0079"></div>
+              <div><label class="form-label" for="cost-label">Each is a</label><input id="cost-label" class="form-input" name="unit_label" maxlength="24" placeholder="text"></div>
+              <div><label class="form-label" for="cost-meter">Count it live</label><select id="cost-meter" class="form-select" name="meter"><option value="">No, I'll type it</option>{% for k, name in meter_names.items() %}<option value="{{ k }}">{{ name }}</option>{% endfor %}</select></div>
+              <div><label class="form-label" for="cost-used">Used a month</label><input id="cost-used" class="form-input" name="units_typed" inputmode="numeric" placeholder="300"></div>
+            </div>
+          </details>
+          <div class="full"><button class="btn-primary" type="submit">Save</button></div>
+        </form>
+
+        <details class="cost-more" style="margin-top:10px;"><summary>Find repeating charges in a bank download</summary>
+          <p class="cap">Download a few months of activity as a CSV file from your bank's site and pick it here. New repeating charges are added as Not confirmed, and ones already here get their latest charge. Do it each month to keep amounts current. The file isn't saved.</p>
+          <form method="post" action="/finance/costs/statement" enctype="multipart/form-data" class="cost-form">
+            <div class="full"><label class="form-label" for="cost-stmt">CSV file</label><input id="cost-stmt" class="form-input" type="file" name="file" accept=".csv,text/csv" required></div>
+            <div class="full"><button class="btn-primary" type="submit">Read file</button></div>
+          </form>
+        </details>
+
+        <details class="cost-more" style="margin-top:10px;"><summary>Paste several costs at once</summary>
+          <p class="cap">{{ paste_help }}. Using the same name updates what's there.</p>
+          <div class="cost-examples">ALLDATA | 284.44 | monthly | 12/11 | data
+Canva | 120 | yearly | software
+Quo texts | 0 | each 0.0079 text | texts_out | phone
+Spotify | 20.72 | personal | 12/24</div>
+          <form method="post" action="/finance/costs/paste">
+            <label class="form-label" for="cost-paste">Costs</label>
+            <textarea id="cost-paste" class="form-input cost-paste" name="costs" required></textarea>
+            <div style="margin-top:10px;"><button class="btn-primary" type="submit">Save all</button></div>
+          </form>
+        </details>
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}

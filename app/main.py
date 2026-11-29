@@ -18,6 +18,7 @@ from app.routes import owner_questions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import mail as mail_routes
+from app.routes import costs as cost_routes
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_scheduler
 
@@ -67,6 +68,7 @@ app.include_router(ro_evidence.public_router, tags=["public"])
 # Shop workstation (Imperial Local Node) — its own key, never INTERNAL_API_KEY.
 app.include_router(local_node.worker_router, prefix="/internal/local-node", tags=["internal"])
 app.include_router(invoices.router, prefix="/invoices", tags=["invoices"])
+app.include_router(cost_routes.router, prefix="/finance/costs", tags=["finance"])
 app.include_router(owner_estimates.router, prefix="/finance", tags=["finance"])
 app.include_router(finance.router, prefix="/finance", tags=["finance"])
 app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
