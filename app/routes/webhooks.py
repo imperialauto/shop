@@ -9,6 +9,7 @@ from app import public_links
 import hmac, hashlib, base64, json, httpx, os, secrets, datetime
 from groq import AsyncGroq
 from app.groq_models import text_model, vision_model
+from app import usage_meter
 
 router = APIRouter()
 
@@ -158,6 +159,7 @@ async def intake_turn(conversation: list, new_message: str) -> tuple[str, dict |
 
     messages = [{"role": "system", "content": INTAKE_SYSTEM}] + conversation + [{"role": "user", "content": new_message}]
 
+    usage_meter.record_soon("ai_calls")  # Costs page: counts paid AI calls; never raises
     response = await client.chat.completions.create(
         model=text_model(),
         max_tokens=300,
@@ -313,6 +315,7 @@ async def parse_appointment_date(user_input: str) -> datetime.datetime | None:
     client = AsyncGroq(api_key=GROQ_API_KEY)
     today = datetime.date.today()
 
+    usage_meter.record_soon("ai_calls")  # Costs page: counts paid AI calls; never raises
     response = await client.chat.completions.create(
         model=text_model(),
         max_tokens=80,
@@ -361,6 +364,7 @@ async def describe_image(url: str) -> str:
         return ""  # no current screenshot model configured (issue #150)
     try:
         client = AsyncGroq(api_key=GROQ_API_KEY)
+        usage_meter.record_soon("ai_calls")  # Costs page: counts paid AI calls; never raises
         resp = await client.chat.completions.create(
             model=model,
             messages=[
