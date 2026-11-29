@@ -382,6 +382,19 @@ class CostsPageTests(unittest.TestCase):
         saved = owner.post("/finance/costs/add", data={"name": "X", "amount": "5"})
         self.assertIn("nothing+was+saved", saved.headers["location"])
 
+    def test_preview_loads_pasted_costs_once_and_only_in_preview(self):
+        from app import preview_seed
+        text = "Quo phone line | 36.00 | monthly | 12/24 | phone\\nRailway | 9.31 | monthly | hosting"
+        with patch.object(preview_seed, "SessionLocal", self.Session):
+            with patch.object(preview_seed, "preview_mode", return_value=False):
+                self.assertEqual(preview_seed.seed_costs(text), 0)
+            with patch.object(preview_seed, "preview_mode", return_value=True):
+                self.assertEqual(preview_seed.seed_costs(text), 2)
+                self.assertEqual(preview_seed.seed_costs(text), 0)  # already has costs, so nothing doubles
+        saved = self.saved()
+        self.assertEqual(saved["Quo phone line"][:3], (3600, "monthly", "active"))
+        self.assertEqual(saved["Railway"][:2], (931, "monthly"))
+
 
 if __name__ == "__main__":
     unittest.main()
