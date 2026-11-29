@@ -76,6 +76,7 @@ app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
 app.include_router(__import__("app.routes.shops_page", fromlist=["router"]).router, tags=["shops"])
+app.include_router(__import__("app.routes.shop_signup", fromlist=["router"]).router, tags=["shops"])
 app.include_router(business_settings_page.router, tags=["settings"])
 app.include_router(appointment_feed.public_router, tags=["calendar_feed"])
 app.include_router(appointment_feed.owner_router, tags=["calendar_feed"])
@@ -681,6 +682,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
         "must_change": bool(user.must_change_password),
         "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
+        "own_shop_setup": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) != 1,
         **_assistant_keys(db, user), **_calendar_feed(user), **extra})
 
 

@@ -211,9 +211,12 @@ SHOP_TAX_RATE = 0.092  # 7915 N Glen Harbor Blvd: AZTaxes address lookup Nov 24 
 
 def totals_for(billable) -> tuple[float, float, float, float]:
     """(subtotal, tax rate, tax on parts, total), rounded to cents."""
+    from app import shop_settings
+    billable = list(billable)
+    rate = shop_settings.tax_rate(getattr(billable[0], "shop_id", None) if billable else None)
     subtotal = round(sum(li.total for li in billable), 2)
-    tax_amount = round(sum(li.total for li in billable if li.item_type == "part") * SHOP_TAX_RATE, 2)
-    return subtotal, SHOP_TAX_RATE, tax_amount, round(subtotal + tax_amount, 2)
+    tax_amount = round(sum(li.total for li in billable if li.item_type == "part") * rate, 2)
+    return subtotal, rate, tax_amount, round(subtotal + tax_amount, 2)
 
 
 def refresh_draft(db, invoice, ro) -> None:
