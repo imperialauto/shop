@@ -19,7 +19,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status")]
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"), ("shops", "/settings/shops")]
 
 
 def measure(page, label, device, status, errors):
@@ -574,6 +574,32 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
+
+    def second_shop():
+        name = "testshop" + device[0]
+        page.goto(BASE + "/settings")
+        page.click("a[href='/settings/shops']")
+        page.wait_for_url("**/settings/shops")
+        form = page.get_by_role("form", name="Add a test shop")
+        form.get_by_label("Shop name").fill("Walkthrough Mobile " + device)
+        form.get_by_label("Kind").select_option("mobile")
+        form.get_by_label("Username").fill(name)
+        form.get_by_label("Temporary password").fill("temporary-pass-only")
+        form.get_by_role("button", name="Add shop").click()
+        assert "Shop added" in page.inner_text("body"), page.inner_text("body")[:300]
+        other = sign_in(name, "temporary-pass-only")
+        other.fill("[name=current_password]", "temporary-pass-only")
+        other.fill("[name=new_password]", "second-shop-password")
+        other.click("form[action='/settings/change-password'] button[type=submit]")
+        assert "Password updated" in other.inner_text("body")
+        other.goto(BASE + "/customers/")
+        assert "Pat Sample" not in other.inner_text("body") and "Testcase" not in other.inner_text("body"), "second shop sees Imperial customers"
+        assert other.goto(BASE + "/ro/1").status == 404, "second shop opened Imperial's job"
+        assert other.goto(BASE + "/settings/shops").status == 403
+        other.context.close()
+        page.goto(BASE + "/customers/")
+        assert "Pat Sample" in page.inner_text("body"), "Imperial lost its own customers"
+
     for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
@@ -582,7 +608,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 

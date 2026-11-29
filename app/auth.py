@@ -85,6 +85,7 @@ def login_user(request: Request, user: User, remember: bool = False):
     request.session["remember"] = bool(remember)
     request.session["user_id"] = user.id
     request.session["username"] = user.username
+    request.session["shop_id"] = getattr(user, "shop_id", None) or 1
     if user.role == "owner":
         request.session["owner_session_tag"] = _owner_session_tag(user)
     else:

@@ -36,6 +36,8 @@ app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
 SESSION_DAYS = REMEMBER_DAYS
+from app.tenancy import ShopMiddleware, all_shops as _all_shops
+app.add_middleware(ShopMiddleware)  # inside SessionMiddleware: reads the signed-in shop
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400 * SESSION_DAYS, same_site="lax",
                    https_only=bool(os.getenv("RAILWAY_ENVIRONMENT")))
 
@@ -71,6 +73,7 @@ app.include_router(finance.router, prefix="/finance", tags=["finance"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
+app.include_router(__import__("app.routes.shops_page", fromlist=["router"]).router, tags=["shops"])
 app.include_router(business_settings_page.router, tags=["settings"])
 app.include_router(appointment_feed.public_router, tags=["calendar_feed"])
 app.include_router(appointment_feed.owner_router, tags=["calendar_feed"])
@@ -364,7 +367,8 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     keys = (f"user:{username.strip().lower()}", account_security.client_key(request))
     if limiter.locked(*keys):
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
-    user = db.query(User).filter(User.username == username).first()
+    with _all_shops():  # user names are unique across every shop
+        user = db.query(User).filter(User.username == username).first()
     if password == "imperial2024" or not user or user.is_active is False or not verify_password(password, user.password_hash):
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
@@ -672,7 +676,9 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **extra})
+        "must_change": bool(user.must_change_password),
+        "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
+        **_assistant_keys(db, user), **_calendar_feed(user), **extra})
 
 
 def _calendar_feed(user: User) -> dict:
