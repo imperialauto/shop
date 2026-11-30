@@ -25,11 +25,25 @@
   <h1>Enter your code</h1>
   <p>Open your authenticator app and enter the 6-digit code for Imperial Operations. You can also use a recovery code.</p>
   {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
-  <form method="post" action="/login/verify">
+  <form method="post" action="/login/verify" id="verify-form">
     <label for="code">Code</label>
     <input id="code" name="code" autocomplete="one-time-code" inputmode="text" autofocus required>
-    <button type="submit">Verify</button>
+    <button type="submit" id="verify-button">Verify</button>
   </form>
+  <script>
+    // Send the code once. A phone that fills the code in may submit the form by itself, and a tap on
+    // Verify right after would send the same code again.
+    (function () {
+      var form = document.getElementById("verify-form"), button = document.getElementById("verify-button"), sent = false;
+      form.addEventListener("submit", function (event) {
+        if (sent) { event.preventDefault(); return; }
+        sent = true;
+        button.disabled = true;
+        button.textContent = "Checking…";
+      });
+      window.addEventListener("pageshow", function () { sent = false; button.disabled = false; button.textContent = "Verify"; });
+    })();
+  </script>
   <a href="/logout">Back to sign in</a>
 </main>
 </body>
