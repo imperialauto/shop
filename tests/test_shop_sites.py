@@ -106,7 +106,8 @@ class ShopSiteTests(unittest.TestCase):
             self.assertIn("Mesa, AZ", home.text)
             self.assertIn("(602) 555-0199", home.text)
             self.assertIn("desk@example.com", home.text)
-            for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale", "application/ld+json", "Launch offer"):
+            for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale", "application/ld+json", "Launch offer",
+                             "stars on Google", "Trey J.", "Roadside and mobile diesel"):
                 self.assertNotIn(imperial, home.text)
             contact = client.get("/site/contact")
             self.assertEqual(contact.status_code, 200)
@@ -116,7 +117,9 @@ class ShopSiteTests(unittest.TestCase):
             self.assertEqual(client.get("/site/book").status_code, 200)
             # Back to Imperial's site from the same browser.
             client.get("/s/imperial")
-            self.assertIn("Imperial Auto Care", client.get("/site/").text)
+            back = client.get("/site/").text
+            self.assertIn("Imperial Auto Care", back)
+            self.assertIn("stars on Google", back)  # Imperial's own reviews stay on Imperial's site
 
     def test_estimate_request_lands_in_that_shop_only_and_sends_nothing(self):
         with self.env(), patch.object(socket.socket, "connect", no_network):

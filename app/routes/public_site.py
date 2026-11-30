@@ -35,7 +35,7 @@ from app.appointment_model import Appointment, BookingSlot
 from app.appointments import PHOENIX, AppointmentValidationError, AppointmentWindow, validate_slot
 from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
-from app.public_site import (visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
+from app.public_site import (GOOGLE_RATING, REVIEWS, visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
                              forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
@@ -54,13 +54,21 @@ CONTACT_OPTIONS = OrderedDict([("text", "Text"), ("call", "Call"), ("email", "Em
 
 FAQ = (
     ("Where are you located?", "7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307."),
-    ("What are your hours?", "Monday to Friday 11 AM to 7 PM, Saturday 12 PM to 5 PM. Closed Sunday, except qualifying emergency roadside service."),
+    ("How far do you travel?", "We serve Phoenix, Glendale and beyond. Longer trips are quoted by mileage."),
+    ("What are your hours?", "The shop is open Monday to Friday 11 AM to 7 PM and Saturday 12 PM to 5 PM. "
+                              "Roadside and mobile diesel service runs 24 hours a day, 7 days a week. "
+                              "After shop hours: a $350 call-out fee to come out, then $262.50 an hour for the work. Holidays: a $350 call-out fee, then $300 an hour."),
     ("Can I book online?", "Standard services can be booked online when a time is open. Complex repairs need an estimate and your approval first."),
-    ("Do you come to me?", "Selected services can be done at your location, depending on your address. A mobile fee and travel time apply where shown."),
+    ("Do you come to me?", "Selected services can be done at your location, depending on your address. Mobile visits have a service call "
+                            "fee: $75 to $150 for cars, based on distance, and $175 and up for diesel. The $75 call gets us "
+                            "on site for a quick look and a basic check engine light scan. It isn't taken off the repair."),
     ("Will I get an estimate before repairs?", "Yes. Complex repairs start with an estimate, and work starts after you approve it."),
     ("How do I check on my vehicle?", "Use the repair status page with your reference number and phone number."),
-    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks and fleet units."),
-    ("Do you tow?", "Yes. Send a towing request with the location and we will confirm it with you before anyone is dispatched."),
+    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks "
+                                               "and fleet units. Roadside calls for semis run 24/7."),
+    ("Do you tow?", "Yes. Towing is $95 plus $4 a mile. Send a towing request with the location and we will confirm it with you "
+                    "before anyone is dispatched."),
+    ("How can I pay?", "Card, Zelle, Apple Pay or cash."),
 )
 STATUS_LIMIT = SubmissionLimiter(limit=20, control="status_hourly_limit")
 RECENT_MINUTES = 30  # the same form sent again in this window returns the first reference
@@ -149,6 +157,7 @@ def render(request: Request, name: str, status_code: int = 200, form_page: bool 
     can_index = indexable() and not form_page and imperial
     base = {
         "request": request, "business": shop, "imperial_site": imperial, "service_lines": visible_lines(), "line_actions": line_actions,
+        "google_rating": GOOGLE_RATING if imperial else None, "reviews": REVIEWS if imperial else (),  # Imperial's own Google reviews only
         "hidden_services": hidden_slugs(), "site_controls": _site_controls(),
         "indexable": indexable(), "seo_noindex": not can_index,
         "canonical_url": canonical_url(request.url.path) if can_index else None,
