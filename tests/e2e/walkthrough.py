@@ -780,6 +780,13 @@ def flows(page, device):
         measure(visitor, "shop-setup", device, 200, [])
         assert "Pat Sample" not in visitor.goto(BASE + "/customers/").text(), "new shop sees Imperial customers"
         visitor.context.close()
+        # Its own booking page: /s/<its name> opens the website as that shop.
+        customer = page.context.browser.new_context(**page_options).new_page()
+        customer.goto(BASE + "/s/walkthrough-signup-" + device)
+        assert customer.url.rstrip("/").endswith("/site"), customer.url
+        assert "Walkthrough Signup " + device in customer.inner_text("body"), customer.inner_text("body")[:300]
+        measure(customer, "shop-own-site", device, 200, [])
+        customer.context.close()
 
     for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("instant price and hold", site_instant_price), ("held price on the dashboard", instant_price_on_dashboard), ("instant price errors", site_instant_price_problems), ("instant price book", instant_price_book), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
