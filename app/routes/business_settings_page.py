@@ -184,8 +184,10 @@ def parse(form) -> dict:
             "on": form.get("shop_supplies_on") == "on",
             "rate": _number(form.get("shop_supplies_percent", "").strip().rstrip("%"), "Shop supplies percent",
                             0.5, 50, whole=False) / 100,
-            "cap": _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
-                           0, 1000, whole=False),
+            # Blank means no cap.
+            "cap": (None if not form.get("shop_supplies_cap", "").strip().lstrip("$")
+                    else _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
+                                 0, 1000, whole=False)),
             "waived": saved_rule["waived"],
         }
     if any(k.startswith("pay_") for k in form.keys()) or form.get("payment_methods_shown") == "1":

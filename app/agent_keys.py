@@ -30,6 +30,7 @@ SCOPES = {
     "estimates:write": "Start jobs, add and edit estimate lines, move jobs on the board and add notes (nothing sent to customers)",
     "jobs:close": "Record a customer's yes or no on estimate lines, mark jobs ready for pickup and close out finished jobs, when you say so (nothing sent to customers)",
     "payments:write": "Record a deposit a customer already paid, when you say so (nothing sent to customers)",
+    "settings:prices": "Change your labor rates, shop supplies and website booking prices when you say so (nothing sent to customers)",
     "appointments:read": "See the appointment calendar",
     "appointments:write": "Book tentative appointments, and cancel or complete visits (nothing sent to customers)",
     "appointments:confirm": "Confirm an appointment when you say so (adds it to your calendar and reminders)",
@@ -39,7 +40,7 @@ SCOPES = {
 }
 # Scopes that change money or a job's outcome. Never ticked for you on the connect page or in Settings:
 # you tick them yourself.
-OFF_BY_DEFAULT = frozenset({"jobs:close", "payments:write"})
+OFF_BY_DEFAULT = frozenset({"jobs:close", "payments:write", "settings:prices"})
 EXPIRY_DAYS = (30, 90, 180, 365)
 DEFAULT_EXPIRY_DAYS = 90
 MAX_ACTIVE_KEYS = 3
@@ -151,6 +152,19 @@ def revoke(db, key_id: int, owner_id: int) -> bool:
     key.revoked_at, key.revoked_by_user_id = utc_now(), owner_id
     db.commit()
     return True
+
+
+def set_scopes(db, key_id: int, scopes) -> AgentKey | None:
+    """Owner changes what an active key may do, without a new key or reconnecting. Caller is the owner."""
+    key = db.get(AgentKey, key_id)
+    if key is None or key.status != "active":
+        return None
+    chosen = clean_scopes(scopes)
+    if not chosen:
+        raise ValueError("Leave at least one box ticked, or revoke the key.")
+    key.scopes = " ".join(chosen)
+    db.commit()
+    return key
 
 
 def record(db, key: AgentKey, action: str, target_type: str | None = None, target_id: int | None = None,
