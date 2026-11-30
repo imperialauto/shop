@@ -31,7 +31,7 @@ import time
 
 from app.security import limiter
 from app.permissions import ROLES, role_gate
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
 import hashlib
@@ -269,6 +269,7 @@ def startup():
     shop_board.register_alert_hooks()  # does nothing unless SHOP_BOARD_ALERTS is on
     preview_seed.seed()
     preview_check.start()
+    preview_receipts_check.start()  # does nothing unless PREVIEW_RUN_RECEIPTS_CHECK is on in a preview
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
