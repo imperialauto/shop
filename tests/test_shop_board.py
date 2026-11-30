@@ -152,6 +152,8 @@ class ShopBoardTests(unittest.TestCase):
         self.assertEqual(panel.status_code, 200)
         self.assertNotIn("<html", panel.text)
         self.assertIn("In progress", panel.text)
+        # Opened on its own (no TV page around it) it must not reload itself forever.
+        self.assertIn("b !== null &&", panel.text)
 
     def test_money_only_shows_to_the_owner(self):
         page = self.client("office").get("/board")

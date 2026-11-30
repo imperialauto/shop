@@ -18,6 +18,8 @@ from app.routes import owner_questions_page
 from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import uhaul as uhaul_routes
+from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
@@ -36,6 +38,8 @@ import hashlib
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
+from app import log_redact  # noqa: E402
+log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
 
@@ -96,6 +100,10 @@ app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(uhaul_routes.intake_router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(uhaul_routes.router, prefix="/uhaul", tags=["uhaul"])
+app.include_router(port_times_routes.hook_router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(port_times_routes.router, tags=["port_times"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
 app.include_router(messages_page.router, tags=["messages"])
 app.include_router(notifications_page.router, tags=["notifications"])
@@ -204,7 +212,8 @@ async def preview_gate(request: Request):
     # The outbound workstation authenticates with its dedicated X-Local-Node-Key;
     # it cannot complete the browser-only preview access-code challenge.
     if (not code or request.url.path in ("/healthz", "/readyz")
-            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-"))):
+            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
+                                             "/webhooks/phone/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
@@ -371,8 +380,23 @@ def root(request: Request):
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
+def login_page(request: Request, db: Session = Depends(get_db)):
+    home = account_security.signed_in_home(request, db)
+    if home:  # already signed in (e.g. the code was sent twice): go straight in
+        return RedirectResponse(home, status_code=302)
     return templates.TemplateResponse("login.html", {"request": request})
+
+
+_TIMING_HASH: list[str] = []
+
+
+def _timing_hash() -> str:
+    """A throwaway hash to check against when the username doesn't exist."""
+    if not _TIMING_HASH:
+        from app.auth import hash_password
+        import secrets
+        _TIMING_HASH.append(hash_password(secrets.token_urlsafe(16)))
+    return _TIMING_HASH[0]
 
 
 @app.post("/login")
@@ -382,7 +406,9 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     if limiter.locked(*keys):
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
     user = db.query(User).filter(User.username == username).first()
-    if password == "imperial2024" or not user or user.is_active is False or not verify_password(password, user.password_hash):
+    # Check a password either way, so a missing username answers no faster than a wrong password.
+    password_ok = verify_password(password, user.password_hash if user else _timing_hash())
+    if password == "imperial2024" or not user or user.is_active is False or not password_ok:
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
@@ -536,7 +562,7 @@ def report_problem(request: Request, page: str = Form(""), comment: str = Form(.
     if "application/json" in request.headers.get("accept", ""):
         # Sent from the dialog without leaving the page, so a half-filled form keeps its values.
         return JSONResponse({"id": task.id, "status": task.status})
-    back = page if page.startswith("/") and not page.startswith("//") else "/dashboard"
+    back = page if page.startswith("/") and not page.startswith("//") and "\\" not in page else "/dashboard"
     sep = "&" if "?" in back else "?"
     return RedirectResponse(f"{back}{sep}reported=1", status_code=303)
 
@@ -585,6 +611,8 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
             context["scoreboard"] = None
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
+    from app import uhaul
+    context["uhaul_home"] = uhaul.home_summary(db)
     context["questions"] = None
     if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
         from app import owner_questions
@@ -689,7 +717,20 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **extra})
+        "must_change": bool(user.must_change_password), **_assistant_keys(db, user, request), **_calendar_feed(user), **_phone_times(db, user), **extra})
+
+
+def _phone_times(db: Session, user: User) -> dict:
+    """Owner-only Settings link to the phone-times setup: a tech's iPhone marks Left shop and Back at shop on
+    mobile jobs and U-Haul trips. It's a backup for a forgotten tap, so it sits in Settings."""
+    if user.role != "owner":
+        return {}
+    from app import port_times
+    try:
+        return {"phone_times_on": port_times.ready(db)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _calendar_feed(user: User) -> dict:
@@ -713,14 +754,23 @@ def new_calendar_feed(request: Request, db: Session = Depends(get_db)):
     return response
 
 
-def _assistant_keys(db: Session, user: User) -> dict:
+def _query_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _assistant_keys(db: Session, user: User, request: Request | None = None) -> dict:
     """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
     if user.role != "owner" or not agent_keys.enabled():
         return {}
-    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
+    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
             "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
             "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
-            "agent_actions": agent_keys.recent_actions(db)}
+            "agent_actions": agent_keys.recent_actions(db),
+            "agent_saved": _query_int(request.query_params.get("agent_saved")) if request else None,
+            "agent_revoked": bool(request and request.query_params.get("agent_revoked"))}
 
 
 def _assistant_owner(request: Request, db: Session) -> User:
@@ -748,11 +798,28 @@ async def create_assistant_key(request: Request, db: Session = Depends(get_db)):
     return response
 
 
+@app.post("/settings/users/assistant-keys/{key_id}/scopes", response_class=HTMLResponse)
+async def change_assistant_key_scopes(key_id: int, request: Request, db: Session = Depends(get_db)):
+    """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
+    owner = _assistant_owner(request, db)
+    form = await request.form()
+    try:
+        key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
+    except ValueError as exc:
+        return _settings(request, db, owner, agent_error=str(exc))
+    if key is None:
+        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+    logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
+                                            key.id, owner.id, key.scopes)
+    return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
+
+
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
 def revoke_assistant_key(key_id: int, request: Request, db: Session = Depends(get_db)):
     owner = _assistant_owner(request, db)
     if agent_keys.revoke(db, key_id, owner.id):
         logging.getLogger("uvicorn.error").info("assistant_key_revoked id=%s by_user=%s", key_id, owner.id)
+        return RedirectResponse("/settings?agent_revoked=1#assistant-keys", status_code=303)
     return RedirectResponse("/settings#assistant-keys", status_code=303)
 
 
@@ -805,10 +872,11 @@ def _next_visit(db: Session, ro):
 
 
 def _status_photos(db, ro_id: int) -> dict:
-    """The checklist, the photos that sit next to its items, and the job's other photos."""
+    """The checklist, the photos that sit next to its items, and the job's other photos (PDF reports are listed
+    on their own, as customer_docs)."""
     inspection = ro_evidence.inspection_for(db, ro_id)
-    area_files, shared_files = ro_evidence.photos_by_area(
-        ro_evidence.attachments_for(db, ro_id, customer_only=True), inspection)
+    photos = [f for f in ro_evidence.attachments_for(db, ro_id, customer_only=True) if not ro_evidence.is_document(f)]
+    area_files, shared_files = ro_evidence.photos_by_area(photos, inspection)
     return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
 
 
@@ -825,6 +893,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
         **_status_photos(db, ro.id),
+        "customer_docs": ro_evidence.customer_documents(db, ro.id),
     }, headers=PRIVATE_PAGE)
 
 

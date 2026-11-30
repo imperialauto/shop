@@ -19,18 +19,40 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status")]
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"),
+         # Added Nov 30: every staff page and public page, on a phone and a computer.
+         ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
+         ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
+         ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
+         ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
+         ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
+         ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
+         ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
+         ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
+         ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
+         ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
+         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
+# Every customer service page, on phone and computer.
+PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
+    "auto-repair", "european-sprinter", "dps6-transmission", "fleet", "towing", "window-tint-wraps", "detailing", "paint-correction-ceramic")]
 
 
 def measure(page, label, device, status, errors):
     metrics = page.evaluate("""() => {
-      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      // checkVisibility() also skips what sits inside a closed <details>, which Chrome lays out but does not show.
+      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && (!el.checkVisibility || el.checkVisibility()); };
       const inView = (el) => { const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; };
       const targets = [...document.querySelectorAll('a,button,select,input:not([type=hidden]),textarea')].filter(visible).filter(inView);
       const small = targets.filter(el => el.getBoundingClientRect().height < 40).map(el => (el.innerText || el.name || el.tagName).trim().slice(0, 30));
       const unreadable = [...document.querySelectorAll('input,select,textarea')].filter(visible).filter(el => parseFloat(getComputedStyle(el).fontSize) < 16).length;
+      // A button the user can't reach: past the right edge of the screen (often inside a wide table) or left of it.
+      const offscreen = [...document.querySelectorAll('button,input[type=submit],a.btn-primary,a.btn-danger,a.btn-gold,a.btn')].filter(visible)
+        .filter(el => !el.closest('[aria-hidden=true],dialog:not([open]),.hidden'))
+        .filter(el => { const r = el.getBoundingClientRect(); return r.right > innerWidth + 2 || r.left < -2; })
+        .map(el => (el.innerText || el.value || el.name || el.tagName).trim().slice(0, 30));
       return { overflow: document.documentElement.scrollWidth - innerWidth, title: document.title, h1: (document.querySelector('.page-title,h1') || {}).innerText || '',
-               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight };
+               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight,
+               offscreenButtons: [...new Set(offscreen)].slice(0, 8) };
     }""")
     results.append({"device": device, "page": label, "status": status, "errors": errors[:6], **metrics})
     page.screenshot(path=str(OUT / f"{device}-{label}.png"), full_page=True)
@@ -234,6 +256,13 @@ def flows(page, device):
         page.goto(link.first.get_attribute("href") if link.first.get_attribute("href").startswith("http") else BASE + link.first.get_attribute("href"))
         assert page.locator("nav.status-navigation a[href='/site/']").count() == 1, "no home link from status"
         assert page.locator("nav.status-navigation a[href='/site/status']").count() == 1, "no other-status lookup link"
+        # The shared findings PDF has its own card with View and Download, big enough to tap.
+        assert "Sample Findings and Options" in page.inner_text("#shop-documents"), "shared report missing"
+        for button in ("a.doc-open", "a.doc-download"):
+            box = page.locator(f"#shop-documents {button}").first.bounding_box()
+            assert box and box["height"] >= 44 and box["width"] >= 44, f"{button} too small to tap: {box}"
+        opened = page.request.get(BASE + page.locator("#shop-documents a.doc-open").first.get_attribute("href"))
+        assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
 
     def wrong_password():
@@ -489,6 +518,38 @@ def flows(page, device):
         measure(visitor, "site-mobile-booked", device, 200, [])
         visitor.context.close()
 
+    def site_diesel_booking():
+        # A diesel visit pays the $175 diesel service call, not the distance fee (owner's rate, Nov 30, 2026).
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=battery-charging")
+        visitor.locator("label.choice", has=visitor.locator("input[value=mobile]")).click()
+        visitor.fill("[name=zip]", "85000")
+        visitor.locator("label.choice", has=visitor.locator("input[name=diesel]")).click()
+        visitor.click("button:has-text('Update times')")
+        body = visitor.inner_text("body")
+        assert "Diesel service call" in body and "$175.00" in body and "$215.00" in body, "diesel service call not shown"
+        visitor.locator("details[open] label.choice", has=visitor.locator("input[name=slot_id]")).last.click()
+        visitor.fill("[name=street]", "200 Test St")
+        visitor.fill("[name=year]", "2017")
+        visitor.fill("[name=make]", "Ford")
+        visitor.fill("[name=model]", "F-250")
+        visitor.fill("[name=first_name]", "Diesel" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550128")
+        visitor.click("button:has-text('Book this time')")
+        visitor.wait_for_url("**/site/book/received")
+        assert "$175.00" in visitor.inner_text("body"), "diesel service call missing after booking"
+        measure(visitor, "site-diesel-booked", device, 200, [])
+        visitor.context.close()
+
+    def site_terms_deposit():
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/terms")
+        assert response and response.status == 200, "terms page did not open"
+        assert "Every job needs a 50% deposit before parts are ordered." in visitor.inner_text("body"), "deposit line missing"
+        visitor.context.close()
+
     def site_taken_time():
         one = page.context.browser.new_context(**page_options).new_page()
         one.goto(BASE + "/site/book?service=pre-purchase")
@@ -574,7 +635,7 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
@@ -605,6 +666,47 @@ def flows(page, device):
         assert page.url.endswith("/customers/new"), page.url
         assert page.input_value("input[name='first_name']") == "Halfway"
     step("report keeps the form", device, report_keeps_form)
+
+    def assistant_key_boxes():
+        # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.
+        page.goto(BASE + "/settings")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        assert box.is_visible(), "price box hidden"
+        box.check()
+        save = card.get_by_role("button", name="Save changes")
+        save.scroll_into_view_if_needed()
+        right = save.bounding_box()["x"] + save.bounding_box()["width"]
+        assert right <= page.viewport_size["width"], "Save changes is off the screen"
+        save.click()
+        page.wait_for_selector("text=Saved.")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert card.locator("input[value='settings:prices']").is_checked()
+        measure(page, "settings-key-saved", device, 200, [])
+        extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
+        revoke = extra.get_by_role("button", name="Revoke")
+        revoke.scroll_into_view_if_needed()
+        assert revoke.is_visible(), "Revoke hidden"
+        revoke.click()
+        page.wait_for_selector("text=Key revoked.")
+        assert page.locator("#assistant-key-list > div", has_text=f"Extra {device}").count() == 0
+    step("assistant key: tick a box, save, revoke", device, assistant_key_boxes)
+
+    def email_compose_fields():
+        page.goto(BASE + "/mail/compose")
+        body = page.inner_text("body")
+        if "Send" not in body:  # no mailbox connected on the test copy: the page must say so plainly
+            assert "connect" in body.lower(), body[:300]
+            return
+        for name in ("to", "subject", "body"):
+            field = page.locator(f"[name={name}]").first
+            field.scroll_into_view_if_needed()
+            assert field.is_visible(), f"{name} hidden"
+        send = page.get_by_role("button", name="Send").first
+        send.scroll_into_view_if_needed()
+        assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
+    step("email: new email form fits", device, email_compose_fields)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
@@ -638,7 +740,8 @@ for result in results:
             expected_not_found.append(result)
         else:
             unexpected.append(result)
-    elif result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2:
+    elif (result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2
+          or result.get("offscreenButtons") or result.get("errors")):
         unexpected.append(result)
 print(json.dumps(unexpected, indent=1))
 print(f"{len(results)} checks, {len(unexpected)} failures, {len(expected_not_found)} expected 404 probes")

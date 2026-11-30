@@ -95,6 +95,8 @@
 
 <div class="container">
 
+  <div style="margin-top:16px;">{% include "_customer_documents.html" %}</div>
+
   {% if ro.signed_at and not pending %}
   <div class="already-signed" style="margin-top:20px;">
     ✓ Already signed by {{ ro.approved_by }} on {{ (ro.signed_at|shop_time).strftime('%B %d, %Y') }}

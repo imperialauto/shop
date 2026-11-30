@@ -30,6 +30,18 @@ def confirmed_mfa(db: Session, user_id: int) -> UserMfa | None:
     return mfa if mfa is not None and mfa.confirmed_at is not None else None
 
 
+def signed_in_home(request: Request, db: Session) -> str | None:
+    """Where an already signed-in visitor belongs, or None when this browser is not signed in.
+
+    A phone that fills in the code by itself and a tap on Verify send the code twice. The first one signs
+    in; the second must take them in too, not back to the sign-in page."""
+    try:
+        user = get_current_user(request, db)
+    except HTTPException:
+        return None
+    return after_login(request, "/my-day" if user.role == "tech" else "/dashboard")
+
+
 def _pending_user(request: Request, db: Session) -> User | None:
     pending = request.session.get("pending_mfa")
     if not pending or time.time() - pending.get("at", 0) > PENDING_SECONDS:
@@ -41,7 +53,7 @@ def _pending_user(request: Request, db: Session) -> User | None:
 @router.get("/login/verify", response_class=HTMLResponse)
 def verify_page(request: Request, db: Session = Depends(get_db)):
     if _pending_user(request, db) is None:
-        return RedirectResponse("/login", status_code=303)
+        return RedirectResponse(signed_in_home(request, db) or "/login", status_code=303)
     return templates.TemplateResponse("login_verify.html", {"request": request})
 
 
@@ -49,7 +61,7 @@ def verify_page(request: Request, db: Session = Depends(get_db)):
 def verify_submit(request: Request, code: str = Form(...), db: Session = Depends(get_db)):
     user = _pending_user(request, db)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return RedirectResponse(signed_in_home(request, db) or "/login", status_code=303)
     keys = (f"mfa:{user.id}", client_key(request))
     wrong = {"request": request, "error": "That code didn't work. Check your authenticator and try again."}
     if limiter.locked(*keys):
