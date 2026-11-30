@@ -452,6 +452,14 @@ class MobileZone:
     travel_minutes: int
 
 
+DIESEL_SERVICE_CALL = 175.0  # Owner's diesel rate, Nov 30, 2026: diesel visits use this instead of the distance fee
+
+
+def diesel_zone(zone: MobileZone | None, diesel: bool) -> MobileZone | None:
+    """A diesel visit keeps the ZIP code's travel time but pays the diesel service call, not the distance fee."""
+    return MobileZone(DIESEL_SERVICE_CALL, zone.travel_minutes) if zone is not None and diesel else zone
+
+
 def mobile_zone(zip_code: str | None) -> MobileZone | None:
     """PUBLIC_MOBILE_ZONES: {"85000": {"fee": 0, "travel_minutes": 30}}. Unlisted ZIP codes are not served online."""
     try:
