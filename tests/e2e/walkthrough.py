@@ -695,10 +695,11 @@ def flows(page, device):
         key = visitor.eval_on_selector("#job", "s => [...s.options].find(o => o.text.startsWith('Battery install')).value")
         assert "Broken job" not in visitor.inner_text("#job")
         pick_job(visitor, key)
-        assert "$244.80" in visitor.inner_text("#price"), visitor.inner_text("#price")[:400]
+        # No shop supplies line: this fresh shop has its supplies rule off, and the price follows the rule.
+        assert "$238.80" in visitor.inner_text("#price"), visitor.inner_text("#price")[:400]
         pick_job(visitor, key, where="onsite", zip_code="85000")
         price = visitor.inner_text("#price")
-        assert "$332.90" in price and "Mobile service call" in price, price[:400]
+        assert "$326.30" in price and "Mobile service call" in price, price[:400]
         pick_job(visitor, key, where="onsite", zip_code="99999")
         assert visitor.locator("[role=alert] a[href='/site/estimate']").count() == 1, "unpriced ZIP got a price"
         visitor.context.close()
