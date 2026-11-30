@@ -14,6 +14,7 @@
 // Any lookup that fails means no text: a repeat customer must never get this by mistake.
 
 const { isMissed, isTollFree } = require("./callIntake");
+const { rememberAutomatic } = require("./automaticSends");
 
 const SHOP_TZ = "America/Phoenix";
 // Day of week (0 = Sunday) -> [open hour, close hour], matching the shop line's
@@ -98,6 +99,7 @@ function createMissedCallText({ quo, shopClient, contacts, phoneNumberId, ownNum
         return { sent: false, reason };
       }
       const content = textFor(call.createdAt);
+      rememberAutomatic(phone, content);
       const message = await quo.sendMessage({ to: phone, from: ownNumber, content });
       lastSent.set(digits(phone), now());
       await shopClient.logCommunication({
