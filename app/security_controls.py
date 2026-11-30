@@ -72,7 +72,7 @@ Diagnostics. Diagnostic time is charged at the posted rate whether or not you go
 
 Bookings and requests. An online booking reserves a time for the listed service. An estimate request, roadside request or towing request is not a booking or a dispatch until we confirm it with you.
 
-Deposits. Jobs over $1,000 need a 50% deposit before parts are ordered. Jobs from $500 to $1,000 may need a card on file.
+Deposits. Every job needs a 50% deposit before parts are ordered.
 
 Customer-supplied parts. We install customer-supplied parts at the customer-supplied-parts labor rate and do not warranty those parts or labor caused by their failure.
 
