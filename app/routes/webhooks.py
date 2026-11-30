@@ -60,6 +60,10 @@ async def send_sms(to: str, body: str) -> dict:
     if not sending_allowed():
         print("[SMS BLOCKED] Texting is stopped by the owner.")
         return {"error": "sending paused"}
+    from app import tenancy
+    if tenancy.enabled() and tenancy.current_shop_id() != tenancy.DEFAULT_SHOP_ID:
+        print("[SMS BLOCKED] This line is Imperial's; another shop has no texting line of its own yet.")
+        return {"error": "no line for this shop"}
 
     # Normalize to E.164
     to = "".join(c for c in to if c.isdigit() or c == "+")
