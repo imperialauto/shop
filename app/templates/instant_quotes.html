@@ -3,9 +3,9 @@
 {% block content %}
 <div class="mb-6"><a href="/settings" class="text-sm text-stone-400">← Settings</a>
   <h1 class="text-2xl font-bold text-yellow-400">Instant price book</h1>
-  <p class="text-sm text-stone-400">What the website's instant price uses. Hour-based jobs are your ALLDATA book hours times your rate
-    (shop {{ rates.shop|money }}, diesel {{ rates.diesel|money }}, mobile {{ rates.mobile|money }}) plus parts, shop supplies
-    ({{ supplies_percent|int }}% of labor, up to {{ supplies_cap|money }}) and tax on parts. A package has set labor dollars and no supplies.
+  <p class="text-sm text-stone-400">What the website's instant price uses. Hour-based jobs are the book hours from your labor guide times your rate
+    (shop {{ rates.shop|money }}, diesel {{ rates.diesel|money }}, mobile {{ rates.mobile|money }}) plus parts,
+    {% if supplies %}shop supplies ({{ '%g'|format(supplies[0]) }}% of labor, up to {{ supplies[1]|money }}) {% else %}no shop supplies (your rule is off) {% endif %}and tax on parts. A package has set labor dollars and no supplies.
     A job with no hours and no package labor, or no parts price, is never priced online.</p>
   <p class="text-sm text-stone-400 mt-1">Parts: the vehicle row's price wins, then what a past job on the same make and model (year within 2) was charged for parts whose name has one of the part words, then the job's parts price.</p>
   <p class="text-sm mt-1 {% if live %}text-green-300{% else %}text-stone-400{% endif %}">Website page: {% if live %}on{% else %}off (it turns on with the INSTANT_QUOTES_ENABLED switch){% endif %}.</p></div>
