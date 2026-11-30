@@ -37,6 +37,9 @@ from app import home_summary, legacy_redirects, next_action, preview_check, prev
 from app import tags as tag_store
 from app.public_site import preview_code, preview_open, indexable, visible_lines, hidden_slugs
 import hashlib
+import html
+import re
+from urllib.parse import quote
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
@@ -212,6 +215,13 @@ PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-widt
                 '<br><button type="submit" style="margin-top:14px;min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#EAD272;border:0;border-radius:10px">Continue</button></form>')
 
 
+def _preview_next(path: str) -> str | None:
+    """A page on this preview to land on after the code: a plain local path, never another site."""
+    if not path or path in ("/", "/preview-access") or not re.fullmatch(r"/(?![/\\])[A-Za-z0-9/_.\-]{0,200}", path):
+        return None
+    return path
+
+
 async def preview_gate(request: Request):
     """Only a disposable preview has a code. Every other deployment skips this."""
     code = preview_code()
@@ -225,17 +235,19 @@ async def preview_gate(request: Request):
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
         return None
     if request.url.path != "/preview-access":
-        gate = "/preview-access?next=/login" if request.url.path == "/login" else "/preview-access"
+        path = request.url.path
+        gate = f"/preview-access?next={quote(path)}" if request.method == "GET" and _preview_next(path) else "/preview-access"
         return RedirectResponse(gate, status_code=303)
 
     form = await request.form() if request.method == "POST" else request.query_params
     staff = form.get("next") == "/login"
-    target = "/login" if staff else "/site/"
+    asked = _preview_next(str(form.get("next") or ""))  # the page they opened, so a link lands where it points
+    target = "/login" if staff else (asked or "/site/")
     page = {
         "title": "Preview staff access" if staff else "Private website preview",
         "help": ("Enter the website preview code first. Then sign in with your preview staff account."
-                 if staff else "Enter the website preview code to try the customer site."),
-        "target": target,
+                 if staff else "Enter the preview code to continue."),
+        "target": html.escape(target, quote=True),
     }
     if request.method == "POST":
         entered = str(form.get("code", ""))

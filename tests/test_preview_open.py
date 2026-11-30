@@ -46,7 +46,7 @@ class PreviewOpenAccess(unittest.TestCase):
 
     def test_off_by_default_even_in_preview(self):
         with patch.dict(os.environ, PREVIEW):
-            self.assertEqual(self.client.get("/site/").headers["location"], "/preview-access")
+            self.assertEqual(self.client.get("/site/").headers["location"], "/preview-access?next=/site/")
             self.assertEqual(self.client.post("/preview-signin", data={"user_id": "1"}).status_code, 303)
             self.assertEqual(self.client.post("/preview-signin", data={"user_id": "1"}).headers["location"], "/preview-access")
 
