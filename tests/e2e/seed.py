@@ -70,6 +70,9 @@ db.add(ImperialTask(title="Call back the sample customer about the A/C", source=
                     category=PERSONAL_CATEGORY, status="open", due_at=now + timedelta(days=1, hours=2)))
 db.add_all([DispatchOutbound(dedupe_key="e2e:dashboard:1", kind="dashboard_reply", status="failed", item_id=2),
             DispatchOutbound(dedupe_key="e2e:reply:2", kind="customer", status="skipped", item_id=2)])
+# Publish the Terms and Privacy pages so the walkthrough checks them as customers see them.
+from app import security_controls
+security_controls.save(db, {"terms_published": True, "privacy_notice_published": True}, "walkthrough")
 db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
