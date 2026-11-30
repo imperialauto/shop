@@ -7,7 +7,8 @@ The price is the owner's own numbers only, never a guess:
 - parts from what the shop last charged for the same parts on the same kind of vehicle
   (past job lines, which carry the AutoZone cost with no markup), else the price book's
   parts price;
-- shop supplies on hour-based jobs (10% of labor, capped at $100), none on fixed-price
+- shop supplies on hour-based jobs (8% of labor, capped at $35, the owner's rule Nov 28 2026),
+  none on fixed-price
   packages such as the oil change and front brakes;
 - tax at the one shop rate, on parts only.
 
@@ -30,8 +31,8 @@ from app import business_settings, pricing
 
 SETTING = "instant_quotes"
 RATE_KINDS = ("shop", "diesel")
-SUPPLIES_PERCENT = 10.0
-SUPPLIES_CAP = 100.0
+SUPPLIES_PERCENT = 8.0  # owner's rule, Nov 28 2026: 8% of labor, $35 cap per job
+SUPPLIES_CAP = 35.0
 LAST_PAID_DAYS = 365
 YEAR_SPREAD = 2  # a past job counts for "last paid" when the model year is this close
 MAX_JOBS = 40
@@ -48,16 +49,27 @@ def _package(key, name, labor, parts, note=""):
             "supplies": False, "mobile": False, "parts_words": [], "note": note, "vehicles": []}
 
 
-# Only prices the owner has already approved (canned jobs and published prices, Nov 25 2026).
+def _from_canned(key, name, note=""):
+    """A package priced from the owner's default canned job (app/canned_jobs.py), so the website and
+    the job page's packages can never drift apart: labor dollars from its labor lines, parts from the rest."""
+    from app import canned_jobs
+    package = next(p for p in canned_jobs.DEFAULTS if p["key"] == key)
+    labor = round(sum(li["quantity"] * li["unit_price"] for li in package["lines"] if li["item_type"] == "labor"), 2)
+    parts = round(sum(li["quantity"] * li["unit_price"] for li in package["lines"] if li["item_type"] != "labor"), 2)
+    return _package(key, name, labor, parts, note=note)
+
+
+# Only prices the owner has already approved: the canned job packages, which match his published prices
+# (oil change $79.99, front brakes sedan $419 / SUV $449 / pickup $499 as of Nov 28 2026, diagnostic $150).
 # Every hour-based job, such as an alternator or a starter, waits until he enters its ALLDATA hours.
 DEFAULTS = [
-    _package("oil-change", "Oil change special (full synthetic, 5 quarts)", 12.05, 67.94,
-             note="Covers 5 quarts and the filter. Extra quarts are $10.99 each."),
-    _package("brakes-front-sedan", "Front brakes, pads and rotors (sedan)", 225.0, 194.0),
-    _package("brakes-front-suv", "Front brakes, pads and rotors (SUV)", 225.0, 154.0),
-    _package("brakes-front-pickup", "Front brakes, pads and rotors (pickup)", 225.0, 214.0),
-    _package("diagnostic", "Diagnostic (full, in-shop)", 150.0, 0.0,
-             note="$75 of it comes off the labor if you go ahead with the repair."),
+    _from_canned("oil-change", "Oil change special (full synthetic, 5 quarts)",
+                 note="Covers 5 quarts and the filter. Extra quarts are $10.99 each."),
+    _from_canned("brakes-front-sedan", "Front brakes, pads and rotors (sedan)"),
+    _from_canned("brakes-front-suv", "Front brakes, pads and rotors (SUV)"),
+    _from_canned("brakes-front-pickup", "Front brakes, pads and rotors (pickup)"),
+    _from_canned("diagnostic", "Diagnostic (full, in-shop)",
+                 note="$75 of it comes off the labor if you go ahead with the repair."),
 ]
 
 
