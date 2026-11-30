@@ -54,6 +54,13 @@ for offset in range(2, 12):
 from app import security_controls
 security_controls.save(db, {"terms_published": True, "privacy_notice_published": True}, "walkthrough")
 db.commit()
+# Made-up assistant keys for the Settings key check: one in use, and one extra per screen size to revoke.
+from app import agent_keys, port_times  # noqa: F401  registers their tables
+import app.main  # noqa: F401  registers every other table (leads, mail, referrals, costs) so switched-on pages have them
+Base.metadata.create_all(engine)
+agent_keys.issue(db, 1, "Claude connector", ["customers:read", "estimates:read"], 90)
+for size in ("phone", "desktop"):
+    agent_keys.issue(db, 1, f"Extra {size}", ["customers:read"], 30)
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):
