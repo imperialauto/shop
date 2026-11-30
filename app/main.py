@@ -770,7 +770,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
+        **_assistant_keys(db, user, request), **_calendar_feed(user), **_phone_times(db, user), **extra})
 
 
 def _push_state() -> str:
@@ -816,14 +816,23 @@ def new_calendar_feed(request: Request, db: Session = Depends(get_db)):
     return response
 
 
-def _assistant_keys(db: Session, user: User) -> dict:
+def _query_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _assistant_keys(db: Session, user: User, request: Request | None = None) -> dict:
     """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
     if user.role != "owner" or not agent_keys.enabled():
         return {}
     return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
             "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
             "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
-            "agent_actions": agent_keys.recent_actions(db)}
+            "agent_actions": agent_keys.recent_actions(db),
+            "agent_saved": _query_int(request.query_params.get("agent_saved")) if request else None,
+            "agent_revoked": bool(request and request.query_params.get("agent_revoked"))}
 
 
 def _assistant_owner(request: Request, db: Session) -> User:
@@ -864,7 +873,7 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
         return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
-    return RedirectResponse("/settings#assistant-keys", status_code=303)
+    return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
@@ -872,6 +881,7 @@ def revoke_assistant_key(key_id: int, request: Request, db: Session = Depends(ge
     owner = _assistant_owner(request, db)
     if agent_keys.revoke(db, key_id, owner.id):
         logging.getLogger("uvicorn.error").info("assistant_key_revoked id=%s by_user=%s", key_id, owner.id)
+        return RedirectResponse("/settings?agent_revoked=1#assistant-keys", status_code=303)
     return RedirectResponse("/settings#assistant-keys", status_code=303)
 
 

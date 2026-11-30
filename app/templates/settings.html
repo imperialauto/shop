@@ -169,6 +169,9 @@
     {% if agent_error %}
     <div class="bg-red-900 border border-red-700 text-red-200 text-sm rounded px-3 py-2 mb-4">{{ agent_error }}</div>
     {% endif %}
+    {% if agent_revoked %}
+    <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-4" role="status">Key revoked. It no longer works.</div>
+    {% endif %}
     {% if agent_new_key %}
     <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-3 mb-4">
       <p class="mb-2"><strong>Key for {{ agent_new_name }} created.</strong> Copy it now. It is shown only this once.</p>
@@ -178,45 +181,38 @@
     {% endif %}
 
     {% if agent_keys %}
-    <div class="table-wrap mb-6">
-      <table>
-        <thead><tr><th>Name</th><th>Key</th><th>Can</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
-        <tbody>
-          {% for k in agent_keys %}
-          <tr>
-            <td>{{ k.name }}</td>
-            <td style="font-family: monospace;">{{ k.key_prefix }}…</td>
-            <td class="text-sm">
-              {{ k.scope_list|join(', ') }}
-              {% if k.status == 'active' %}
-              <details class="mt-1">
-                <summary class="cursor-pointer text-stone-300">Change what it may do</summary>
-                <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes" class="mt-2">
-                  {% for scope, label in agent_scopes.items() %}
-                  <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope in k.scope_list %} checked{% endif %} /> {{ label }}</label>
-                  {% endfor %}
-                  <button type="submit" class="btn-primary mt-1">Save</button>
-                </form>
-              </details>
-              {% endif %}
-            </td>
-            <td class="text-sm">{{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'Never' }}</td>
-            <td class="text-sm">{{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</td>
-            <td>
-              {% if k.status == 'active' %}
-              <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke" style="display:inline;">
-                <button type="submit" class="btn-danger">Revoke</button>
-              </form>
-              {% else %}<span class="text-stone-400 text-sm">{{ k.status|capitalize }}</span>{% endif %}
-            </td>
-          </tr>
+    <div class="space-y-3 mb-6" id="assistant-key-list">
+      {% for k in agent_keys if k.status == 'active' %}
+      <div class="rounded border border-stone-700 p-3" id="key-{{ k.id }}" style="max-width: 640px;">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <strong>{{ k.name }}</strong>
+            <span class="text-stone-400 text-sm" style="font-family: monospace;">{{ k.key_prefix }}…</span>
+            <div class="text-sm text-stone-400">Last used {{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'never' }} · expires {{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</div>
+          </div>
+          <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke">
+            <button type="submit" class="btn-danger" style="min-height: 44px;">Revoke</button>
+          </form>
+        </div>
+        {% if agent_saved == k.id %}<p class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-2" role="status">Saved. {{ k.name }} can now do what's ticked below.</p>{% endif %}
+        <p class="text-sm text-stone-300 mb-1">What it may do. Tick or untick, then press Save changes.</p>
+        <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes">
+          {% for scope, label in agent_scopes.items() %}
+          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="width: 22px; height: 22px; flex: none; margin-top: 1px;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
           {% endfor %}
-        </tbody>
-      </table>
+          <button type="submit" class="btn-primary mt-1" style="min-height: 44px; width: 100%; max-width: 320px;">Save changes</button>
+        </form>
+      </div>
+      {% endfor %}
+      {% set old_keys = agent_keys|rejectattr('status', 'equalto', 'active')|list %}
+      {% if old_keys %}
+      <p class="text-sm text-stone-400">{{ old_keys|length }} older key{{ '' if old_keys|length == 1 else 's' }} no longer work{{ 's' if old_keys|length == 1 else '' }}.</p>
+      {% endif %}
     </div>
     {% endif %}
 
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">New Key</h4>
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">New Key</h4>
+    <p class="text-sm text-stone-400 mb-3">Only for connecting a new assistant. To change what an existing key may do, use its boxes above.</p>
     <form method="post" action="/settings/users/assistant-keys/create" class="space-y-4 max-w-md">
       <div>
         <label class="form-label">Name</label>

@@ -155,7 +155,7 @@ class LivePushRouteTests(unittest.TestCase):
         web_push.session_factory = self.Session
         live_pulse.session_factory = self.Session
         live_pulse.reset()
-        web_push._table_ok[:] = [0.0, False]
+        web_push._table_ok[:] = [None, False]
         web_push._sync = True
         self.sent = []
 
@@ -191,7 +191,7 @@ class LivePushRouteTests(unittest.TestCase):
         live_pulse.reset()
         web_push._transport = None
         web_push._sync = False
-        web_push._table_ok[:] = [0.0, False]
+        web_push._table_ok[:] = [None, False]
         notifications._count_cache.clear()
         self.engine.dispose()
 

@@ -122,13 +122,13 @@ def enabled() -> bool:
     return config() is not None
 
 
-_table_ok = [0.0, False]
+_table_ok: list = [None, False]  # [when last checked (None: never), found]
 
 
 def table_ready() -> bool:
     """True once the push_subscriptions table exists (migration applied). Checked at most once a minute."""
     now = time.monotonic()
-    if _table_ok[1] or now - _table_ok[0] < 60:
+    if _table_ok[1] or (_table_ok[0] is not None and now - _table_ok[0] < 60):
         return _table_ok[1]
     _table_ok[0] = now
     try:
