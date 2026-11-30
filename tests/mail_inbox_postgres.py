@@ -69,6 +69,16 @@ with Session() as db:
     newest = db.query(MailThread).order_by(MailThread.last_at.desc().nullslast()).first()
     assert newest.gmail_thread_id == "tpg2"
     assert newest.last_at.tzinfo is not None
+    # Two checks at once (a double tap, or a tap during the minute timer): the second waits its turn.
+    fake.add(mail_fake.raw_message("pg3", "tpg3", "friend@example.test", "Lunch", "Lunch?"))
+    with Session() as first, Session() as second:
+        assert mail_sync._claim_sync_lock(first)
+        assert mail_sync.sync(second) == {"ok": True, "mode": "busy", "new": 0}
+        second.rollback()
+        first.rollback()  # lets the lock go
+        assert mail_sync.sync(second)["new"] == 1
+        second.commit()
+    assert db.query(MailThread).filter_by(gmail_thread_id="tpg3").count() == 1
 mail_fake.uninstall()
 
 try:

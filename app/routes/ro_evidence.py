@@ -159,9 +159,12 @@ def area_slug(area: str) -> str:
 
 
 def areas_on_job(db: Session, ro_id: int) -> list[str]:
-    """Areas a photo can go under: the standard checklist plus any other area saved on this job."""
+    """Areas a photo can go under: the job's checklist (by vehicle), the standard list, and any other area
+    saved on this job."""
+    from app import inspection_checklists
+    listed = list(inspection_checklists.for_job(_ro(db, ro_id))["items"])
     saved = [a for (a,) in db.query(RoInspectionItem.area).filter(RoInspectionItem.repair_order_id == ro_id)]
-    return list(INSPECTION_AREAS) + [a for a in saved if a not in INSPECTION_AREAS]
+    return list(dict.fromkeys(listed + list(INSPECTION_AREAS) + saved))
 
 
 def _place(db: Session, ro_id: int, line_item_id: str, inspection_area: str) -> tuple[int | None, str | None]:
@@ -277,6 +280,19 @@ INSPECTION_AREAS = ("Tires and tread", "Brakes", "Fluids and leaks", "Belts and 
 CONDITIONS = {"good": "Looks good", "watch": "Keep an eye on it", "now": "Needs attention"}
 
 
+def _areas_posted(form, ro) -> list[str]:
+    """Row i's area name comes with the form (area_i), so the rows saved are the ones staff saw even if the
+    job's checklist was switched meanwhile. A form without them uses the job's checklist."""
+    areas, i = [], 0
+    while f"area_{i}" in form and i < 60:
+        areas.append(" ".join(str(form.get(f"area_{i}")).split())[:80])
+        i += 1
+    if areas:
+        return areas
+    from app import inspection_checklists
+    return list(inspection_checklists.for_job(ro)["items"])
+
+
 def inspection_for(db: Session, ro_id: int) -> list[RoInspectionItem]:
     """Worst first, so the customer reads what needs attention before what is fine."""
     rank = {"now": 0, "watch": 1, "good": 2}
@@ -290,16 +306,17 @@ async def save_inspection(request: Request, ro_id: int, db: Session = Depends(ge
     user = _staff(request, db)
     if user is None:
         return RedirectResponse("/login", status_code=302)
-    _ro(db, ro_id)
+    ro = _ro(db, ro_id)
     form = await request.form()
     rows = []
-    for i, area in enumerate(INSPECTION_AREAS):
+    for i, area in enumerate(_areas_posted(form, ro)):
         rows.append((area, form.get(f"cond_{i}", ""), form.get(f"note_{i}", "")))
     rows.append(((form.get("extra_area") or "").strip()[:80], form.get("extra_cond", ""), form.get("extra_note", "")))
-    keep = []
+    keep, seen = [], set()
     for area, condition, note in rows:
-        if not area or not condition:
+        if not area or not condition or area.casefold() in seen:
             continue
+        seen.add(area.casefold())
         if condition not in CONDITIONS:
             raise HTTPException(422, "Pick good, keep an eye on it, or needs attention.")
         keep.append(RoInspectionItem(repair_order_id=ro_id, area=area, condition=condition,

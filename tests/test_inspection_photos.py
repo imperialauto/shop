@@ -94,6 +94,18 @@ class InspectionPhotoTests(unittest.TestCase):
         self.assertEqual(self.area_upload(self.owner, "Trailer hitch").status_code, 200)
         self.assertEqual(self.areas()[1][0], "Trailer hitch")
 
+    def test_item_on_the_vehicles_own_checklist_can_take_photos(self):
+        self.assertEqual(self.area_upload(self.owner, "Parking brake").status_code, 422)  # not on a Fusion's list
+        with self.Session() as db:
+            van = Vehicle(customer_id=db.get(RepairOrder, 8).customer_id, year=2019, make="Mercedes-Benz",
+                          model="Sprinter 2500")
+            db.add(van)
+            db.get(RepairOrder, 8).vehicle = van
+            db.commit()
+        got = self.area_upload(self.owner, "Parking brake")
+        self.assertEqual(got.status_code, 200, got.text)
+        self.assertEqual([a for a, _, _ in self.areas().values()], ["Parking brake"])
+
     def test_job_page_shows_photos_next_to_the_item(self):
         self.save_inspection(cond_1="now", note_1="Pads at 2 mm")
         self.area_upload(self.owner, "Brakes", visibility="customer")
