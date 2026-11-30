@@ -38,6 +38,8 @@ import hashlib
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
+from app import log_redact  # noqa: E402
+log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
 
@@ -387,6 +389,18 @@ def login_page(request: Request):
     return templates.TemplateResponse("login.html", {"request": request})
 
 
+_TIMING_HASH: list[str] = []
+
+
+def _timing_hash() -> str:
+    """A throwaway hash to check against when the username doesn't exist."""
+    if not _TIMING_HASH:
+        from app.auth import hash_password
+        import secrets
+        _TIMING_HASH.append(hash_password(secrets.token_urlsafe(16)))
+    return _TIMING_HASH[0]
+
+
 @app.post("/login")
 def login_submit(request: Request, username: str = Form(...), password: str = Form(...), remember: str = Form(""),
                  db: Session = Depends(get_db)):
@@ -395,7 +409,9 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
     with _all_shops():  # user names are unique across every shop
         user = db.query(User).filter(User.username == username).first()
-    if password == "imperial2024" or not user or user.is_active is False or not verify_password(password, user.password_hash):
+    # Check a password either way, so a missing username answers no faster than a wrong password.
+    password_ok = verify_password(password, user.password_hash if user else _timing_hash())
+    if password == "imperial2024" or not user or user.is_active is False or not password_ok:
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
@@ -549,7 +565,7 @@ def report_problem(request: Request, page: str = Form(""), comment: str = Form(.
     if "application/json" in request.headers.get("accept", ""):
         # Sent from the dialog without leaving the page, so a half-filled form keeps its values.
         return JSONResponse({"id": task.id, "status": task.status})
-    back = page if page.startswith("/") and not page.startswith("//") else "/dashboard"
+    back = page if page.startswith("/") and not page.startswith("//") and "\\" not in page else "/dashboard"
     sep = "&" if "?" in back else "?"
     return RedirectResponse(f"{back}{sep}reported=1", status_code=303)
 
@@ -751,7 +767,7 @@ def _assistant_keys(db: Session, user: User) -> dict:
     """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
     if user.role != "owner" or not agent_keys.enabled():
         return {}
-    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
+    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
             "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
             "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
             "agent_actions": agent_keys.recent_actions(db)}
