@@ -43,7 +43,7 @@ async def update(request: Request, db: Session = Depends(get_db)):
     user = _owner(request, db)
     form = await request.form()
     try:
-        value = (instant_quote.clean(instant_quote.DEFAULTS) if form.get("reset") == "1"
+        value = (instant_quote.starting_book() if form.get("reset") == "1"
                  else instant_quote.parse_form(form))
     except instant_quote.Invalid as exc:
         return _page(request, user, 422, error=str(exc))

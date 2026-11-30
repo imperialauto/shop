@@ -135,6 +135,12 @@ def clean(raw) -> list[dict]:
     return jobs
 
 
+def starting_book() -> list[dict]:
+    """What "Back to defaults" saves: Imperial's published prices, or an empty book for another shop."""
+    from app import shop_settings
+    return [] if shop_settings.other_shop_id() is not None else clean(DEFAULTS)
+
+
 def jobs() -> list[dict]:
     """The owner's saved price book, else the defaults. Never raises."""
     text = business_settings.raw(SETTING)

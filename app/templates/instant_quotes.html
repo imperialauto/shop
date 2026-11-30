@@ -43,8 +43,9 @@
   {{ job_card(jobs|length, none) }}
   <button class="btn-primary" type="submit" style="min-height:44px">Save price book</button>
 </form>
-<form method="post" action="/settings/instant-quotes" class="max-w-3xl mt-4" onsubmit="return confirm('Put the price book back to the shop defaults?')">
+{% set _own = other_shop is defined and other_shop(user) %}
+<form method="post" action="/settings/instant-quotes" class="max-w-3xl mt-4" onsubmit="return confirm('{{ 'Clear every job from the price book?' if _own else 'Put the price book back to the shop defaults?' }}')">
   <input type="hidden" name="reset" value="1">
-  <button class="btn-secondary" type="submit" style="min-height:44px">Back to defaults</button>
+  <button class="btn-secondary" type="submit" style="min-height:44px">{{ 'Clear the price book' if _own else 'Back to defaults' }}</button>
 </form>
 {% endblock %}
