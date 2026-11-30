@@ -9,7 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Imperial" />
   <meta name="format-detection" content="telephone=no" />
-  <title>{% block title %}Imperial Auto Care{% endblock %}</title>
+  {% set _shop = shop_name(user) if shop_name is defined and user is defined and user else None %}
+  <title>{% if _shop %}{{ self.title()|replace("Imperial Auto Care", _shop)|replace("Imperial Operations", _shop) }}{% else %}{{ self.title() }}{% endif %}</title>{% if false %}{% block title %}Imperial Auto Care{% endblock %}{% endif %}
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     // Brand names for the few Tailwind color classes templates use.
@@ -189,15 +190,16 @@
 {% if request.app.state.read_only %}<div role="status" style="position:relative;z-index:60;background:var(--imp-warn-tint);color:var(--imp-warn);padding:12px;text-align:center">Recovery audit mode · Production changes and automatic customer actions are paused.</div>{% endif %}
 
 {% if user is defined and user %}
-{% set bell_n = bell_count(user) if bell_count is defined and user.role != 'tech' else 0 %}
+{% set _other = other_shop(user) if other_shop is defined else False %}
+{% set bell_n = bell_count(user) if bell_count is defined and user.role != 'tech' and not _other else 0 %}
 
 <!-- Mobile top header -->
 <div class="mob-header">
   <button class="hamburger" onclick="toggleSidebar()" aria-label="Menu">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
   </button>
-  <div class="mob-brand" aria-label="Imperial"><img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="74" height="11"><span class="imp-wordmark imp-foil">Imperial</span></div>
-  {% if user.role != 'tech' %}<a href="/notifications" class="imp-bell{% if bell_n %} has{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% else %}<div style="width:32px;"></div>{% endif %}
+  {% if _other %}<div class="mob-brand" aria-label="{{ _shop }}"><span class="imp-wordmark">{{ _shop }}</span></div>{% else %}<div class="mob-brand" aria-label="Imperial"><img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="74" height="11"><span class="imp-wordmark imp-foil">Imperial</span></div>{% endif %}
+  {% if user.role != 'tech' and not _other %}<a href="/notifications" class="imp-bell{% if bell_n %} has{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% else %}<div style="width:32px;"></div>{% endif %}
 </div>
 
 <!-- Sidebar backdrop -->
@@ -205,9 +207,9 @@
 
 <div class="sidebar" id="sidebar">
   <div class="sidebar-logo">
-    <img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="150" height="23">
-    <div class="brand imp-wordmark imp-foil">Imperial</div><div class="sub">Operations</div>
-    {% if user.role != 'tech' %}<a href="/notifications" class="imp-bell imp-bell-desk{% if bell_n %} has{% endif %}{% if request.url.path.startswith('/notifications') %} on{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% endif %}
+    {% if _other %}<div class="brand imp-wordmark" style="font-size:22px;line-height:1.2">{{ _shop }}</div><div class="sub">Shop dashboard</div>{% else %}<img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="150" height="23">
+    <div class="brand imp-wordmark imp-foil">Imperial</div><div class="sub">Operations</div>{% endif %}
+    {% if user.role != 'tech' and not _other %}<a href="/notifications" class="imp-bell imp-bell-desk{% if bell_n %} has{% endif %}{% if request.url.path.startswith('/notifications') %} on{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% endif %}
   </div>
 
   <nav class="sidebar-nav">
@@ -224,16 +226,16 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       Messages
     </a>
-    <a href="/notifications" class="nav-item {% if request.url.path.startswith('/notifications') %}active{% endif %}" onclick="closeSidebar()">
+    {% if not _other %}<a href="/notifications" class="nav-item {% if request.url.path.startswith('/notifications') %}active{% endif %}" onclick="closeSidebar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
       Notifications{% if bell_n %}<span class="nav-count">{{ bell_n }}</span>{% endif %}
-    </a>
+    </a>{% endif %}
     {% endif %}
     <a href="/ro/" class="nav-item {% if '/ro/' in request.url.path and request.query_params.get('status') != 'waiting_approval' %}active{% endif %}" onclick="closeSidebar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
       Repair Orders
     </a>
-    {% if uhaul_on() and user.role in ('owner', 'admin', 'office', 'tech') %}<a href="/uhaul" class="nav-item {% if request.url.path.startswith('/uhaul') %}active{% endif %}" onclick="closeSidebar()">
+    {% if uhaul_on() and not _other and user.role in ('owner', 'admin', 'office', 'tech') %}<a href="/uhaul" class="nav-item {% if request.url.path.startswith('/uhaul') %}active{% endif %}" onclick="closeSidebar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="7" width="14" height="10" rx="1"/><path d="M15 10h4l3 3v4h-7z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
       U-Haul
     </a>{% endif %}
@@ -256,7 +258,7 @@
     </a>
     {% endif %}
 
-    {% if user.role == 'owner' %}
+    {% if user.role == 'owner' and not _other %}
     <div class="nav-section">Owner</div>
     <a href="/questions" class="nav-item {% if request.url.path.startswith('/questions') %}active{% endif %}" onclick="closeSidebar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -323,13 +325,13 @@
   <a href="{{ '/my-day' if user.role == 'tech' else '/dashboard' }}" class="{% if request.url.path in ('/dashboard', '/my-day') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Home</a>
   <a href="/ro/" class="{% if request.url.path.startswith('/ro') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Jobs</a>
   {% if user.role != 'tech' %}<a href="/messages" class="{% if request.url.path.startswith('/messages') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Messages</a>{% endif %}
-    {% if user.role != 'tech' and mail_enabled is defined and mail_enabled() and user.role == 'owner' %}<a href="/mail" class="{% if request.url.path.startswith('/mail') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></svg>Email</a>{% else %}<a href="/appointments/calendar" class="{% if request.url.path.startswith('/appointments') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Calendar</a>{% endif %}
+    {% if user.role != 'tech' and mail_enabled is defined and mail_enabled() and user.role == 'owner' and not _other %}<a href="/mail" class="{% if request.url.path.startswith('/mail') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></svg>Email</a>{% else %}<a href="/appointments/calendar" class="{% if request.url.path.startswith('/appointments') %}active{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Calendar</a>{% endif %}
   <button type="button" onclick="toggleSidebar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>More</button>
 </nav>
 {% endif %}
 
 {% if user is defined and user %}
-<button type="button" id="problem-fab" class="problem-fab" aria-haspopup="dialog">Report a problem</button>
+{% if not _other %}<button type="button" id="problem-fab" class="problem-fab" aria-haspopup="dialog">Report a problem</button>
 <dialog id="problem-dialog" class="problem-dialog" aria-labelledby="problem-title">
   <form method="post" action="/problems" style="display:grid; gap:10px;">
     <strong id="problem-title" style="font-size:16px;">What's wrong or missing?</strong>
@@ -342,7 +344,7 @@
     </div>
   </form>
 </dialog>
-{% endif %}
+{% endif %}{% endif %}
 
 <script src="/static/imperial-ui.js" defer></script>
 <script src="/static/reply-desk.js" defer></script>

@@ -151,7 +151,7 @@
 
 <div class="home">
   <header class="h-head">
-    <div class="h-brand">Imperial Auto Care<small>Home</small></div>
+    <div class="h-brand">{{ (shop_name(user) if shop_name is defined else None) or "Imperial Auto Care" }}<small>Home</small></div>
     <div class="h-actions">
       <a href="/ro/new" class="btn-primary" style="min-height:44px">+ New job</a>
     </div>
@@ -292,7 +292,7 @@
           {% endfor %}
         </div>
         {% endif %}
-        {% if home and home.ready and not home.calendar_ok %}<p class="h-sub">Apple calendar not loading.</p>{% endif %}
+        {% if home and home.ready and not home.calendar_ok and not (other_shop is defined and other_shop(user)) %}<p class="h-sub">Apple calendar not loading.</p>{% endif %}
       </section>
     </div>
   </div>

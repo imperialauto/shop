@@ -717,10 +717,14 @@ def snapshot(db: Session, user: User, now: datetime | None = None) -> dict:
     from app.routes.imperial_tasks import enabled
 
     now = (now or now_local()).astimezone(PHOENIX)
-    data = {"now": now, "jobs": None, "sales": None, "todos": None, "todos_on": enabled(),
+    from app.permissions import other_shop
+
+    imperial = not other_shop(user)  # to-dos and timers aren't kept per shop yet: Imperial's board only
+    data = {"now": now, "jobs": None, "sales": None, "todos": None, "todos_on": enabled() and imperial,
             "show_money": user.role == "owner", "coming": None, "waiting": None, "parts": None, "timers": None,
             "pickup": None, "on_customer": None}
-    for key, read in (("jobs", jobs_today), ("coming", coming_in), ("timers", timers), ("on_customer", waiting_on_customer)):
+    readers = (("jobs", jobs_today), ("coming", coming_in), ("timers", timers), ("on_customer", waiting_on_customer))
+    for key, read in (r for r in readers if imperial or r[0] != "timers"):
         try:
             data[key] = read(db, now)
         except SQLAlchemyError:
