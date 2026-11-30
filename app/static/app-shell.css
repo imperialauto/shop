@@ -35,3 +35,10 @@ body { overscroll-behavior-y: none; }
   color: inherit; font: inherit; cursor: pointer; min-height: 36px; }
 @media (max-width: 767px) { .problem-fab { display: none; } }
 @media (max-width: 767px) { .sidebar-problem { padding: 10px 0; } }
+
+/* Phone: the closed menu sits off the left edge. Hide it outright too, so its buttons can't be tabbed to or
+   read out while it's shut; visibility switches after the slide so closing still animates. */
+@media (max-width: 767px) {
+  .sidebar { visibility: hidden; transition: transform .25s ease, visibility 0s linear .25s; }
+  .sidebar.open { visibility: visible; transition: transform .25s ease, visibility 0s; }
+}
