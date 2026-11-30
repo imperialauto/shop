@@ -115,9 +115,9 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
         ("18-wheeler and semi jump starts", "No-start diagnosis at your location",
          "Batteries, starters, alternators and belts", "Air system and charging problems",
          "Cars, pickups, work trucks and Class 8 semis"),
-        note="Roadside work is quoted when we confirm the call. Mobile service calls start at $75, based on distance, "
-             "and aren't taken off the repair. After shop hours: a $350 call-out fee, then $262.50 an hour "
-             "($300 an hour on holidays). Send a roadside request online, or call for emergencies.",
+        note="Roadside work is quoted when we confirm the call. Mobile service calls are $75 to $150 for cars, based on distance, "
+             "and $175 and up for diesel. They aren't taken off the repair. After shop hours: a $350 call-out fee, then $262.50 an hour "
+             "($300 an hour on holidays). We serve Phoenix, Glendale and beyond; longer trips are quoted by mileage. Send a roadside request online, or call for emergencies.",
     ),
     ServiceLine(
         "towing", "Towing and roadside dispatch",

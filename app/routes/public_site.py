@@ -54,12 +54,14 @@ CONTACT_OPTIONS = OrderedDict([("text", "Text"), ("call", "Call"), ("email", "Em
 
 FAQ = (
     ("Where are you located?", "7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307."),
+    ("How far do you travel?", "We serve Phoenix, Glendale and beyond. Longer trips are quoted by mileage."),
     ("What are your hours?", "The shop is open Monday to Friday 11 AM to 7 PM and Saturday 12 PM to 5 PM. "
                               "Roadside and mobile diesel service runs 24 hours a day, 7 days a week. "
                               "After shop hours: a $350 call-out fee to come out, then $262.50 an hour for the work. Holidays: a $350 call-out fee, then $300 an hour."),
     ("Can I book online?", "Standard services can be booked online when a time is open. Complex repairs need an estimate and your approval first."),
     ("Do you come to me?", "Selected services can be done at your location, depending on your address. Mobile visits have a service call "
-                            "fee of $75 to $150 based on distance. It covers the trip and isn't taken off the repair."),
+                            "fee: $75 to $150 for cars, based on distance, and $175 and up for diesel. The $75 call gets us "
+                            "on site for a quick look and a basic check engine light scan. It isn't taken off the repair."),
     ("Will I get an estimate before repairs?", "Yes. Complex repairs start with an estimate, and work starts after you approve it."),
     ("How do I check on my vehicle?", "Use the repair status page with your reference number and phone number."),
     ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks "
