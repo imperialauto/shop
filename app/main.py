@@ -39,6 +39,8 @@ import hashlib
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
+from app import log_redact  # noqa: E402
+log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
 
@@ -423,8 +425,23 @@ def root(request: Request):
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request):
+def login_page(request: Request, db: Session = Depends(get_db)):
+    home = account_security.signed_in_home(request, db)
+    if home:  # already signed in (e.g. the code was sent twice): go straight in
+        return RedirectResponse(home, status_code=302)
     return templates.TemplateResponse("login.html", {"request": request})
+
+
+_TIMING_HASH: list[str] = []
+
+
+def _timing_hash() -> str:
+    """A throwaway hash to check against when the username doesn't exist."""
+    if not _TIMING_HASH:
+        from app.auth import hash_password
+        import secrets
+        _TIMING_HASH.append(hash_password(secrets.token_urlsafe(16)))
+    return _TIMING_HASH[0]
 
 
 @app.post("/login")
@@ -434,7 +451,9 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     if limiter.locked(*keys):
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
     user = db.query(User).filter(User.username == username).first()
-    if password == "imperial2024" or not user or user.is_active is False or not verify_password(password, user.password_hash):
+    # Check a password either way, so a missing username answers no faster than a wrong password.
+    password_ok = verify_password(password, user.password_hash if user else _timing_hash())
+    if password == "imperial2024" or not user or user.is_active is False or not password_ok:
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
@@ -588,7 +607,7 @@ def report_problem(request: Request, page: str = Form(""), comment: str = Form(.
     if "application/json" in request.headers.get("accept", ""):
         # Sent from the dialog without leaving the page, so a half-filled form keeps its values.
         return JSONResponse({"id": task.id, "status": task.status})
-    back = page if page.startswith("/") and not page.startswith("//") else "/dashboard"
+    back = page if page.startswith("/") and not page.startswith("//") and "\\" not in page else "/dashboard"
     sep = "&" if "?" in back else "?"
     return RedirectResponse(f"{back}{sep}reported=1", status_code=303)
 
@@ -801,7 +820,7 @@ def _assistant_keys(db: Session, user: User) -> dict:
     """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
     if user.role != "owner" or not agent_keys.enabled():
         return {}
-    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
+    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
             "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
             "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
             "agent_actions": agent_keys.recent_actions(db)}
@@ -830,6 +849,22 @@ async def create_assistant_key(request: Request, db: Session = Depends(get_db)):
     response = _settings(request, db, owner, agent_new_key=raw, agent_new_name=key.name)
     response.headers.update(PRIVATE_PAGE)
     return response
+
+
+@app.post("/settings/users/assistant-keys/{key_id}/scopes", response_class=HTMLResponse)
+async def change_assistant_key_scopes(key_id: int, request: Request, db: Session = Depends(get_db)):
+    """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
+    owner = _assistant_owner(request, db)
+    form = await request.form()
+    try:
+        key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
+    except ValueError as exc:
+        return _settings(request, db, owner, agent_error=str(exc))
+    if key is None:
+        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+    logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
+                                            key.id, owner.id, key.scopes)
+    return RedirectResponse("/settings#assistant-keys", status_code=303)
 
 
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
