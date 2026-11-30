@@ -26,7 +26,8 @@
     var form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     var ask = form.getAttribute("data-confirm");
-    if (ask && !window.confirm(ask)) { event.preventDefault(); return; }
+    if (form.__appAsked) form.__appAsked = false;  // app-shell.js already asked, before htmx saw it
+    else if (ask && !window.confirm(ask)) { event.preventDefault(); return; }
     if ((form.getAttribute("method") || "get").toLowerCase() !== "post" || form.hasAttribute("hx-post")) return;
     if (form.target && form.target !== "_self") return;  // opens elsewhere (a PDF); this page stays usable
     setTimeout(function () {
@@ -48,45 +49,54 @@
   });
 
   // ── Report a problem ──────────────────────────────────────────────────────
-  var fab = document.getElementById("problem-fab");
-  var dialog = document.getElementById("problem-dialog");
-  if (fab && dialog && typeof dialog.showModal === "function") {
-    fab.addEventListener("click", function () {
+  // Delegated, so the button in the menu and the floating one both work after a page loads in place.
+  document.addEventListener("click", function (event) {
+    var opener = event.target.closest("#problem-fab, [data-problem-open]");
+    if (opener) {
+      var dialog = document.getElementById("problem-dialog");
+      if (!dialog || typeof dialog.showModal !== "function") {
+        // No dialog support: open the report page in a new tab so this page's form isn't lost.
+        window.open("/problems?page=" + encodeURIComponent(location.pathname), "_blank", "noopener");
+        return;
+      }
+      if (typeof window.closeSidebar === "function") window.closeSidebar();
       dialog.querySelector("[name='page']").value = location.pathname + location.search;
       dialog.showModal();
       dialog.querySelector("textarea").focus();
-    });
-    dialog.querySelector("[data-close]").addEventListener("click", function () { dialog.close(); });
-    // Save without leaving the page: whatever is typed in the page's own form stays put (Fix list #130).
-    var reportForm = dialog.querySelector("form");
-    reportForm.addEventListener("submit", function (event) {
-      if (!window.fetch || !window.FormData) return; // plain post still works
-      event.preventDefault();
-      var send = reportForm.querySelector("button:not([type='button'])");
-      var note = reportForm.querySelector("[data-report-status]");
-      if (!note) {
-        note = document.createElement("p");
-        note.setAttribute("data-report-status", "");
-        note.setAttribute("role", "status");
-        note.style.cssText = "margin:0; font-size:13px;";
-        reportForm.insertBefore(note, send.parentNode);
-      }
-      send.disabled = true;
-      note.textContent = "Saving…";
-      fetch("/problems", { method: "POST", body: new FormData(reportForm), headers: { Accept: "application/json" }, credentials: "same-origin" })
-        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .then(function (saved) {
-          note.textContent = "Saved to the Fix list as #" + saved.id + ". Nothing on this page was changed.";
-          reportForm.querySelector("textarea").value = "";
-          setTimeout(function () { dialog.close(); note.textContent = ""; }, 1800);
-        })
-        .catch(function () { note.textContent = "Couldn't save it. Your text is still here; try again."; })
-        .then(function () { send.disabled = false; });
-    });
-  } else if (fab) {
-    // No dialog support: open the report page in a new tab so this page's form isn't lost.
-    fab.addEventListener("click", function () { window.open("/problems?page=" + encodeURIComponent(location.pathname), "_blank", "noopener"); });
-  }
+      return;
+    }
+    var close = event.target.closest("#problem-dialog [data-close]");
+    if (close) document.getElementById("problem-dialog").close();
+  });
+  // Save without leaving the page: whatever is typed in the page's own form stays put (Fix list #130).
+  document.addEventListener("submit", function (event) {
+    var reportForm = event.target;
+    if (!(reportForm instanceof HTMLFormElement) || !reportForm.closest("#problem-dialog")) return;
+    if (!window.fetch || !window.FormData) return; // plain post still works
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    var dialog = document.getElementById("problem-dialog");
+    var send = reportForm.querySelector("button:not([type='button'])");
+    var note = reportForm.querySelector("[data-report-status]");
+    if (!note) {
+      note = document.createElement("p");
+      note.setAttribute("data-report-status", "");
+      note.setAttribute("role", "status");
+      note.style.cssText = "margin:0; font-size:13px;";
+      reportForm.insertBefore(note, send.parentNode);
+    }
+    send.disabled = true;
+    note.textContent = "Saving…";
+    fetch("/problems", { method: "POST", body: new FormData(reportForm), headers: { Accept: "application/json" }, credentials: "same-origin" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (saved) {
+        note.textContent = "Saved to the Fix list as #" + saved.id + ". Nothing on this page was changed.";
+        reportForm.querySelector("textarea").value = "";
+        setTimeout(function () { dialog.close(); note.textContent = ""; }, 1800);
+      })
+      .catch(function () { note.textContent = "Couldn't save it. Your text is still here; try again."; })
+      .then(function () { send.disabled = false; });
+  }, true);
 
   // ── Year / make / model picker ───────────────────────────────────────────
   var MAKES = ["Acura", "Audi", "BMW", "Buick", "Cadillac", "Chevrolet", "Chrysler", "Dodge", "Fiat", "Ford",
@@ -220,5 +230,18 @@
     maybeCollapse();
   }
 
-  document.querySelectorAll("[data-vehicle-picker]").forEach(setupPicker);
+  // Every page, including ones loaded in place, sets up its own pickers once.
+  function setupAll(root) {
+    var scope = root && root.querySelectorAll ? root : document;
+    var found = [];
+    if (scope.matches && scope.matches("[data-vehicle-picker]")) found.push(scope);
+    scope.querySelectorAll("[data-vehicle-picker]").forEach(function (el) { found.push(el); });
+    found.forEach(function (el) {
+      if (el.__pickerReady) return;
+      el.__pickerReady = true;
+      setupPicker(el);
+    });
+  }
+  if (window.htmx && window.htmx.onLoad) window.htmx.onLoad(setupAll);
+  else setupAll(document);
 })();

@@ -408,7 +408,7 @@
     var tf = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Phoenix', hour: 'numeric', minute: '2-digit' });
     var df = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Phoenix', weekday: 'long', month: 'long', day: 'numeric' });
     function tick() { var n = new Date(); t.textContent = tf.format(n); d.textContent = df.format(n); }
-    tick(); setInterval(tick, 15000);
+    tick(); (window.appInterval || setInterval)(tick, 15000);
   })();
   // One-tap next steps ask once before they change anything (handled for every page in imperial-ui.js).
 </script>

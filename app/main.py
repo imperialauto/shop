@@ -198,6 +198,8 @@ def read_only_exempt(request: Request) -> bool:
 
 
 PREVIEW_COOKIE = "imperial_preview"
+# The phone app's own files hold nothing private, and a phone fetches some of them without cookies.
+APP_SHELL_PUBLIC = ("/sw.js", "/offline", "/static/manifest.webmanifest")
 PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Private preview</title>'
                 '<body style="background:#2D0245;color:#fff;font-family:-apple-system,sans-serif;text-align:center;padding:64px 20px"><h1 style="font-size:22px">{title}</h1><p>{help}</p>{error}'
                 '<form method="post" action="/preview-access"><input type="hidden" name="next" value="{target}"><input name="code" type="password" aria-label="Access code" autocomplete="off" style="font-size:16px;padding:12px;width:260px;max-width:100%">'
@@ -209,9 +211,9 @@ async def preview_gate(request: Request):
     code = preview_code()
     # The outbound workstation authenticates with its dedicated X-Local-Node-Key;
     # it cannot complete the browser-only preview access-code challenge.
-    if (not code or request.url.path in ("/healthz", "/readyz")
+    if (not code or request.url.path in ("/healthz", "/readyz") + APP_SHELL_PUBLIC
             or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
-                                             "/webhooks/phone/"))):
+                                             "/webhooks/phone/", "/static/icons/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
@@ -237,6 +239,21 @@ async def preview_gate(request: Request):
             return response
         return HTMLResponse(PREVIEW_FORM.format(**page, error="<p>That code did not match.</p>"), status_code=403, headers={"X-Robots-Tag": "noindex, nofollow"})
     return HTMLResponse(PREVIEW_FORM.format(**page, error=""), headers={"X-Robots-Tag": "noindex, nofollow"})
+
+
+@app.middleware("http")
+async def app_shell_anchor_redirects(request: Request, call_next):
+    """A page loaded in place can't see where a redirect pointed inside the page (#parts, #line-items):
+    the browser drops that part. For those, tell the app shell where to go so it lands on the right spot."""
+    response = await call_next(request)
+    if request.headers.get("hx-boosted") == "true" and response.status_code in (301, 302, 303, 307, 308):
+        location = response.headers.get("location", "")
+        if "#" in location and location.startswith("/") and not location.startswith("//"):
+            go = Response(status_code=200, media_type="text/plain", headers={"X-App-Location": location})
+            for cookie in response.headers.getlist("set-cookie"):
+                go.headers.append("set-cookie", cookie)
+            return go
+    return response
 
 
 @app.middleware("http")
@@ -311,6 +328,24 @@ def not_found(request: Request, exc):
 def _legal_review_titles() -> list[str]:
     from app import security_controls
     return security_controls.pending_review_titles()
+
+
+_STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    """The phone app's service worker. Served from the root so it can look after every page."""
+    with open(os.path.join(_STATIC_DIR, "sw.js"), encoding="utf-8") as f:
+        body = f.read()
+    return Response(body, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/offline", response_class=HTMLResponse, include_in_schema=False)
+def offline_page(request: Request):
+    """What the phone app shows when there's no connection. No customer details on it."""
+    return templates.TemplateResponse("offline.html", {"request": request})
 
 
 @app.get("/healthz")

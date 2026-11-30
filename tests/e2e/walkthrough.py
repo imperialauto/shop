@@ -65,6 +65,26 @@ def flows(page, device):
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard")
 
+    def in_place():
+        # The app shell: a tap loads the next page in place (no full reload), the URL and title follow,
+        # and the Back button still works.
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(BASE + "/dashboard")
+        page.evaluate("window.__stayed = 1")
+        link = ".bottom-nav a[href='/ro/']" if device == "phone" else ".sidebar a.nav-item[href='/ro/']"
+        page.click(link)
+        page.wait_for_url("**/ro/")
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("window.__stayed") == 1, "the page reloaded instead of loading in place"
+        assert page.locator("#app-main[data-app-shell]").count() == 1
+        if device == "phone":
+            assert "active" in page.get_attribute(".bottom-nav a[href='/ro/']", "class")
+        page.go_back()
+        page.wait_for_url("**/dashboard")
+        page.wait_for_load_state("networkidle")
+        assert not errors, errors
+
     def master_tasks():
         title = "Synthetic SMS task for " + device + " " + ("long title " * 12).strip()
         captured = page.request.post(
@@ -574,7 +594,7 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
@@ -598,7 +618,12 @@ def flows(page, device):
         # Fix list #130: a report sent from a half-filled form must not wipe it.
         page.goto(BASE + "/customers/new")
         page.fill("input[name='first_name']", "Halfway")
-        page.click("#problem-fab")
+        if device == "phone":
+            # On a phone "Report a problem" lives in the menu, out of the way of the bottom bar.
+            page.click(".hamburger")
+            page.click(".sidebar [data-problem-open]")
+        else:
+            page.click("#problem-fab")
         page.fill("#problem-dialog textarea", "Walkthrough: report from the new customer form")
         page.click("#problem-dialog button:not([type='button'])")
         page.wait_for_selector("text=Saved to the Fix list as #")
