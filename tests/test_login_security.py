@@ -94,6 +94,34 @@ class LoginFlowTests(unittest.TestCase):
         self.assertEqual(self.client.post("/login/verify", data={"code": current_code(secret)}).headers["location"], "/dashboard")
         self.assertEqual(self.client.get("/settings").status_code, 200)
 
+    def test_code_sent_twice_still_takes_you_in(self):
+        # A phone that fills the code in by itself plus a tap on Verify sends it twice.
+        secret, _ = self.enroll()
+        self.login()
+        code = current_code(secret)
+        self.assertEqual(self.client.post("/login/verify", data={"code": code}).headers["location"], "/dashboard")
+        again = self.client.post("/login/verify", data={"code": code})
+        self.assertEqual(again.headers["location"], "/dashboard")
+        self.assertEqual(self.client.get("/settings").status_code, 200)
+
+    def test_signed_in_visitor_skips_the_sign_in_pages(self):
+        secret, _ = self.enroll()
+        self.assertEqual(self.client.get("/login").status_code, 200)
+        self.assertEqual(self.client.get("/login/verify").headers["location"], "/login")
+        self.login()
+        self.client.post("/login/verify", data={"code": current_code(secret)})
+        self.assertEqual(self.client.get("/login").headers["location"], "/dashboard")
+        self.assertEqual(self.client.get("/login/verify").headers["location"], "/dashboard")
+        self.client.get("/logout")
+        self.assertEqual(self.client.get("/login").status_code, 200)
+
+    def test_code_page_sends_the_code_once(self):
+        self.enroll()
+        self.login()
+        page = self.client.get("/login/verify").text
+        self.assertIn('id="verify-button"', page)
+        self.assertIn("button.disabled = true", page)
+
     def test_recovery_code_works_once(self):
         _, page = self.enroll()
         code = page.split("<pre", 1)[1].split(">", 1)[1].split()[0]
