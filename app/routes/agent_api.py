@@ -56,10 +56,12 @@ def agent(scope: str):
         if not agent_keys.enabled():
             raise HTTPException(503, "The assistant API is turned off.")
         throttle = "agent:" + client_key(request)
-        if limiter.locked(throttle):
-            raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
+        # A valid key always works. Claude's requests come from addresses many people share, so
+        # someone else's bad tries must not lock the shop's own key out. Only bad keys are slowed.
         key = agent_keys.find(db, _presented(authorization, x_agent_key))
         if key is None:
+            if limiter.locked(throttle):
+                raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
             limiter.record(throttle)
             raise HTTPException(401, "Missing, expired or revoked assistant key.")
         if scope not in key.scope_list:
@@ -525,6 +527,8 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
         raise HTTPException(409, "Picked up can text the customer a review request, so the office marks it on the dashboard.")
     if target not in AGENT_STATUSES:
         raise HTTPException(422, "Unknown status. Use one of: " + ", ".join(AGENT_STATUSES) + ".")
+    if target == "complete" and "jobs:close" not in key.scope_list:
+        raise HTTPException(403, f"This key is not allowed to {agent_keys.SCOPES['jobs:close'].lower()}.")
     ro = db.get(RepairOrder, ro_id)
     if ro is None:
         raise HTTPException(404, "Job not found.")
@@ -634,7 +638,7 @@ class CloseOutIn(BaseModel):
 
 @router.post("/jobs/{ro_id}/close-out")
 def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
-              key: AgentKey = Depends(agent("estimates:write"))):
+              key: AgentKey = Depends(agent("jobs:close"))):
     """Owner's close-out: record the in-person approval, mark the work done, and move the job to
     Complete or Picked up in one step. No text goes to the customer (no pickup text, no review
     request), and no invoice is made. Use only when the owner says the job is done."""
@@ -669,7 +673,7 @@ class LineApprovalIn(BaseModel):
 
 @router.post("/jobs/{ro_id}/lines/approval")
 def set_line_approval(ro_id: int, payload: LineApprovalIn, db: Session = Depends(get_db),
-                      key: AgentKey = Depends(agent("estimates:write"))):
+                      key: AgentKey = Depends(agent("jobs:close"))):
     """Record the customer's answer on estimate lines, on the owner's word: approved, declined, or back
     to waiting. Same limits as the job page: not on a finished, picked-up or closed job, not while it
     has an invoice, and not on discount lines or lines marked done. Logged on the job as done by the
@@ -751,7 +755,7 @@ def estimate_pdf_file(ro_id: int, db: Session = Depends(get_db), key: AgentKey =
 
 @router.post("/jobs/{ro_id}/deposits")
 def record_deposit(ro_id: int, payload: DepositIn, db: Session = Depends(get_db),
-                   key: AgentKey = Depends(agent("estimates:write"))):
+                   key: AgentKey = Depends(agent("payments:write"))):
     """Record a deposit the customer already paid on a job. It moves onto the invoice when the invoice is made.
     Nothing is sent to anyone."""
     from app import job_deposits

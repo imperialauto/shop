@@ -461,8 +461,12 @@ class PublicBooking(unittest.TestCase):
             order = db.query(RepairOrder).one()
             ref, token = f'WEB-{order.id}', order.public_token
         found = self.client.post('/site/status', data={'reference': ref, 'phone': '602-555-0177'}, follow_redirects=False)
-        self.assertEqual(found.headers['location'], f'/status/{token}')
-        self.assertEqual(self.client.get(found.headers['location']).status_code, 200)
+        # The lookup opens a view-only page; the private approval link stays in the customer's texts.
+        self.assertEqual(found.headers['location'], '/site/status/view')
+        view = self.client.get(found.headers['location'], follow_redirects=False)
+        self.assertEqual(view.status_code, 200)
+        self.assertIn(ref, view.text)
+        self.assertNotIn(token, view.text)
         self.assertEqual(self.client.post('/site/status', data={'reference': ref, 'phone': '602-555-0100'}).status_code, 404)
 
     def test_service_without_a_final_price_cannot_be_booked(self):
