@@ -193,7 +193,7 @@
         <p class="h-empty">The queue is not set up on this database yet.</p>
         {% else %}
         {% if read_only %}<p class="h-warn" style="margin-bottom:8px;">The system is read-only. Decisions won't save.</p>{% endif %}
-        {# Re-read every ~25 s (static/reply-desk.js): new texts and fresh drafts show without a reload. #}
+        {# Re-read at once when the live pulse sees a change, else every ~60 s (static/reply-desk.js): new texts and fresh drafts show without a reload. #}
         <div class="h-queue" data-queue-refresh="/dispatch/queue-rows?layout=home&limit=5&back=%2Fdashboard">
           {% include "_dispatch_rows_home.html" %}
         </div>
