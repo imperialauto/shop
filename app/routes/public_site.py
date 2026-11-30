@@ -37,7 +37,7 @@ from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
 from app.public_site import (visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, deposit_due, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
 from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
@@ -621,12 +621,14 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     if service and service.tiers and not service.tier(vehicle_class):
         vehicle_class = ""
     total = total_price(service, zone, vehicle_class, axles) if service else None
+    deposit = deposit_due(total, mobile_rules().deposit_percent) if zone else None
     return render(request, "site/book.html", status_code=status_code, form_page=True, active="book",
                   services=bookable_services(), requestable=requestable_services(), vehicle_class=vehicle_class, axles=axles,
                   service=service, days=booking_times(db, service, zone) if ready else {},
                   where=where, zip_code=zip_code, zone=zone, total=total, ready=ready,
                   unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
-                  found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
+                  found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40),
+                  deposit=deposit, deposit_percent=mobile_rules().deposit_percent)
 
 
 @router.get("/book", response_class=HTMLResponse)
@@ -703,6 +705,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         offer_line = launch_offer.claim(db, person["phone"])
         label = phoenix_label(starts_at)
         total = total_price(service, zone, vehicle_class, axles)
+        deposit = deposit_due(total, mobile_rules().deposit_percent) if zone else None
         package = ""
         if service.tiers:
             package = (f"Package: {VEHICLE_CLASSES[vehicle_class]}, {axles} axle{'s' if axles == 2 else ''}. "
@@ -715,6 +718,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             f"Customer notes: {notes}" if notes else "",
             f"Found us: {source}." if source else "",
             f"Referred by: {referrer}." if referrer else "",
+            f"Deposit due when the visit is confirmed: ${deposit:,.2f} ({mobile_rules().deposit_percent}%). Not collected online." if deposit else "",
             f"Mileage given: {vehicle_details['mileage']:,}" if vehicle_details["mileage"] else "",
             referral_note,
             offer_line,
@@ -757,7 +761,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",
                                        "fee": (zone.fee or 0) if zone else 0, "token": order.public_token,
-                                       "texted": texted, "pending": pending, "offer": launch_offer.config()["percent"] if offer_line else 0}
+                                       "texted": texted, "pending": pending, "deposit": deposit or 0, "offer": launch_offer.config()["percent"] if offer_line else 0}
     if offer_line:
         launch_offer.forget()
     remember_submission(request, resend, "booking", request.session["site_booking"])

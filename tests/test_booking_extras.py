@@ -1,7 +1,9 @@
 """Booking extras: a free service reads Free and the "how did you find us" answers. No database."""
+import json
 import unittest
+from unittest.mock import patch
 
-from app import public_site
+from app import business_settings, public_site
 
 
 class BookingExtras(unittest.TestCase):
@@ -25,6 +27,19 @@ class BookingExtras(unittest.TestCase):
         self.assertEqual(public_site.referred_by("<b>602-555-0101</b>"), "b 602-555-0101 /b")
         self.assertEqual(len(public_site.referred_by("x" * 200)), 80)
         self.assertEqual(public_site.referred_by(None), "")
+
+    def test_no_deposit_unless_the_owner_sets_one(self):
+        with patch.object(business_settings, "raw", return_value=None):
+            self.assertEqual(public_site.mobile_rules().deposit_percent, 0)
+        self.assertIsNone(public_site.deposit_due(150, 0))
+        self.assertIsNone(public_site.deposit_due(None, 50))
+        self.assertEqual(public_site.deposit_due(150, 50), 75.0)
+        self.assertEqual(public_site.deposit_due(37.5, 50), 18.75)
+
+    def test_deposit_percent_must_be_0_to_100(self):
+        for raw, expected in (({"deposit_percent": 50}, 50), ({"deposit_percent": 150}, 0), ({"deposit_percent": -1}, 0)):
+            with patch.object(business_settings, "raw", side_effect=lambda key, r=raw: json.dumps(r) if key == "mobile_booking_rules" else None):
+                self.assertEqual(public_site.mobile_rules().deposit_percent, expected, raw)
 
     def test_battery_mobile_price_only_while_the_shop_visit_is_free(self):
         service = public_site.BookableService("battery-charging", "Battery", "", 30)

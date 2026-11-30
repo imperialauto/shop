@@ -375,6 +375,19 @@ class PublicBooking(unittest.TestCase):
         self.assertIn('Free at the shop, $37.50 at your location', shop)
         self.assertIn('at your location: $37.50. Mobile service fee: $5.00. Total: $42.50.', mobile)
 
+    def test_mobile_deposit_shows_only_when_set_and_is_never_charged(self):
+        slot_id = self.slot(weekday_at(12))
+        self.assertNotIn('deposit', self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text)
+        with patch.dict(os.environ, {'PUBLIC_MOBILE_RULES': '{"deposit_percent": 50}'}):
+            business_settings.clear_cache()
+            page = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+            self.assertIn('A 50% deposit ($22.50) is due when we confirm your visit. Nothing is charged online.', page)
+            self.assertEqual(self.client.post('/site/book', data=self.mobile_form(slot_id), follow_redirects=False).status_code, 303)
+            self.assertIn('A $22.50 deposit is due when we confirm.', self.client.get('/site/book/received').text)
+        business_settings.clear_cache()
+        with SessionLocal() as db:
+            self.assertIn('Deposit due when the visit is confirmed: $22.50 (50%). Not collected online.', db.query(RepairOrder).one().concern)
+
     def test_dashboard_jobs_block_online_times(self):
         start = weekday_at(11)
         inside = self.slot(start + timedelta(minutes=30))

@@ -372,6 +372,7 @@ class MobileRules:
     daily_limit: int = 2      # online mobile visits a day (every mobile visit on the calendar counts)
     last_start: dt_time = dt_time(15, 0)
     needs_approval: bool = True  # online mobile bookings wait for the owner's Confirm
+    deposit_percent: int = 0  # off: no deposit is shown until the owner sets one; never charged online
 
 
 # "How did you find us?" on online bookings, so the owner can see which ads and listings bring work in.
@@ -392,6 +393,13 @@ def referred_by(value) -> str:
     return text[:80].strip()
 
 
+def deposit_due(total, percent: int):
+    """Deposit for a mobile visit, rounded to the cent, or None when there is no deposit."""
+    if not percent or total is None or total <= 0:
+        return None
+    return round(float(total) * percent / 100, 2)
+
+
 def mobile_rules() -> MobileRules:
     """PUBLIC_MOBILE_RULES: {"admin_minutes": 30, "daily_limit": 2, "last_start": "15:00", "needs_approval": true}.
     Missing or bad values fall back to these defaults, never to looser ones."""
@@ -408,6 +416,8 @@ def mobile_rules() -> MobileRules:
             rules["admin_minutes"] = int(data.get("admin_minutes", default.admin_minutes))
         if 0 <= int(data.get("daily_limit", default.daily_limit)) <= 10:
             rules["daily_limit"] = int(data.get("daily_limit", default.daily_limit))
+        if 0 <= int(data.get("deposit_percent", 0)) <= 100:
+            rules["deposit_percent"] = int(data.get("deposit_percent", 0))
     except (TypeError, ValueError):
         pass
     try:
