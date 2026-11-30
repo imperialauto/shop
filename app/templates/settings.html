@@ -205,7 +205,7 @@
       <div>
         <label class="form-label">It may</label>
         {% for scope, label in agent_scopes.items() %}
-        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}" checked /> {{ label }}</label>
+        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope not in agent_scopes_off %} checked{% endif %} /> {{ label }}</label>
         {% endfor %}
       </div>
       <div>
