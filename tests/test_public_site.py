@@ -60,6 +60,21 @@ class InputRules(unittest.TestCase):
             self.assertIn("ac-check", [s.slug for s in public_site.requestable_services()])
             self.assertNotIn("diagnostic", [s.slug for s in public_site.requestable_services()])
 
+    def test_diesel_visit_pays_the_diesel_service_call(self):
+        zone = public_site.MobileZone(75.0, 20)
+        diesel = public_site.diesel_zone(zone, True)
+        self.assertEqual((diesel.fee, diesel.travel_minutes), (175.0, 20))
+        self.assertIs(public_site.diesel_zone(zone, False), zone)
+        self.assertIsNone(public_site.diesel_zone(None, True))  # an unserved ZIP stays unserved
+        service = public_site.BookableService("visit", "Visit", "A visit.", 30, price=40.0, mobile=True)
+        self.assertEqual(public_routes.total_price(service, diesel), 215.0)
+        self.assertEqual(public_routes.total_price(service, zone), 115.0)
+
+    def test_terms_ask_a_deposit_on_every_job(self):
+        from app.security_controls import DEFAULT_TERMS
+        self.assertIn("Every job needs a 50% deposit", DEFAULT_TERMS)
+        self.assertNotIn("Jobs over $1,000", DEFAULT_TERMS)
+
     def test_auto_times_setting(self):
         from app import business_settings
         cases = [('{"resources": ["bay-1"], "step_minutes": 30}', {"resources": ["bay-1"], "step_minutes": 30}),
