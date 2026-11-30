@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 from app.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy.orm import Session
@@ -49,8 +49,13 @@ SESSION_DAYS = REMEMBER_DAYS
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400 * SESSION_DAYS, same_site="lax",
                    https_only=bool(os.getenv("RAILWAY_ENVIRONMENT")))
 
-# Static files
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
+# Compress HTML/CSS/JS. Starlette leaves text/event-stream (live updates) and images alone.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# Static files: a week in the browser for ?v= links, revalidated otherwise (app/static_assets.py)
+from app.static_assets import CachedStaticFiles  # noqa: E402
+
+app.mount("/static", CachedStaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 
 # Templates
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))

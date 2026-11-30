@@ -309,7 +309,7 @@ def page_rows() -> list[dict]:
 # ── Browser headers ──────────────────────────────────────────────────────────
 CSP = "; ".join((
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com",
+    "script-src 'self' 'unsafe-inline' https://unpkg.com",  # Tailwind and htmx are served from /static now
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https:",
