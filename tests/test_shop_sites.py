@@ -137,10 +137,12 @@ class ShopSiteTests(unittest.TestCase):
         with self.env(INSTANT_QUOTES_ENABLED="true"), tenancy.use_shop(2):
             self.assertFalse(launch_offer.config()["on"])
             self.assertEqual(instant_quote.jobs(), [])
+            self.assertEqual(instant_quote.starting_book(), [])  # "Back to defaults" never fills in Imperial's prices
             self.assertEqual(canned_jobs.packages(), [])
             self.assertEqual(public_routes.calendar_busy(__import__("datetime").datetime.now()), [])
         with self.env(INSTANT_QUOTES_ENABLED="true"), tenancy.use_shop(1):
             self.assertTrue(instant_quote.jobs())
+            self.assertTrue(instant_quote.starting_book())
             self.assertTrue(canned_jobs.packages())
 
     def test_instant_price_uses_the_shops_own_rate_and_tax(self):
