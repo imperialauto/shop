@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from app.database import get_db
 from app.auth import get_current_user
 from app.config import GROQ_API_KEY
+from app import usage_meter
 
 router = APIRouter()
 
@@ -77,13 +78,13 @@ Rules:
 
 @router.get("/", response_class=HTMLResponse)
 async def estimate_gen_page(request: Request, db: Session = Depends(get_db)):
+    """Estimates are the jobs waiting on the customer's approval. The old AI estimate
+    guesser is gone; its page sends you there."""
     try:
-        user = get_current_user(request, db)
+        get_current_user(request, db)
     except HTTPException:
         return RedirectResponse("/login", status_code=302)
-    return templates.TemplateResponse(
-        "estimates/generate.html", {"request": request, "user": user}
-    )
+    return RedirectResponse("/ro/?status=waiting_approval", status_code=302)
 
 
 @router.post("/generate", response_class=HTMLResponse)
@@ -126,6 +127,7 @@ async def generate_from_input(
     else:
         model = text_model()
     try:
+        usage_meter.record_soon("ai_calls")  # Costs page: counts paid AI calls; never raises
         response = await client.chat.completions.create(
             model=model,
             max_tokens=900,
