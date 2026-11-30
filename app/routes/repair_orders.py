@@ -187,6 +187,11 @@ def create_ro(
     return RedirectResponse(f"/ro/{ro.id}", status_code=302)
 
 
+def _mobile_visits():
+    from app import mobile_visits
+    return mobile_visits
+
+
 @router.get("/{ro_id}", response_class=HTMLResponse)
 def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -221,6 +226,10 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "part_pics": part_pics,
         "sourced_pics": part_images.for_parts(sourced_parts, ro, part_pics),
         "texts": job_texts.for_job(db, ro),
+        "mobile_visit": _mobile_visits().state(db, ro),
+        "mobile_texts": {step: _mobile_visits().default_text(ro, step) for step in _mobile_visits().STEPS},
+        "mobile_buttons": _mobile_visits().BUTTONS,
+        "can_compose": user.role in ("owner", "admin", "office"),
         "next_step": next_action.for_job(db, ro, user.role),
         "tag_list": tags.names_for(db, "job", [ro.id]).get(ro.id, []), "tag_known": tags.known(db),
         "customer_tag_list": tags.names_for(db, "customer", [ro.customer_id]).get(ro.customer_id, []),

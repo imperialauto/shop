@@ -1,0 +1,9 @@
+{# Shared "Draft reply" / "Clean up" buttons for any customer text box.
+   Use inside an element marked data-text-compose that holds a textarea marked data-reply-box:
+     {% with draft_url="/dispatch/customer/5/draft", clean_url="/dispatch/customer/5/clean-up" %}{% include "_draft_buttons.html" %}{% endwith %}
+   Both only fill the box (static/reply-desk.js); nothing sends until Send. #}
+<div class="draft-buttons" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+  {% if draft_url %}<button type="button" class="{{ draft_button_class or 'btn-secondary' }}" data-ai-draft="{{ draft_url }}">Draft reply</button>{% endif %}
+  {% if clean_url %}<button type="button" class="{{ draft_button_class or 'btn-secondary' }}" data-clean-box="{{ clean_url }}">Clean up</button>{% endif %}
+  <span role="status" data-compose-status style="font-size:12px;" class="text-stone-500"></span>
+</div>

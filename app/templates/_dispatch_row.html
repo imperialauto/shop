@@ -39,7 +39,7 @@
           <details class="more-menu">
             <summary class="btn-secondary">More</summary>
             <div class="more-menu-list">
-              <a href="tel:{{ item.customer_phone }}">Call</a>
+              <a {{ call_attrs(item.customer_phone) }}>Call</a>
               {% if item.customer_id %}<a href="/customers/{{ item.customer_id }}#file">Customer file</a>{% endif %}
               {% if not row.open_ro %}<a href="{{ row.start_job }}">Start job</a>{% endif %}
               {% if row.reasons %}<span>Why you: {{ row.reasons|join(', ') }}</span>{% endif %}
@@ -52,7 +52,7 @@
       <p style="margin:0 0 8px;">{{ item.status|capitalize }}: {{ item.proposed_action }}</p>
       <div style="display:flex; flex-wrap:wrap; gap:8px;">
         {% if item.status == 'approved' %}<form method="post" action="/dispatch/{{ item.id }}/close"><button class="btn-secondary">Close</button></form>{% endif %}
-        <a class="btn-secondary" href="tel:{{ item.customer_phone }}">Call</a>
+        <a class="btn-secondary" {{ call_attrs(item.customer_phone) }}>Call</a>
       </div>
       {% endif %}
     </div>

@@ -28,7 +28,7 @@
     {% if item.note %}<p class="text-sm text-stone-400">{{ item.note }}</p>{% endif %}
   </div>
   <div class="md-actions">
-    {% if item.phone %}<a class="btn-secondary" href="tel:{{ item.phone }}">Call</a>{% endif %}
+    {% if item.phone %}<a class="btn-secondary" {{ call_attrs(item.phone) }}>Call</a>{% endif %}
     {% if item.customer_id %}<a class="btn-secondary" href="/customers/{{ item.customer_id }}#file">Contact history</a>{% endif %}
     {% if not read_only %}
     <form method="post" action="/dashboard/tasks/{{ item.id }}" class="md-actions">

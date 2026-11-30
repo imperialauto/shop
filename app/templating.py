@@ -28,6 +28,8 @@ class Jinja2Templates(_Base):
         from app import discounts
         self.env.filters["money"] = discounts.money  # -$75.00 for a discount, never $-75.00
         self.env.globals["car_here"] = _car_here
+        from app import quo_calls
+        self.env.globals["call_attrs"] = quo_calls.call_attrs  # Call buttons ring out from the shop line in Quo
         from app import mail_model
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell

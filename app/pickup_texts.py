@@ -54,6 +54,9 @@ def queue(db: Session, ro: RepairOrder, fetch=None) -> DispatchItem | None:
     """Queues the pickup text once per job. Returns the item, or None when nothing should go."""
     if not enabled():
         return None
+    from app import mobile_visits
+    if mobile_visits.state(db, ro)["mobile"]:
+        return None  # done at the customer's place: the Done tap on the job page offers its own text
     phone = approval_links.mobile(ro.customer.phone if ro.customer else None)
     if phone is None or phone == approval_links.mobile(OWNER_PHONE):
         return None

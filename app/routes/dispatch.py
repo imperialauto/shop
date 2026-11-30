@@ -1436,14 +1436,31 @@ def compose(
     nothing newer (text or call) arrived after the message the owner was looking at. If an item
     for this customer is waiting on a reply, this reply answers it.
     """
-    from uuid import uuid4
-
     user = get_current_user(request, db)
     if user.role not in COMPOSE_ROLES:
         raise HTTPException(403, "Your login can't text customers.")
     if not reply_text.strip():
         raise HTTPException(422, "Write a message first.")
     text = snap_offer.add(reply_text.strip(), snap_offer.checked(offer_snap))[:1500]
+    if queue_owner_text(db, user, phone, text, newest_message_id):
+        _commit_send(db)
+    return RedirectResponse(back_to(next_page), status_code=303)
+
+
+def queue_owner_text(db: Session, user, phone: str, text: str, newest_message_id: str,
+                     answers_open: bool = True, summary: str = "Message written by the shop") -> bool:
+    """Queues one text the owner wrote, on the same path as an approved dashboard reply.
+
+    The messaging service sends it only if nothing newer (text or call) arrived after newest_message_id.
+    Returns False when the same text from the same thread state was already queued. Raises HTTPException
+    with a plain reason when it can't go. The caller commits (with _commit_send). With answers_open, a
+    customer text waiting on a reply counts as answered by this one; a status update (On the way) passes
+    False so the customer's question stays open."""
+    from uuid import uuid4
+
+    text = (text or "").strip()[:1500]
+    if not text:
+        raise HTTPException(422, "Write a message first.")
     if is_paused(db):
         raise HTTPException(409, "Texting is stopped. Resume it before sending.")
     tail = "".join(c for c in _normalize_phone(phone) if c.isdigit())[-10:]
@@ -1457,21 +1474,22 @@ def compose(
     fingerprint = json.dumps([number, newest_message_id, text], ensure_ascii=False)
     dedupe_key = f"compose:{sha256(fingerprint.encode()).hexdigest()}"
     if db.query(DispatchOutbound.id).filter_by(dedupe_key=dedupe_key).first():
-        return RedirectResponse(back_to(next_page), status_code=303)
+        return False
     recent = [row for row in db.query(DispatchItem).order_by(DispatchItem.updated_at.desc()).limit(500)
               if "".join(c for c in (row.customer_phone or "") if c.isdigit())[-10:] == tail]
     if any(website_alerts.is_website(row) and row.status in OPEN_STATUSES for row in recent):
         raise HTTPException(409, "Website requests must be contacted manually.")
     now = datetime.now().astimezone()
-    item = open_item = next((row for row in recent if row.status in OPEN_STATUSES), None)
+    item = open_item = next((row for row in recent if row.status in OPEN_STATUSES), None) if answers_open else None
     if item is None:
         customer = _find_customer_by_phone(db, number)
         item = DispatchItem(
             quo_conversation_id=(recent[0].quo_conversation_id if recent else f"manual:{tail}"),
             customer_phone=number, customer_id=customer.id if customer else None,
             vehicle_text=recent[0].vehicle_text if recent else None, category="general",
-            summary="Message written by the shop", proposed_action="Sent from Imperial",
+            summary=summary, proposed_action="Sent from Imperial",
             last_message_id=f"compose:{uuid4().hex}", created_at=now,
+            status="approved",  # never open, so it can sit beside a customer question that is still waiting
         )
         db.add(item)
         db.flush()
@@ -1484,8 +1502,7 @@ def compose(
                             item_id=item.id, status="queued"))
     if PROMISE.search(text):
         audit(db, item.id, "system", "follow_up_due", (now + PROMISE_AFTER).isoformat())
-    _commit_send(db)
-    return RedirectResponse(back_to(next_page), status_code=303)
+    return True
 
 
 @router.post("/{item_id}/close")
@@ -1849,6 +1866,54 @@ def clean_up_reply(item_id: int, request: Request, rough: str = Form(default="")
     result = reply_drafts.clean_up(rough, context)
     db.rollback()  # read-only: make sure nothing from building the context is written
     return {"text": result.text, "source": result.source}
+
+
+@router.post("/customer/{customer_id}/draft")
+def customer_draft(customer_id: int, request: Request, db: Session = Depends(get_db)):
+    """Draft reply for the customer file's text box, written from the conversation and the open job.
+    Fills the box only: it goes out when the owner taps Send."""
+    user = get_current_user(request, db)
+    if user.role not in COMPOSE_ROLES:
+        raise HTTPException(403, "Your login can't text customers.")
+    if db.get(Customer, customer_id) is None:
+        raise HTTPException(404, "Customer not found.")
+    item = (db.query(DispatchItem).filter(DispatchItem.customer_id == customer_id,
+                                          DispatchItem.status.in_(OPEN_STATUSES))
+            .order_by(DispatchItem.updated_at.desc()).first())
+    context = reply_context.build(db, customer_id, item)
+    result = reply_drafts.ai_draft(context)
+    db.rollback()  # read-only
+    return {"text": result.text, "source": result.source, "needsInfo": result.needs_info}
+
+
+@router.post("/customer/{customer_id}/clean-up")
+def customer_clean_up(customer_id: int, request: Request, rough: str = Form(default=""), db: Session = Depends(get_db)):
+    """Clean up what the owner typed in the customer file's text box. Sends nothing."""
+    user = get_current_user(request, db)
+    if user.role not in COMPOSE_ROLES:
+        raise HTTPException(403, "Your login can't text customers.")
+    if db.get(Customer, customer_id) is None:
+        raise HTTPException(404, "Customer not found.")
+    rough = rough.strip()[:1500]
+    if not rough:
+        raise HTTPException(422, "Type what you want to say first, rough is fine.")
+    result = reply_drafts.clean_up(rough, reply_context.build(db, customer_id, None))
+    db.rollback()
+    return {"text": result.text, "source": result.source}
+
+
+@router.post("/{item_id}/ai-draft")
+def item_ai_draft(item_id: int, request: Request, db: Session = Depends(get_db)):
+    """Draft reply for a task card's text box, from the conversation and the job. Sends nothing."""
+    user = get_current_user(request, db)
+    if user.role not in COMPOSE_ROLES:
+        raise HTTPException(403, "Your login can't text customers.")
+    item = db.get(DispatchItem, item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found.")
+    result = reply_drafts.ai_draft(reply_context.build(db, item.customer_id, item))
+    db.rollback()
+    return {"text": result.text, "source": result.source, "needsInfo": result.needs_info}
 
 
 @router.get("/{item_id}/draft")

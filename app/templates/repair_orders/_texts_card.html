@@ -19,7 +19,7 @@
   <div class="flex items-center justify-between mb-3 gap-2 flex-wrap">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide">Texts with {{ texts.name }}</h3>
     <span class="text-xs text-stone-500">{% if texts.total %}{{ texts.total }} total{% if texts.this_job %} · {{ texts.this_job }} on this job{% endif %}{% endif %}
-      {% if ro.customer.phone %}{% if texts.total %} · {% endif %}<a href="tel:{{ ro.customer.phone }}" class="text-gold-400 hover:underline">{{ ro.customer.phone }}</a>{% endif %}</span>
+      {% if ro.customer.phone %}{% if texts.total %} · {% endif %}<a {{ call_attrs(ro.customer.phone) }} class="text-gold-400 hover:underline">{{ ro.customer.phone }}</a>{% endif %}</span>
   </div>
   {% if texts.total %}
   <div class="max-h-96 overflow-y-auto pr-1" id="texts-thread">

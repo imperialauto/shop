@@ -162,6 +162,81 @@
     note.appendChild(load);
   }
 
+
+  // ── Draft reply and Clean up in any text box ([data-text-compose]) ────────
+  // Draft reply: writes a reply from the conversation and the job. Clean up: polishes what is in the box.
+  // Both only fill the box. Nothing goes out until the form's own Send button is tapped.
+  function composeFetch(button, url, body, busyWord, doneWord) {
+    var box = button.closest("[data-text-compose]");
+    var reply = box && box.querySelector("[data-reply-box]");
+    var status = box && box.querySelector("[data-compose-status]");
+    if (!reply || !window.fetch || !window.FormData) return;
+    button.disabled = true;
+    if (status) status.textContent = busyWord;
+    fetch(url, { method: "POST", body: body, credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) throw new Error(data.detail || "");
+          return data;
+        });
+      })
+      .then(function (data) {
+        if (data.text) { reply.value = data.text; reply.focus(); }
+        var note = (data.needsInfo && data.needsInfo.length) ? " Check: " + data.needsInfo.join(", ") + "." : "";
+        if (status) status.textContent = doneWord + note + " Nothing has been sent.";
+      })
+      .catch(function (err) {
+        if (status) status.textContent = (err && err.message) ? err.message : "That didn't work. Your words are still in the box.";
+      })
+      .then(function () { button.disabled = false; });
+  }
+
+  document.addEventListener("click", function (event) {
+    var draft = event.target.closest("[data-ai-draft]");
+    if (draft) {
+      var reply = draft.closest("[data-text-compose]").querySelector("[data-reply-box]");
+      if (reply && reply.value.trim() && !window.confirm("Replace what's in the box with a new draft?")) return;
+      composeFetch(draft, draft.getAttribute("data-ai-draft"), new FormData(), "Writing a draft…",
+                   "Draft is in the box. Edit it, then tap Send.");
+      return;
+    }
+    var clean = event.target.closest("[data-clean-box]");
+    if (clean) {
+      var compose = clean.closest("[data-text-compose]");
+      var words = compose && compose.querySelector("[data-reply-box]");
+      var status = compose && compose.querySelector("[data-compose-status]");
+      if (!words || !words.value.trim()) { if (status) status.textContent = "Type what you want to say first, rough is fine."; return; }
+      var body = new FormData();
+      body.append("rough", words.value);
+      composeFetch(clean, clean.getAttribute("data-clean-box"), body, "Cleaning up…", "Cleaned up. Check it, then tap Send.");
+    }
+  });
+
+  // ── Mobile visit: minutes away fills the On the way text ─────────────────
+  document.addEventListener("input", function (event) {
+    var minutes = event.target.closest("[data-eta-minutes]");
+    if (!minutes) return;
+    var form = minutes.closest("form");
+    var box = form && form.querySelector("textarea[name=text]");
+    if (!box) return;
+    var n = parseInt(minutes.value, 10);
+    var base = box.value.replace(/ and should be there in about \d+ minutes/, "");
+    box.value = (n > 0 && n < 600) ? base.replace("I'm on my way to you now.", "I'm on my way to you now and should be there in about " + n + " minutes.") : base;
+  });
+
+  // ── Call buttons ring out from the shop line in Quo on a phone ────────────
+  // Quo's app link works on its iPhone and Android apps only, so a computer keeps the plain phone link.
+  var onPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "") ||
+                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  function quoCalls(root) {
+    if (!onPhone) return;
+    root.querySelectorAll("a[data-quo-call]").forEach(function (link) {
+      link.setAttribute("href", link.getAttribute("data-quo-call"));
+    });
+  }
+  quoCalls(document);
+  new MutationObserver(function () { quoCalls(document); }).observe(document.documentElement, { childList: true, subtree: true });
+
   setupMics(document);
   var containers = document.querySelectorAll("[data-queue-refresh]");
   if (containers.length && window.fetch) {
