@@ -52,6 +52,28 @@ class SuggestTests(unittest.TestCase):
         for item in battery:
             self.assertEqual(m.fields_for(item), m.BATTERY)
 
+    def test_semi_tires_and_pushrod_stroke(self):
+        self.assertEqual(m.suggest({"tread_steer_l": 4}), "now")      # steer tires: 4/32 is the floor
+        self.assertEqual(m.suggest({"tread_steer_l": 6}), "watch")
+        self.assertEqual(m.suggest({"tread_drive_l": 4, "tread_trailer_r": 8}), "watch")
+        self.assertEqual(m.suggest({"tread_trailer_r": 2}), "now")
+        self.assertIsNone(m.suggest({"stroke_drive_l": 1.9}))          # no limit, no verdict
+        self.assertEqual(m.suggest({"stroke_limit": 2.0, "stroke_drive_l": 2.0}), "now")
+        self.assertEqual(m.suggest({"stroke_limit": 2.0, "stroke_drive_l": 1.8}), "watch")
+        self.assertEqual(m.suggest({"stroke_limit": 2.5, "stroke_steer_r": 1.5}), "good")
+        semi = {"Steer, drive and trailer tires": m.SEMI_TIRES, "Brakes, chambers and slack adjusters": m.SEMI_BRAKES}
+        from app.inspection_checklists import DEFAULTS
+        items = next(row for row in DEFAULTS if row["key"] == "semi")["items"]
+        for area, fields in semi.items():
+            self.assertIn(area, items)
+            self.assertEqual(m.fields_for(area), fields)
+        got = m.parse("Brakes, chambers and slack adjusters", {"m_stroke_limit": "2", "m_stroke_drive_l": "1.75 in"})
+        self.assertEqual(got, {"stroke_limit": 2.0, "stroke_drive_l": 1.75})
+        lines = m.display("Brakes, chambers and slack adjusters", {"stroke_limit": 2.0, "stroke_drive_l": 2.1})
+        self.assertEqual(lines, [{"label": "Left drive brake stroke (longest)", "value": "2.1 in (limit 2 in)", "status": "now"}])
+        with self.assertRaises(ValueError):
+            m.parse("Brakes, chambers and slack adjusters", {"m_stroke_steer_l": "7"})
+
     def test_parse_rejects_bad_numbers(self):
         self.assertEqual(m.parse("Tires and tread", {"m_tread_lf": "6", "m_tread_rf": " ", "m_pad_lf": "4"}), {"tread_lf": 6})
         with self.assertRaises(ValueError):
