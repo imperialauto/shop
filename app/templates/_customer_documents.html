@@ -1,0 +1,21 @@
+{# Reports the shop shared with this customer (findings and options, inspection write-ups). PDFs only;
+   photos show in their own gallery. Every link goes through the customer's own token. #}
+{% if customer_docs %}
+<div class="card" id="shop-documents" style="border-left:4px solid #c9a227;">
+  <div style="font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:#3b1650; margin-bottom:8px;">Findings and options</div>
+  <p style="font-size:13px; color:#555; margin:0 0 10px;">Our write-up of what we found and your options. Open it here or save a copy.</p>
+  <ul style="list-style:none; margin:0; padding:0; display:grid; gap:10px;">
+    {% for f in customer_docs %}
+    <li style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between;">
+      <span style="font-size:14px; font-weight:600; color:#222; overflow-wrap:anywhere; min-width:0; flex:1 1 180px;">{{ f.filename | doc_title }}</span>
+      <span style="display:flex; gap:8px; flex:none;">
+        <a class="doc-open" href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener"
+           style="display:inline-block; min-height:44px; line-height:44px; padding:0 16px; border-radius:8px; background:#3b1650; color:#fff; font-weight:600; font-size:14px; text-decoration:none;">View</a>
+        <a class="doc-download" href="/status/{{ ro.public_token }}/files/{{ f.id }}?download=1"
+           style="display:inline-block; min-height:44px; line-height:44px; padding:0 16px; border-radius:8px; border:1px solid #3b1650; color:#3b1650; font-weight:600; font-size:14px; text-decoration:none;">Download</a>
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}

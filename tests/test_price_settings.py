@@ -149,6 +149,8 @@ class OwnerChangesKeyPermissions(_Setup):
         self.assertNotIn("<details", page.split("Assistant Access", 1)[1].split("New Key", 1)[0])
         self.assertIn(f'action="/settings/users/assistant-keys/{key_id}/scopes"', page)
         self.assertIn("Save changes", page)
+        # The boxes are the app's toggle switches; a fixed width squashed them and the knob covered the words.
+        self.assertNotRegex(page, r'name="scopes"[^>]*style="[^"]*width')
         r = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes",
                        data={"scopes": READER + ["settings:prices"]}, follow_redirects=False)
         self.assertEqual(r.headers["location"], f"/settings?agent_saved={key_id}#key-{key_id}")

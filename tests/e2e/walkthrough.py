@@ -257,6 +257,13 @@ def flows(page, device):
         page.goto(link.first.get_attribute("href") if link.first.get_attribute("href").startswith("http") else BASE + link.first.get_attribute("href"))
         assert page.locator("nav.status-navigation a[href='/site/']").count() == 1, "no home link from status"
         assert page.locator("nav.status-navigation a[href='/site/status']").count() == 1, "no other-status lookup link"
+        # The shared findings PDF has its own card with View and Download, big enough to tap.
+        assert "Sample Findings and Options" in page.inner_text("#shop-documents"), "shared report missing"
+        for button in ("a.doc-open", "a.doc-download"):
+            box = page.locator(f"#shop-documents {button}").first.bounding_box()
+            assert box and box["height"] >= 44 and box["width"] >= 44, f"{button} too small to tap: {box}"
+        opened = page.request.get(BASE + page.locator("#shop-documents a.doc-open").first.get_attribute("href"))
+        assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
 
     def wrong_password():
