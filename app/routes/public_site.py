@@ -259,7 +259,42 @@ async def status_find(request: Request, db: Session = Depends(get_db)):
     order = db.get(RepairOrder, int(digits)) if digits and len(digits) <= 9 else None
     if order is None or not order.public_token or not phone or phone_digits(order.customer.phone) != phone:
         return status_page(request, 404, "We could not match that reference and phone number.")
-    return RedirectResponse(f"/status/{order.public_token}", status_code=303)
+    # A job number and phone are easy to come by, so this gives a view-only page. Approving,
+    # signing and photos stay behind the private link the shop texts the customer.
+    request.session["site_status_view"] = {"ro": order.id, "at": int(time.time())}
+    return RedirectResponse("/site/status/view", status_code=303)
+
+
+STATUS_VIEW_SECONDS = 30 * 60
+
+
+@router.get("/status/view", response_class=HTMLResponse)
+def status_view(request: Request, db: Session = Depends(get_db)):
+    """View-only status after a reference + phone lookup. Never shows the private link."""
+    from app.main import PRIVATE_PAGE, _next_visit
+    from app.routes.live import phoenix_label
+    from app.security_controls import link_expired
+    seen = request.session.get("site_status_view")
+    seen = seen if isinstance(seen, dict) else {}
+    try:
+        ro_id, at = int(seen.get("ro")), int(seen.get("at"))
+    except (TypeError, ValueError):
+        return RedirectResponse("/site/status", status_code=303)
+    order = db.get(RepairOrder, ro_id) if time.time() - at <= STATUS_VIEW_SECONDS else None
+    if order is None or not order.public_token or link_expired(order):
+        request.session.pop("site_status_view", None)
+        return RedirectResponse("/site/status", status_code=303)
+    visit = _next_visit(db, order)
+    return templates.TemplateResponse("public_status.html", {
+        "request": request, "ro": order, "reference": f"WEB-{order.id}", "view_only": True,
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
+        "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
+    }, headers=PRIVATE_PAGE)
+
+
+def ro_evidence_inspection(db, ro_id):
+    from app.routes import ro_evidence
+    return ro_evidence.inspection_for(db, ro_id)
 
 
 LOST_REPLY = ("Thanks. If that matches a booking or request, someone from the shop will call or text you at that number "
