@@ -66,17 +66,23 @@ def person_name(first: str, last: str, company: str) -> tuple[str, str] | None:
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[A-Za-z]{2,}$")
 
 
-def _index(db: Session) -> dict:
+def _index(db: Session, only: set | None = None) -> dict:
+    """{last 10 digits: [customers]}: every customer with a phone, or only those that could match `only`."""
+    query = db.query(Customer).filter(Customer.phone.isnot(None))
+    if only is not None:
+        from sqlalchemy import false, or_
+        from app import phone_lookup
+        query = query.filter(or_(*(phone_lookup.phone_holds(p) for p in sorted(only))) if only else false())
     out = {}
-    for customer in db.query(Customer).filter(Customer.phone.isnot(None)).all():
+    for customer in query.all():
         out.setdefault(digits(customer.phone), []).append(customer)
     return out
 
 
 def apply(db: Session, contact: dict, index: dict | None = None) -> dict:
     """contact: {id, firstName, lastName, company, emails, phones}. Returns what changed."""
-    index = _index(db) if index is None else index
     phones = {digits(p) for p in contact.get("phones") or [] if len(digits(p)) == 10}
+    index = _index(db, phones) if index is None else index  # one contact: only customers its numbers could match
     customers = [c for p in phones for c in index.get(p, [])]
     if not phones:
         return {"updated": 0, "reason": "no_phone"}
