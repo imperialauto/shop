@@ -345,6 +345,9 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
             price = min(t[2] for t in tiers)
         kind = "starting"
     mobile = entry.get("mobile") is True and service.slug in MOBILE_OK_SERVICES
+    from app import shop_settings
+    if service.slug == "oil-change" and shop_settings.other_shop_id() is not None:  # $10.99 a quart is Imperial's price
+        service = replace(service, description=service.description.split(" Plus tax on parts.")[0] + " Plus tax on parts.")
     return replace(service, price=price, minutes=minutes, price_type=kind, mobile=mobile, tiers=tiers,
                    mobile_price=mobile_price if mobile and not tiers else None)
 

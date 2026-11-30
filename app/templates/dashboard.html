@@ -317,7 +317,7 @@
           <a href="/board/manage">Shop board phone page</a>
           <a href="/dashboard/inbox">Needs you (all)</a>
           <a href="/tags/">Tags</a>
-          <a href="/live/control">LIVE Control</a>
+          {% if not (other_shop is defined and other_shop(user)) %}<a href="/live/control">LIVE Control</a>{% endif %}
         </nav>
       </section>
 

@@ -609,6 +609,13 @@ def booking_unavailable_reason(db: Session) -> str:
     return ""
 
 
+def _class_words(vehicle_class: str) -> str:
+    """'sedan or compact', 'SUV or crossover': lower case mid-sentence, except a short form like SUV."""
+    label = VEHICLE_CLASSES[vehicle_class]
+    first, _, rest = label.partition(" ")
+    return (first if first.isupper() else first.lower()) + (" " + rest if rest else "")
+
+
 def booking_page(request: Request, db: Session, status_code: int = 200, error: str = "", values: dict | None = None):
     values = values or {}
     query = request.query_params
@@ -756,7 +763,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     shown = package_price(service, vehicle_class, axles, mobile=zone is not None)
     price_text = (f"${shown:,.2f}".removesuffix(".00") if zone and not service.tiers and shown is not None
                   else service.price_label) if not service.tiers else (
-        f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({VEHICLE_CLASSES[vehicle_class].lower()})".replace(".00", ""))
+        f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({_class_words(vehicle_class)})".replace(".00", ""))
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",
                                        "fee": (zone.fee or 0) if zone else 0, "token": order.public_token,

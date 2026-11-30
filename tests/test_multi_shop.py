@@ -131,6 +131,20 @@ class MultiShopTests(unittest.TestCase):
             self.assertEqual(owner.get("/changes").status_code, 200)
             self.assertIn('href="/changes"', owner.get("/dashboard").text)
 
+    def test_another_shop_never_texts_from_imperials_line_and_its_pos_carry_no_imperial_letters(self):
+        import asyncio
+        from app import po_numbers
+        from app.routes import webhooks
+        with self.on(), patch.object(webhooks, "OPENPHONE_API_KEY", "made-up-key"), \
+                patch.object(webhooks, "sending_allowed", return_value=True), \
+                patch.object(webhooks, "get_phone_number_id", side_effect=AssertionError("must not reach Quo")):
+            with tenancy.use_shop(2):
+                self.assertEqual(asyncio.run(webhooks.send_sms("6025550101", "hi")), {"error": "no line for this shop"})
+                self.assertEqual(po_numbers.for_job(21), "PO-0021")
+                self.assertEqual(po_numbers.find_in_text("Customer PO: PO-0021 Invoice 88"), [21])
+            self.assertEqual(po_numbers.for_job(21), "IAC-PO-0021")
+            self.assertEqual(po_numbers.find_in_text("PO-0021"), [])
+
     def test_new_records_belong_to_the_shop_that_made_them_even_with_the_same_phone(self):
         with self.on():
             owner = self.sign_in()
