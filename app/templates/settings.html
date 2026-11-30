@@ -19,10 +19,20 @@
     <strong>Packages</strong>
     <div class="text-sm text-stone-400">Oil change, brake jobs and diagnostic: the lines one tap adds to a job</div>
   </a>
+  <a href="/settings/inspection-checklists" class="card max-w-md" style="display:block; text-decoration:none;">
+    <strong>Inspection checklists</strong>
+    <div class="text-sm text-stone-400">Car, diesel, Sprinter, U-Haul and semi: the areas each job's inspection lists</div>
+  </a>
   <a href="/settings/security-privacy" class="card max-w-md" style="display:block; text-decoration:none;">
     <strong>Security &amp; Privacy</strong>
     <div class="text-sm text-stone-400">Every protection in one list: sign-in limits, form limits, browser protections, customer links, privacy notice, terms and what the website shows</div>
   </a>
+  {% if phone_times_on %}
+  <a href="/settings/phone-times" class="card max-w-md" style="display:block; text-decoration:none;">
+    <strong>Port-to-port phone times</strong>
+    <div class="text-sm text-stone-400">Your iPhone marks Left shop and Back at shop on mobile jobs and U-Haul trips, with no tap</div>
+  </a>
+  {% endif %}
   {% endif %}
   <a href="/settings/security" class="card max-w-md" style="display:block; text-decoration:none;">
     <strong>Two-step login</strong>
@@ -135,7 +145,7 @@
   {% if agent_api_on %}
   <div class="card" id="assistant-keys">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Assistant Access (Claude)</h3>
-    <p class="text-sm text-stone-400 mb-4">A key lets your assistant add customers, vehicles, estimate lines and tentative appointments when you ask. It cannot see finance, invoices or logins, and it never texts customers. Every change it makes is listed below. Revoke a key any time.</p>
+    <p class="text-sm text-stone-400 mb-4">A key lets your assistant add customers, vehicles, estimate lines and tentative appointments when you ask. Recording deposits, closing out jobs and changing your prices stay off until you tick them. It cannot see finance, invoices or logins, and it never texts customers on its own. Every change it makes is listed below. Revoke a key any time.</p>
 
     {% if agent_error %}
     <div class="bg-red-900 border border-red-700 text-red-200 text-sm rounded px-3 py-2 mb-4">{{ agent_error }}</div>
@@ -157,7 +167,20 @@
           <tr>
             <td>{{ k.name }}</td>
             <td style="font-family: monospace;">{{ k.key_prefix }}…</td>
-            <td class="text-sm">{{ k.scope_list|join(', ') }}</td>
+            <td class="text-sm">
+              {{ k.scope_list|join(', ') }}
+              {% if k.status == 'active' %}
+              <details class="mt-1">
+                <summary class="cursor-pointer text-stone-300">Change what it may do</summary>
+                <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes" class="mt-2">
+                  {% for scope, label in agent_scopes.items() %}
+                  <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope in k.scope_list %} checked{% endif %} /> {{ label }}</label>
+                  {% endfor %}
+                  <button type="submit" class="btn-primary mt-1">Save</button>
+                </form>
+              </details>
+              {% endif %}
+            </td>
             <td class="text-sm">{{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'Never' }}</td>
             <td class="text-sm">{{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</td>
             <td>
@@ -183,7 +206,7 @@
       <div>
         <label class="form-label">It may</label>
         {% for scope, label in agent_scopes.items() %}
-        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}" checked /> {{ label }}</label>
+        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope not in agent_scopes_off %} checked{% endif %} /> {{ label }}</label>
         {% endfor %}
       </div>
       <div>

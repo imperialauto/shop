@@ -118,7 +118,7 @@ legend { font-family: var(--serif); font-size: 1.25rem; font-weight: 700; color:
 .row { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 label { display: block; font-weight: 600; font-size: .95rem; margin-bottom: 6px; }
 .hint { display: block; font-weight: 400; font-size: .85rem; color: var(--muted); margin-top: 4px; }
-input[type=text], input[type=tel], input[type=email], input[type=number], select, textarea {
+input:not([type]), input[type=text], input[type=tel], input[type=email], input[type=number], select, textarea {
   width: 100%; font-size: 16px; padding: 12px; min-height: 48px; border: 1px solid var(--line); border-radius: 10px; background: #1A1420; color: var(--ink); font-family: var(--sans);
 }
 textarea { min-height: 120px; resize: vertical; }
@@ -190,3 +190,9 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(203,176,107,
 .price-row dt { font-size: .78rem; color: var(--muted); }
 .price-row dd { margin: 0; font-weight: 700; color: var(--gold-dark); font-size: 1.1rem; }
 @media (max-width: 560px) { .price-row dl { grid-template-columns: 1fr; } .price-row dl div { display: flex; justify-content: space-between; } }
+
+/* Hide the ZIP box when the customer picks the shop. */
+.choices:has(input[value=shop]:checked) ~ .zip-row { display: none; }
+.lead-in { font-size: 1.08rem; font-weight: 600; margin: 6px 0 14px; }
+.review blockquote { margin: 0 0 10px; font-size: 1rem; line-height: 1.5; }
+.review figcaption { color: var(--muted, #666); font-size: .9rem; }

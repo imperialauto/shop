@@ -43,7 +43,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLS
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app import agent_keys, board_agent, change_review, question_agent, shop_board, website_alerts
+from app import agent_keys, board_agent, change_review, question_agent, shop_board, suggestion_agent, website_alerts
 from app.auth import get_current_user
 from app.config import SECRET_KEY
 from app.database import get_db
@@ -215,7 +215,16 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
     problem = _check_request(params)
     if problem:
         return HTMLResponse(PAGE.format(body=f"<p>{html.escape(problem)}</p>"), status_code=400)
-    asked = [s for s in params["scope"].split() if s in agent_keys.SCOPES] or list(agent_keys.SCOPES)
+    asked = agent_keys.default_checked(params["scope"].split())
+    client = _client(params["client_id"]) or {}
+    who = html.escape(str(client.get("name") or "Claude")[:64])
+    current = [k for k in agent_keys.active_keys(db) if k.name == CONNECTOR_NAME]
+    replaces = (f'<p style="color:#fbbf24">Allowing this turns off the Claude connection you made on '
+                f'{html.escape(agent_keys._aware(current[0].created_at).strftime("%b %-d, %Y"))}. '
+                'That Claude stops working here until you connect it again.</p>') if current else ""
+    warning = (f'<p style="font-weight:600">Asked by: {who}</p>'
+               '<p style="color:#fbbf24">Only tap Allow if you just pressed Connect in your own Claude app. '
+               'If you got here from a link someone sent you, tap Deny.</p>' + replaces)
     hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">' for k, v in params.items())
     boxes = "".join(
         f'<label style="display:block;margin:10px 0"><input type="checkbox" name="scopes" value="{s}"'
@@ -224,10 +233,10 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
                    for d in agent_keys.EXPIRY_DAYS)
     body = (
         '<p style="color:#a1a1aa">Claude will get its own key for this dashboard. It can only do what you tick here. '
-        'It can never invoice, take payments, see finances, or change logins or settings. It texts customers only '
+        'It can never invoice, charge a card, see finances, or change logins or settings. Recording a deposit a customer already paid, closing out jobs and changing your prices stay off unless you tick them. It texts customers only '
         'if you tick the approval link box, and then only a job\'s approval link, from the shop line. '
         'Every change it makes is listed in Settings, where you can turn it off any time.</p>'
-        f'<form method="post" action="/connect/authorize">{hidden}{boxes}'
+        f'{warning}<form method="post" action="/connect/authorize">{hidden}{boxes}'
         f'<p>Key lasts <select name="days">{days}</select></p>'
         '<button name="decision" value="allow" style="min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#d4a853;border:0;border-radius:10px">Allow</button> '
         '<button name="decision" value="deny" style="min-height:48px;padding:0 20px;font-size:16px;background:#27272a;color:#e4e4e7;border:0;border-radius:10px">Deny</button>'
@@ -350,6 +359,10 @@ class _Empty(BaseModel):
     pass
 
 
+class _Prices(agent_api.PricesIn):
+    pass
+
+
 class _CustomerUpdate(agent_api.CustomerUpdate):
     customer_id: int = Field(gt=0)
 
@@ -464,7 +477,9 @@ TOOLS = {
                  agent_api.JobIn, lambda db, key, a: agent_api.open_job(a, db, key), False),
     "add_estimate_lines": ("estimates:write", "Add draft lines to an open job that has no invoice. For money off, send a line with "
                            "item_type discount and unit_price as the positive amount off (75 for $75 off); it shows as "
-                           "a discount on the approval page and invoice. Nothing is sent to the customer.", _Lines,
+                           "a discount on the approval page and invoice. A part line can carry image_url (a picture of the part) "
+                           "or part_link (the supplier product page), so the shop sees what it is adding and picking "
+                           "up; customers never see it. Nothing is sent to the customer.", _Lines,
                            lambda db, key, a: agent_api.add_lines(a.job_id, a.lines, db, key), False),
     "set_job_status": ("estimates:write", "Move a job (repair order) to another column on the job board: "
                        + ", ".join(agent_api.AGENT_STATUSES) + ". Same checks as the job page, so In Progress and "
@@ -489,7 +504,7 @@ TOOLS = {
                              "removed until they next answer. Totals come back recalculated and the removal is logged "
                              "on the job. Nothing is sent to anyone.", _LineRemove,
                              lambda db, key, a: agent_api.remove_line(a.job_id, a.line_id, db, key), False),
-    "set_line_approval": ("estimates:write", "Only when the owner says so: record the customer's answer on estimate "
+    "set_line_approval": ("jobs:close", "Only when the owner says so: record the customer's answer on estimate "
                           "lines: approved, declined, or waiting (back to waiting on them). source is how the customer "
                           "told the owner (in_person or phone). Same limits as the job page: not on a finished, picked-up "
                           "or closed job, not while it has an invoice, and not on discount lines or lines marked done. "
@@ -497,7 +512,7 @@ TOOLS = {
                           "assistant on the owner's word. Nothing is sent to anyone.", _LineApproval,
                           lambda db, key, a: agent_api.set_line_approval(a.job_id, agent_api.LineApprovalIn(
                               line_ids=a.line_ids, decision=a.decision, source=a.source, note=a.note), db, key), False),
-    "close_out_job": ("estimates:write", "Only when the owner says a job is done: record the customer's in-person "
+    "close_out_job": ("jobs:close", "Only when the owner says a job is done: record the customer's in-person "
                       "or phone approval of the listed lines, mark the work done, and move the job to Complete, or "
                       "Picked up when picked_up is true. Unlisted lines that were never agreed are marked not agreed "
                       "and not billed. No text goes to the customer (no pickup text, no review request) and no "
@@ -508,7 +523,7 @@ TOOLS = {
     "get_estimate_pdf": ("estimates:read", "A job's estimate as a printable PDF (recommended repair, optional add-ons, "
                          "parts-only tax, 50% deposit, terms), returned as a file, plus the dashboard link that opens "
                          "it for printing. Read only; nothing is sent to anyone.", _Job, _call_estimate_pdf, True),
-    "record_deposit": ("estimates:write", "Record a deposit a customer already paid on a job (amount, how they paid, "
+    "record_deposit": ("payments:write", "Record a deposit a customer already paid on a job (amount, how they paid, "
                        "the day it came in). It shows on the job page and moves onto the invoice when the invoice is "
                        "made. Refuses more than is left on the job, and the same amount, method and day twice without a "
                        "reference. Nothing is sent to anyone.", _Deposit,
@@ -556,6 +571,21 @@ TOOLS = {
                                 "happened, or he answered it somewhere else). By question_id or task_key.",
                                 question_agent.QuestionWithdraw,
                                 lambda db, key, a: question_agent.withdraw(db, key, a), False),
+    "add_suggestion": ("board", "Put an improvement idea on the owner's Suggestions page for him to Approve or "
+                       "Pass: a dashboard or website fix, an automation, a cost cut, an iPhone shortcut. Use it every "
+                       "time you think of something that would help and isn't already being built, instead of "
+                       "leaving it in a chat. One idea per call, specific. An idea already on the list, or one he "
+                       "passed on, isn't added again. Nothing is sent to anyone and nothing changes until he "
+                       "approves it.", suggestion_agent.SuggestionAdd,
+                       lambda db, key, a: suggestion_agent.add(db, key, a), False),
+    "list_suggestions": ("board", "The owner's Suggestions list: ideas he approved that are waiting for you to "
+                         "build, ones being built, ones still waiting on him, and the titles he passed on (don't "
+                         "suggest those again). Read only.", suggestion_agent.SuggestionList,
+                         lambda db, key, a: suggestion_agent.list_suggestions(db, a), True),
+    "update_suggestion": ("board", "Mark an approved suggestion building (you started it) or built (done; his usual "
+                          "okay still decides if it goes live), or withdraw one still waiting on him that no longer "
+                          "makes sense. You can't approve or pass one for him.", suggestion_agent.SuggestionUpdate,
+                          lambda db, key, a: suggestion_agent.update(db, key, a), False),
     "list_board_timers": ("board", "Countdown timers showing on the shop TV, soonest first, with time left; one that "
                           "ran out shows as time up for a while.", _Empty,
                           lambda db, key, a: board_agent.list_timers(db), True),
@@ -597,6 +627,17 @@ TOOLS = {
                               "he saw, when, and his note. Approved only means approved at that commit; a later "
                               "update needs his yes again. Read only.", _Empty,
                               lambda db, key, a: {"decisions": change_review.decision_list()}, True),
+    "get_shop_prices": ("estimates:read", "The shop's labor rates (shop, mobile, diesel, customer-supplied parts, "
+                        "mobile service call), the shop supplies rule (on, percent of labor, cap or no cap) and the "
+                        "website booking prices, including whether each service shows on the website. Read only.",
+                        _Empty, lambda db, key, a: agent_api.get_prices(key), True),
+    "update_shop_prices": ("settings:prices", "Change labor rates, the shop supplies rule or website booking prices, "
+                           "only when the owner has said exactly what to set. Send only what changes. Everything is "
+                           "checked before anything is saved, and each change is kept in Settings history with the old "
+                           "value. New labor rates apply to labor added from then on; lines already on estimates keep "
+                           "their price. Shop supplies follow the new rule on draft estimates only. The oil change "
+                           "special shows on the website once it has a price. Nothing is sent to anyone.", _Prices,
+                           lambda db, key, a: agent_api.update_prices(agent_api.PricesIn(**a.model_dump()), db, key), False),
     "confirm_appointment": ("appointments:confirm", "Confirm a tentative appointment, only after the owner has said yes. "
                             "It then shows on his calendar feed and adds his reminder task. Nothing is sent to the customer.",
                             _Appointment, lambda db, key, a: agent_api.confirm_appointment(a.appointment_id, db, key), False),
@@ -650,10 +691,11 @@ def _rpc(id_, result=None, error=None):
 async def mcp(request: Request, db: Session = Depends(get_db)):
     _require_enabled()
     throttle = "agent:" + client_key(request)
-    if limiter.locked(throttle):
-        return JSONResponse({"error": "Too many failed key attempts. Wait a few minutes."}, status_code=429)
+    # A valid connection always works; only bad tries are slowed (Claude's addresses are shared).
     key = agent_keys.find(db, agent_api._presented(request.headers.get("authorization"), None))
     if key is None:
+        if limiter.locked(throttle):
+            return JSONResponse({"error": "Too many failed key attempts. Wait a few minutes."}, status_code=429)
         limiter.record(throttle)
         return _unauthorized(request, "Missing, expired or revoked connection. Reconnect from Claude.")
     try:

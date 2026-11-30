@@ -140,6 +140,10 @@ class LineItem(Base):
     # Technician completion. Separate from customer approval, invoicing and payment.
     completed_at = Column(DateTime(timezone=True))
     completed_by = Column(String(64))
+    # Part lines: the supplier product link or picture link the office pasted, and the picture found
+    # from it (app/part_images.py). Shop only; never shown to the customer.
+    part_image_url = Column(Text)
+    part_link = Column(Text)
 
     repair_order = relationship("RepairOrder", back_populates="line_items")
 
@@ -154,8 +158,12 @@ class LineItem(Base):
 
     @property
     def billable(self):
-        """Declined or still-pending lines are never billed."""
-        return self.approval in (None, "approved")
+        """Declined or still-pending lines are never billed, and neither is a line added after the
+        estimate went out that nobody sent to the customer (see app/money_rules.py)."""
+        if self.approval not in (None, "approved"):
+            return False
+        from app import money_rules
+        return not money_rules.unsent(self)
 
 
 class RoAttachment(Base):
@@ -198,6 +206,8 @@ class PartsOrder(Base):
     ordered_at = Column(DateTime, default=datetime.utcnow)
     received_at = Column(DateTime)
     eta = Column(Date)  # supplier's expected arrival day (shop's local day); see app/parts_tracking.py
+    image_url = Column(Text)  # picture of the part (https), carried from its part line; app/part_images.py
+    part_link = Column(Text)  # the product page or picture link the office pasted (kept even with no picture)
 
 
 class Communication(Base):
@@ -291,3 +301,6 @@ class EstimateSession(Base):
     follow_up_sent = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+from app import invoice_sync  # noqa: E402,F401  (registers the draft-invoice re-total hook)

@@ -12,6 +12,8 @@ const { callContext } = require("./callIntake");
 const { verifyApprovedReplyContext } = require("./replyContext");
 const { sendCustomerFollowup } = require("./customerFollowups");
 const { sendBookingConfirmation } = require("./bookingConfirmations");
+const { optedOut, isAutomaticKey } = require("./optOut");
+const { rememberAutomatic } = require("./automaticSends");
 
 function enabled(name) {
   return process.env[name] === "true";
@@ -38,6 +40,7 @@ async function sendAutoReply({ autoReply, messageId, phone, quo, shopClient }) {
     return shopClient.dispatchOutbound({ key: autoReply.key, status: "skipped" });
   }
   try {
+    rememberAutomatic(phone, autoReply.text);
     await quo.sendMessage({ to: phone, content: autoReply.text });
     return shopClient.dispatchOutbound({ key: autoReply.key, status: "sent" });
   } catch (err) {
@@ -48,10 +51,17 @@ async function sendAutoReply({ autoReply, messageId, phone, quo, shopClient }) {
 
 async function deliverOwnerMessages({ quo, shopClient }) {
   const ownerTexts = enabled("OWNER_TEXTS_ENABLED");
-  if (!ownerTexts && !enabled("CUSTOMER_FOLLOWUP_WORKER_ENABLED") && !enabled("BOOKING_CONFIRMATIONS_ENABLED")) return { sent: 0 };
-  const tick = ownerTexts ? await shopClient.dispatchTick() : await shopClient.dispatchTick({ ownerTexts: false });
+  // Each switch here stops its own texts, whatever the dashboard's settings say.
+  const followups = enabled("CUSTOMER_FOLLOWUP_WORKER_ENABLED");
+  const confirmations = enabled("BOOKING_CONFIRMATIONS_ENABLED");
+  if (!ownerTexts && !followups && !confirmations) return { sent: 0 };
+  const tick = await shopClient.dispatchTick({ ownerTexts, followups, confirmations });
   const { ownerPhone, messages = [], customerReplies = [], customerFollowups = [], bookingConfirmations = [] } = tick;
   for (const confirmation of bookingConfirmations) {
+    if (!confirmations) {  // the dashboard handed one over anyway: never send it, never leave it hanging
+      await shopClient.dispatchOutbound({ key: confirmation.key, status: "skipped" });
+      continue;
+    }
     await sendBookingConfirmation({ confirmation, quo, shopClient });
   }
   let sent = 0;
@@ -59,6 +69,10 @@ async function deliverOwnerMessages({ quo, shopClient }) {
     await sendApprovedReply({ reply, ownerPhone, quo, shopClient });
   }
   for (const reminder of customerFollowups) {
+    if (!followups) {
+      await shopClient.dispatchOutbound({ key: reminder.key, status: "skipped" });
+      continue;
+    }
     await sendCustomerFollowup({ reminder, quo, shopClient });
   }
   for (const message of messages) {
@@ -89,6 +103,9 @@ async function sendApprovedReply({ reply, ownerPhone, quo, shopClient }) {
     if (!current.ok) {
       notice = `#${reply.itemId} NOT sent: ${current.notice || "customer conversation has changed"}.
 Refresh the customer history and draft.`;
+    } else if (await optedOut({ quo, phone: reply.phone, automatic: isAutomaticKey(reply.key) })) {
+      // Read from Quo itself: a STOP the dashboard never saw still stops the text.
+      notice = `#${reply.itemId} NOT sent: this customer asked not to be texted (STOP).`;
     } else {
       // A previously saved bad draft might still be waiting for YES. Inspect
       // the current owner's Quo history at send-time, not just when drafting.
@@ -108,6 +125,8 @@ Confirm the customer selling price and make a new draft.`;
       } else {
         status = "failed";
         notice = `#${reply.itemId} failed to send. Please reply in Quo.`;
+        // Review, oil-change, pickup and money texts are the system's, not an answer to the customer.
+        if (isAutomaticKey(reply.key)) rememberAutomatic(reply.phone, reply.text);
         const sent = await quo.sendMessage({ to: reply.phone, content: reply.text });
         // Only Quo's own id for the text counts as sent; anything else is reported as not sent.
         if (!sent || !sent.id) throw Error("Quo did not confirm the text");

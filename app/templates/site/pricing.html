@@ -5,14 +5,26 @@
   <div class="wrap" style="max-width:820px">
     <div class="eyebrow">Pricing</div>
     <h1>Standard service prices</h1>
-    <p>Predictable services show an exact price. Variable services show a starting price. Mobile visits may add a fee based on your address.</p>
+    <p>Predictable services show an exact price. Variable services show a starting price. Mobile visits add a service call fee: $75 to $150 for cars, based on distance, and $175 and up for diesel. It covers the trip and isn't taken off the repair.</p>
     <div class="service-pick">
       {% for s in services %}
       <a href="{% if s.price is not none %}/site/book?service={{ s.slug }}{% else %}/site/estimate?about={{ s.slug }}{% endif %}"><div class="card"><h3>{{ s.name }}</h3><p>{{ s.description }}</p>
-        {% if s.tiers %}<p class="hint">{% for key, label, amount in s.tiers %}{{ label }}: from ${{ '%.0f'|format(amount) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+        {% if s.tiers %}<p class="hint">{% for key, label, amount in s.tiers|sort(attribute=2) %}{{ label }}: from ${{ '%.0f'|format(amount) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
         <span class="more">{% if s.price is not none %}{{ s.price_label }} · About {{ s.minutes }} minutes · Book →{% else %}Price on request · Request online →{% endif %}</span></div></a>
       {% endfor %}
     </div>
+    <h2 style="margin-top:28px">Other prices</h2>
+    <ul class="checks">
+      <li>Labor: $150 an hour in the shop, $165 an hour mobile, $175 an hour diesel.</li>
+      <li>Full synthetic oil change: starting at $79.99 plus tax. Bigger engines that take more oil cost more.</li>
+      <li>Mobile service call, cars: $75 to $150, based on distance. The $75 call covers a quick look and a basic check engine light scan.</li>
+      <li>Mobile service call, diesel: $175 and up.</li>
+      <li>Towing: $95 plus $4 a mile.</li>
+      <li>Roadside and mobile diesel: 24 hours, 7 days.</li>
+      <li>After shop hours: $350 call-out fee to come out, then $262.50 an hour for the work.</li>
+      <li>Holidays: $350 call-out fee, then $300 an hour.</li>
+    </ul>
+    <p class="hint">Prices are subject to change at any time.</p>
     <p style="margin-top:18px">Complex repairs need an estimate and your approval. <a href="/site/estimate">Request an estimate</a>.</p>
     {% if financing %}<div class="panel finance-panel"><h3>Want to pay over time?</h3><p>Apply with Snap Finance. No credit needed.¹ Approvals from {{ financing.range }}.² Financed repairs cost the same as paying any other way.</p><div class="actions" style="margin-top:0"><a class="btn btn-purple" href="{{ financing.apply_path }}" rel="nofollow noopener" target="_blank">Apply with Snap</a><a class="btn btn-light" href="/site/financing">How it works</a></div></div>{% endif %}
   </div>

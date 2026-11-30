@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models import RepairOrder
-from app.ro_status_policy import CLOSED_STATUSES, is_open
+from app.ro_status_policy import CLOSED_STATUSES, is_open, paid_by_uhaul
 
 WAITING_DAYS = 14   # pending lines with no answer for this long
 STALE_DAYS = 60     # open job with no activity for this long
@@ -156,7 +156,7 @@ def _status_flags(ro, lines):
         flags.append(_flag("status_waiting_no_pending",
                            "It says Waiting on approval but nothing is waiting on the customer; "
                            "move it to the status it's really at."))
-    if status in ("in_progress", "waiting_parts", "complete") and not approved:
+    if status in ("in_progress", "waiting_parts", "complete") and not approved and not paid_by_uhaul(ro):
         flags.append(_flag("status_no_approved",
                            f"It says {word} but no line is approved; record the customer's yes "
                            f"or move the job back."))
@@ -222,7 +222,8 @@ def _invoice_flags(ro, lines):
     flags = []
     billable = [li for li in lines if li.billable]
     subtotal = round(sum(li.total for li in billable), 2)
-    parts = sum(li.total for li in billable if li.item_type == "part")
+    from app import money_rules
+    parts = money_rules.taxed_amount(billable)  # parts only, not parts marked no tax
     for inv in ro.invoices:
         if inv.status == "void" or inv.total is None:
             continue

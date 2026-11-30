@@ -1,52 +1,42 @@
 {% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
 {% block title %}New email — Imperial Auto Care{% endblock %}
 {% block content %}
 {% include "mail/_style.html" %}
-<div class="page-header">
-  <div><div class="page-title">New email</div><div style="font-size:12px; color:var(--imp-muted); margin-top:3px;">From {{ acct.address }}</div></div>
-  <div style="display:flex; gap:8px; margin-left:auto;"><a href="/mail" class="btn-secondary">← Email</a></div>
-</div>
-<div class="page-body ml-wrap" style="max-width:760px;">
-  {% if error %}<p class="ml-err" role="alert">{{ error }}</p>{% endif %}
-  <form class="card ml-form" method="post" action="/mail/compose" enctype="multipart/form-data" data-send-form>
+<div class="page-body ml-shell" style="max-width:820px;">
+  <header class="ml-top">
+    <a href="/mail" class="ml-crumb">{{ ic.i('back') }}Email</a>
+  </header>
+  <h1 class="ml-subject">New email</h1>
+  {% if error %}<p class="ml-err" role="alert">{{ ic.i('alert') }}<span>{{ error }}</span></p>{% endif %}
+  <form class="ml-composer" method="post" action="/mail/compose" enctype="multipart/form-data" data-send-form>
     <input type="hidden" name="send_key" value="{{ send_key }}">
-    {% if customer %}<input type="hidden" name="customer_id" value="{{ customer.id }}"><p class="ml-kv">For <a href="/customers/{{ customer.id }}">{{ customer.first_name }} {{ customer.last_name }}</a></p>{% endif %}
-    <label for="to">To</label>
-    <input class="form-input" id="to" name="to" value="{{ to }}" autocomplete="off" inputmode="email" required placeholder="name@example.com">
-    <details {% if cc %}open{% endif %}><summary style="cursor:pointer; color:var(--imp-link); font-size:13px; min-height:36px; display:flex; align-items:center;">Add Cc</summary>
-      <input class="form-input" name="cc" value="{{ cc }}" autocomplete="off" inputmode="email" aria-label="Cc">
+    {% if customer %}<input type="hidden" name="customer_id" value="{{ customer.id }}">
+    <div class="ml-field"><label>For</label><div class="ml-fixed"><a href="/customers/{{ customer.id }}" style="color:var(--imp-gold); text-decoration:none; font-weight:700;">{{ customer.first_name }} {{ customer.last_name }}</a></div></div>
+    {% endif %}
+    <div class="ml-field"><label>From</label><div class="ml-fixed" style="color:var(--imp-muted);">{{ acct.address }}</div></div>
+    <div class="ml-field"><label for="to">To</label><input class="form-input" id="to" name="to" value="{{ to }}" autocomplete="off" inputmode="email" required placeholder="name@example.com"></div>
+    <details class="ml-cc" {% if cc %}open{% endif %}><summary>+ Add Cc</summary>
+      <div class="ml-field"><label for="cc">Cc</label><input class="form-input" id="cc" name="cc" value="{{ cc }}" autocomplete="off" inputmode="email"></div>
     </details>
-    <label for="subject">Subject</label>
-    <input class="form-input" id="subject" name="subject" value="{{ subject }}" required maxlength="300">
-    <div class="ml-starters" role="group" aria-label="Quick starts">
-      {% for label, text in starters %}<button type="button" class="qchip" data-starter="{{ text }}">{{ label }}</button>{% endfor %}
+    <div class="ml-field"><label for="subject">Subject</label><input class="form-input" id="subject" name="subject" value="{{ subject }}" required maxlength="300"></div>
+    <div class="ml-compose-body">
+      <div class="ml-starters" role="group" aria-label="Quick starts">
+        {% for label, text in starters %}<button type="button" class="qchip" data-starter="{{ text }}">{{ label }}</button>{% endfor %}
+      </div>
+      <label for="body" class="sr-only">Message</label>
+      <textarea class="ml-text" id="body" name="body" placeholder="Write your email…" required>{{ body }}</textarea>
     </div>
-    <label for="body">Message</label>
-    <textarea class="form-input" id="body" name="body" required>{{ body }}</textarea>
-    <label class="ml-check"><input type="checkbox" name="sign" value="1" checked> Add my signature (Jae, Imperial Auto Care, phone and site)</label>
-    <label for="files">Attach files</label>
-    <input class="form-input" id="files" type="file" name="files" multiple style="padding:8px;">
-    <div class="ml-actions">
-      <button class="btn-primary" data-send>Send</button>
-      <span style="font-size:12.5px; color:var(--imp-muted);">Nothing goes out until you press Send.</span>
+    <div class="ml-compose-foot">
+      <label class="ml-toggle"><input type="checkbox" name="sign" value="1" checked> Add my signature</label>
+      <label class="ml-attach">{{ ic.i('clip', 16) }}<span>Attach</span><input id="files" type="file" name="files" multiple data-attach></label>
+      <span class="ml-attach-names" data-attach-names></span>
+      <div class="ml-send">
+        <span class="ml-hint">Nothing goes out until you press Send.</span>
+        <button class="btn-primary" data-send>{{ ic.i('send', 16) }}Send</button>
+      </div>
     </div>
   </form>
 </div>
-<script>
-(function () {
-  document.querySelectorAll('[data-starter]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var box = document.getElementById('body');
-      box.value = box.value.trim() ? box.value.replace(/\s*$/, '') + '\n\n' + b.dataset.starter : b.dataset.starter;
-      box.focus();
-    });
-  });
-  document.querySelectorAll('[data-send-form]').forEach(function (form) {
-    form.addEventListener('submit', function () {
-      var b = form.querySelector('[data-send]');
-      if (b) { b.disabled = true; b.textContent = 'Sending…'; }
-    });
-  });
-})();
-</script>
+{% include "mail/_compose_js.html" %}
 {% endblock %}

@@ -53,9 +53,9 @@
             <label class="choice"><input type="radio" name="where" value="shop" {% if where == 'shop' %}checked{% endif %}><span>At the shop</span></label>
             <label class="choice"><input type="radio" name="where" value="mobile" {% if where == 'mobile' %}checked{% endif %}><span>At my location</span></label>
           </div>
-          <div style="margin-top:14px">
-            <label for="zip">ZIP code <span class="hint">Needed for a visit at your location.</span></label>
-            <input id="zip" name="zip" inputmode="numeric" maxlength="5" value="{{ zip_code }}">
+          <div class="zip-row" style="margin-top:14px">
+            <label for="zip">ZIP code <span class="hint">Needed for a visit at your location. Mobile visits add a service call that isn't taken off the repair: $75 to $150 for cars, based on distance, $175 and up for diesel.</span></label>
+            <input id="zip" name="zip" type="text" inputmode="numeric" maxlength="5" value="{{ zip_code }}">
           </div>
           <button class="btn btn-light" type="submit" style="margin-top:14px">Update times</button>
         </fieldset>
@@ -122,7 +122,7 @@
           <fieldset>
             <legend>Visit address</legend>
             <label for="street">Street address</label>
-            <input id="street" name="street" maxlength="200" required value="{{ values.street or '' }}">
+            <input id="street" name="street" type="text" maxlength="200" required value="{{ values.street or '' }}">
           </fieldset>
           {% endif %}
           {% set require_make = true %}
@@ -136,7 +136,7 @@
               {% for option in found_us_options %}<option value="{{ option }}" {% if values.found_us == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
             </select>
             <label for="referred_by">Who referred you? <span class="hint">Optional. Their name or phone number.</span></label>
-            <input id="referred_by" name="referred_by" maxlength="80" autocomplete="off" value="{{ values.referred_by or '' }}">
+            <input id="referred_by" name="referred_by" type="text" maxlength="80" autocomplete="off" value="{{ values.referred_by or '' }}">
             {% if utm_source %}<input type="hidden" name="utm_source" value="{{ utm_source }}">{% endif %}
           </fieldset>
           <fieldset>

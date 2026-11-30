@@ -90,7 +90,7 @@ class SystemHealthTests(unittest.TestCase):
             db.commit()
         self.assertTrue(self.report()["ok"])
 
-    def test_owner_sees_it_on_home(self):
+    def test_owner_sees_it_behind_the_bell(self):
         with self.Session() as db:
             db.add(User(id=1, username="owner", password_hash=hash_password(PASSWORD), role="owner"))
             db.get(DispatchSync, "backup").consecutive_failures = 2
@@ -102,12 +102,11 @@ class SystemHealthTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override
         client = TestClient(app)
         client.post("/login", data={"username": "owner", "password": PASSWORD})
-        page = client.get("/dashboard").text
-        self.assertIn('id="system-health"', page)
+        self.assertNotIn('id="system-health"', client.get("/dashboard").text)  # off the middle of Home
+        page = client.get("/notifications").text
         self.assertIn("Nightly backup", page)
-        box = page[page.index('id="system-health"'):]
-        box = box[:box.index("</div>")]
-        self.assertNotIn("✓", box)  # only what is broken shows at the top
+        box = page[page.index('class="ml-list"'):]
+        self.assertNotIn("✓", box)  # only what is broken shows
 
 
 if __name__ == "__main__":

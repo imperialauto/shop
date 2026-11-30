@@ -6,7 +6,8 @@ Mounted at /internal/agent/v1. Send the key as `Authorization: Bearer iak_...`
 Deliberately limited:
 * customers, vehicles, jobs/estimate lines and appointments only (confirming one
   needs its own scope, for when the owner says yes);
-* never invoices, payments, finance, logins, settings or messaging;
+* never invoices, payments, finance, logins or messaging; of the settings, only shop prices (labor rates,
+  shop supplies, website booking prices), read with estimates:read and changed only with settings:prices;
 * nothing here texts or emails a customer or changes a price that a customer has
   already been asked to approve or that is invoiced, except one thing behind its own
   scope (estimates:send): texting a job's approval link, through the same send as the
@@ -56,10 +57,12 @@ def agent(scope: str):
         if not agent_keys.enabled():
             raise HTTPException(503, "The assistant API is turned off.")
         throttle = "agent:" + client_key(request)
-        if limiter.locked(throttle):
-            raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
+        # A valid key always works. Claude's requests come from addresses many people share, so
+        # someone else's bad tries must not lock the shop's own key out. Only bad keys are slowed.
         key = agent_keys.find(db, _presented(authorization, x_agent_key))
         if key is None:
+            if limiter.locked(throttle):
+                raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
             limiter.record(throttle)
             raise HTTPException(401, "Missing, expired or revoked assistant key.")
         if scope not in key.scope_list:
@@ -96,6 +99,7 @@ def customer_json(c: Customer, detail: bool = False) -> dict:
 def line_json(li: LineItem) -> dict:
     return {"id": li.id, "description": li.description, "item_type": li.item_type, "quantity": li.quantity,
             "unit_price": li.unit_price, "taxable": li.taxable, "approval": li.approval, "total": li.total,
+            "image_url": li.part_image_url, "part_link": li.part_link,
             "changed_from": (lambda w: {"total": w.get("total"), "description": w.get("description"),
                                         "approval": w.get("approval")} if w else None)(line_changes.was(li))}
 
@@ -160,6 +164,22 @@ class LineIn(BaseModel):
     quantity: float = Field(default=1.0, gt=0, le=10_000)
     unit_price: float = Field(default=0.0, ge=0, le=1_000_000)
     taxable: bool = True
+    image_url: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: an https link to a picture of the part, shown to the "
+                                  "shop beside the line (never to the customer). Ignored on other lines.")
+    part_link: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: the https supplier product page for the part. If no "
+                                  "image_url is sent, the picture is read from this page. Ignored on other lines.")
+
+    _clean = field_validator("image_url", "part_link", mode="before")(_blank_to_none)
+
+    @field_validator("image_url", "part_link")
+    @classmethod
+    def https_link(cls, value):
+        from app import part_images
+        if value is not None and part_images.clean_image_url(value) is None:
+            raise ValueError("must be a plain https link (no spaces, no user name or password)")
+        return value
 
 
 class LineUpdate(BaseModel):
@@ -183,7 +203,14 @@ def _add_line(db: Session, ro: RepairOrder, line: LineIn, actor: str) -> None:
                 raise HTTPException(422, "The discounts would be more than the job's charges.") from None
             raise HTTPException(422, "A discount needs a description and an amount off above 0.") from None
         return
-    db.add(LineItem(repair_order_id=ro.id, **line.model_dump()))
+    values = line.model_dump(exclude={"image_url", "part_link"})
+    li = LineItem(repair_order_id=ro.id, **values)
+    if line.item_type == "part" and (line.image_url or line.part_link):
+        from app import part_images
+        li.part_link = line.part_link
+        # A picture sent is used as is; a product page is read only when no picture came with it.
+        li.part_image_url = line.image_url or part_images.image_from_link(line.part_link)
+    db.add(li)
     db.flush()
 
 
@@ -501,6 +528,8 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
         raise HTTPException(409, "Picked up can text the customer a review request, so the office marks it on the dashboard.")
     if target not in AGENT_STATUSES:
         raise HTTPException(422, "Unknown status. Use one of: " + ", ".join(AGENT_STATUSES) + ".")
+    if target == "complete" and "jobs:close" not in key.scope_list:
+        raise HTTPException(403, f"This key is not allowed to {agent_keys.SCOPES['jobs:close'].lower()}.")
     ro = db.get(RepairOrder, ro_id)
     if ro is None:
         raise HTTPException(404, "Job not found.")
@@ -603,14 +632,14 @@ class CloseOutIn(BaseModel):
     approved_line_ids: list[int] = Field(default_factory=list, description=(
         "Lines the customer agreed to in person or by phone. Lines not listed that were never agreed are "
         "marked not agreed and aren't billed. Lines already approved stay approved."))
-    picked_up: bool = Field(default=True, description="True: the car is picked up. False: done, waiting for pickup.")
+    picked_up: bool = Field(default=False, description="True: the car is picked up (refused while billable work has no invoice). False: done, waiting for pickup.")
     source: str = Field(default="in_person", description="in_person or phone.")
     note: str | None = Field(default=None, max_length=200)
 
 
 @router.post("/jobs/{ro_id}/close-out")
 def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
-              key: AgentKey = Depends(agent("estimates:write"))):
+              key: AgentKey = Depends(agent("jobs:close"))):
     """Owner's close-out: record the in-person approval, mark the work done, and move the job to
     Complete or Picked up in one step. No text goes to the customer (no pickup text, no review
     request), and no invoice is made. Use only when the owner says the job is done."""
@@ -645,7 +674,7 @@ class LineApprovalIn(BaseModel):
 
 @router.post("/jobs/{ro_id}/lines/approval")
 def set_line_approval(ro_id: int, payload: LineApprovalIn, db: Session = Depends(get_db),
-                      key: AgentKey = Depends(agent("estimates:write"))):
+                      key: AgentKey = Depends(agent("jobs:close"))):
     """Record the customer's answer on estimate lines, on the owner's word: approved, declined, or back
     to waiting. Same limits as the job page: not on a finished, picked-up or closed job, not while it
     has an invoice, and not on discount lines or lines marked done. Logged on the job as done by the
@@ -727,7 +756,7 @@ def estimate_pdf_file(ro_id: int, db: Session = Depends(get_db), key: AgentKey =
 
 @router.post("/jobs/{ro_id}/deposits")
 def record_deposit(ro_id: int, payload: DepositIn, db: Session = Depends(get_db),
-                   key: AgentKey = Depends(agent("estimates:write"))):
+                   key: AgentKey = Depends(agent("payments:write"))):
     """Record a deposit the customer already paid on a job. It moves onto the invoice when the invoice is made.
     Nothing is sent to anyone."""
     from app import job_deposits
@@ -745,6 +774,59 @@ def record_deposit(ro_id: int, payload: DepositIn, db: Session = Depends(get_db)
     summary = job_deposits.summary(ro)
     return {"deposit": job_deposits.as_json(dep), "job": job_json(ro),
             "deposits_paid": summary["paid"], "deposit_due": summary["deposit_due"], "short": summary["short"]}
+
+
+class BookingPriceIn(BaseModel):
+    service: str = Field(max_length=40, description="Booking service: diagnostic, brake-inspection, ac-check, "
+                         "battery-charging, pre-purchase, brake-pads-rotors or oil-change.")
+    price: float | None = Field(default=None, ge=0, le=100000, description="One price for the service (not brake-pads-rotors).")
+    tiers: dict[str, float] | None = Field(default=None, description="brake-pads-rotors only: price per axle by "
+                                           "vehicle type, keys sedan, suv, pickup. Types not sent stay as they are.")
+    price_type: str | None = Field(default=None, description="exact or starting.")
+    mobile_price: float | None = Field(default=None, ge=0, le=100000,
+                                       description="Price at the customer's location, before the ZIP fee, where offered.")
+    remove_price: bool = Field(default=False, description="Take the price off. The oil change special then leaves the website.")
+
+
+class PricesIn(BaseModel):
+    labor_rates: dict[str, float] | None = Field(default=None, description="Any of shop, mobile, diesel, cspr, "
+                                                 "service_call, in dollars. Rates not sent stay as they are.")
+    shop_supplies_on: bool | None = None
+    shop_supplies_percent: float | None = Field(default=None, description="Percent of labor, 0.5 to 50 (8 means 8%).")
+    shop_supplies_cap: float | None = Field(default=None, description="Most per job in dollars.")
+    shop_supplies_no_cap: bool = Field(default=False, description="True removes the most-per-job cap.")
+    booking_prices: list[BookingPriceIn] | None = Field(default=None, max_length=10)
+
+
+@router.get("/settings/prices")
+def get_prices(key: AgentKey = Depends(agent("estimates:read"))):
+    """Labor rates, shop supplies and website booking prices as the dashboard uses them now."""
+    from app import price_settings
+    return price_settings.snapshot()
+
+
+@router.post("/settings/prices")
+def update_prices(payload: PricesIn, db: Session = Depends(get_db),
+                  key: AgentKey = Depends(agent("settings:prices"))):
+    """Change shop prices when the owner says so. Only what is sent changes; all of it is checked before
+    anything is saved. Kept in the Settings change history and the assistant's change list."""
+    from app import business_settings, price_settings
+    try:
+        notes = price_settings.apply(
+            db, labor_rates=payload.labor_rates, supplies_on=payload.shop_supplies_on,
+            supplies_percent=payload.shop_supplies_percent, supplies_cap=payload.shop_supplies_cap,
+            supplies_no_cap=payload.shop_supplies_no_cap,
+            booking_prices=[b.model_dump() for b in payload.booking_prices or []],
+            actor=f"assistant:{key.key_prefix}")
+    except price_settings.Invalid as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from None
+    if not notes:
+        return {"changed": False, "changes": [], "prices": price_settings.snapshot()}
+    agent_keys.record(db, key, "settings.prices", "settings", None, "; ".join(notes))
+    db.commit()
+    business_settings.clear_cache()
+    return {"changed": True, "changes": notes, "prices": price_settings.snapshot()}
 
 
 @router.get("/appointments")
