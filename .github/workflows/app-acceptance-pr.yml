@@ -62,6 +62,7 @@ jobs:
           PUBLIC_MOBILE_ZONES: '{"85000":{"fee":5,"travel_minutes":30}}'
           MULTI_SHOP_ENABLED: 'true'
           INSTANT_QUOTES_ENABLED: 'true'
+          SHOP_SIGNUP_ENABLED: 'true'
         run: |
           PYTHONPATH=. python tests/e2e/seed.py
           nohup python -m uvicorn app.main:app --port 8099 > server.log 2>&1 &
