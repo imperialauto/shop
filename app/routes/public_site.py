@@ -37,7 +37,7 @@ from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
 from app.public_site import (GOOGLE_RATING, REVIEWS, visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, diesel_zone, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
 from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
@@ -622,7 +622,8 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     where = values.get("where") or query.get("where", "shop")
     where = "mobile" if where == "mobile" and service and service.mobile else "shop"
     zip_code = clean_text(values.get("zip") or query.get("zip"), 5)
-    zone = mobile_zone(zip_code) if where == "mobile" else None
+    diesel = where == "mobile" and (values.get("diesel") or query.get("diesel")) == "yes"
+    zone = diesel_zone(mobile_zone(zip_code), diesel) if where == "mobile" else None
     ready = bool(service) and not reason and (where == "shop" or zone is not None)
     vehicle_class = values.get("vehicle_class") or query.get("vehicle_class", "")
     axles = 2 if (values.get("axles") or query.get("axles")) == "2" else 1
@@ -632,7 +633,7 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     return render(request, "site/book.html", status_code=status_code, form_page=True, active="book",
                   services=bookable_services(), requestable=requestable_services(), vehicle_class=vehicle_class, axles=axles,
                   service=service, days=booking_times(db, service, zone) if ready else {},
-                  where=where, zip_code=zip_code, zone=zone, total=total, ready=ready,
+                  where=where, zip_code=zip_code, zone=zone, diesel=diesel, total=total, ready=ready,
                   unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
                   found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
 
@@ -666,7 +667,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         where = values.get("where", "shop")
         zone, street = None, ""
         if where == "mobile":
-            zone = mobile_zone(values.get("zip")) if service.mobile else None
+            zone = diesel_zone(mobile_zone(values.get("zip")), values.get("diesel") == "yes") if service.mobile else None
             street = clean_text(form.get("street"), 200)
             if zone is None:
                 raise FormError("We can't book that address online. Please send an estimate request.")
@@ -719,6 +720,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         concern = concern_text(f"Online booking: {service.name} on {label}.", person, matched, [
             package,
             f"Mobile visit: {street}, {values.get('zip')}. Travel {zone.travel_minutes} minutes each way." if zone else "At the shop.",
+            f"Diesel vehicle: ${zone.fee:,.2f} diesel service call." if zone and values.get("diesel") == "yes" else "",
             f"Price shown: {service.price_label}." + (f" {'Starting total' if service.price_type == 'starting' else 'Total'} shown: ${total:,.2f}." if total is not None else " No final price yet."),
             f"Customer notes: {notes}" if notes else "",
             f"Found us: {source}." if source else "",
