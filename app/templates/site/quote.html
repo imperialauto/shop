@@ -68,6 +68,7 @@
           <option value="">Choose a job</option>
           {% for job in jobs %}<option value="{{ job.key }}" {% if values.job == job.key %}selected{% endif %}>{{ job.name }}</option>{% endfor %}
         </select>
+        {% if where_options|length > 1 %}
         <div style="margin-top:14px">
           <label id="where-label">Where?</label>
           <div class="choices" role="radiogroup" aria-labelledby="where-label">
@@ -80,6 +81,7 @@
           <label for="zip">ZIP code <span class="hint">Needed for work at your location.</span></label>
           <input id="zip" name="zip" type="text" inputmode="numeric" maxlength="10" value="{{ values.zip or '' }}">
         </div>
+        {% else %}<input type="hidden" name="where" value="shop">{% endif %}
       </fieldset>
       <fieldset>
         <legend>Your vehicle</legend>

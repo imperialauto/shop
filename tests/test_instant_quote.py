@@ -191,6 +191,16 @@ class InstantQuoteTests(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn("Get a price in seconds", page.text)
 
+    def test_at_my_location_shows_only_when_the_shop_serves_listed_zip_codes(self):
+        client = TestClient(app)
+        with self.on(), patch("app.business_settings.raw", lambda key, *a, **k: None):
+            page = client.get("/site/quote").text
+            self.assertNotIn("At my location", page)
+            self.assertIn('name="where" value="shop"', page)
+        with self.on(), patch("app.business_settings.raw",
+                              lambda key, *a, **k: '{"85009": {"fee": 25, "travel_minutes": 30}}' if key == "mobile_zones" else None):
+            self.assertIn("At my location", client.get("/site/quote").text)
+
     def test_seeing_a_price_writes_nothing_and_sends_nothing(self):
         client = TestClient(app)
         with self.on(), patch.object(socket.socket, "connect", no_network):

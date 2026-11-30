@@ -6,6 +6,7 @@ estimate request, with the price the customer saw on the job as draft lines. The
 always worked out again on the server; nothing the browser sends back is trusted as a price.
 Nothing here texts, emails or calls anyone. Hidden unless INSTANT_QUOTES_ENABLED is "true".
 """
+import json
 import logging
 import time
 
@@ -13,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app import instant_quote, lead_lifecycle, website_alerts
+from app import business_settings, instant_quote, lead_lifecycle, website_alerts
 from app.database import get_db
 from app.public_site import FormError, SubmissionLimiter, clean_text, forms_enabled, mobile_zone
 from app.routes.public_site import (CONTACT_OPTIONS, client_key, concern_text, find_or_create_customer,
@@ -27,6 +28,15 @@ HOLD_LIMIT = SubmissionLimiter(control="form_hourly_limit")
 WHERE = {"shop": "At the shop", "onsite": "At my location"}
 
 
+def _where_options() -> dict:
+    """"At my location" only when the shop has listed ZIP codes it serves, since no other ZIP can be priced."""
+    try:
+        zones = json.loads(business_settings.raw("mobile_zones") or "{}")
+    except ValueError:
+        zones = {}
+    return WHERE if isinstance(zones, dict) and zones else {"shop": WHERE["shop"]}
+
+
 def _gate():
     if not instant_quote.enabled():
         raise HTTPException(404)
@@ -34,7 +44,7 @@ def _gate():
 
 def _page(request: Request, status_code: int = 200, error: str = "", values: dict | None = None, quote=None):
     return render(request, "site/quote.html", status_code=status_code, form_page=True, active="estimate",
-                  error=error, values=values or {}, jobs=instant_quote.jobs(), where_options=WHERE,
+                  error=error, values=values or {}, jobs=instant_quote.jobs(), where_options=_where_options(),
                   contact_options=CONTACT_OPTIONS, quote=quote)
 
 
