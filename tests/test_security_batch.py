@@ -74,7 +74,7 @@ class DraftsKeyCannotTouchMoney(_Setup):
         self.assertEqual(agent_connector.TOOLS["set_line_approval"][0], "jobs:close")
 
     def test_money_permissions_are_never_pre_ticked(self):
-        self.assertEqual(agent_keys.OFF_BY_DEFAULT, {"jobs:close", "payments:write"})
+        self.assertEqual(agent_keys.OFF_BY_DEFAULT, {"jobs:close", "payments:write", "settings:prices"})
         self.assertFalse(set(agent_keys.default_checked()) & agent_keys.OFF_BY_DEFAULT)
         self.assertFalse(set(agent_keys.default_checked(list(agent_keys.SCOPES))) & agent_keys.OFF_BY_DEFAULT)
         self.assertNotIn("drafts only", agent_keys.SCOPES["estimates:write"])
