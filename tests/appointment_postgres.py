@@ -12,6 +12,9 @@ assert url.host in ('localhost', '127.0.0.1') and url.database == 'appointment_t
 os.environ['DATABASE_URL'] = str(url.render_as_string(hide_password=False))
 os.environ['APP_READ_ONLY'] = 'false'
 os.environ['SECRET_KEY'] = 'test-only-secret'
+# Password-only fixture; passkey sign-in is covered by tests/test_passkeys.py.
+os.environ.setdefault('REQUIRE_TWO_STEP', 'false')
+os.environ.setdefault('PASSKEY_FOR_MONEY', 'false')
 os.environ['LIVE_OVERLAY_TOKEN'] = 'overlay-fixture-token'
 os.environ['SHOP_HOURS_JSON'] = '{"0":["10:00","18:00"],"1":["10:00","18:00"],"2":["10:00","18:00"],"3":["10:00","18:00"],"4":["10:00","18:00"]}'
 from fastapi.testclient import TestClient
