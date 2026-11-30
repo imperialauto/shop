@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:8099"
 OUT = Path("walkthrough-output")
@@ -106,54 +106,54 @@ def flows(page, device):
         page.wait_for_url("**/dashboard/tasks")
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")  # SMS capture stays in Unsorted
         task = page.locator("article").filter(has_text=title)
-        assert task.count() == 1
-        assert "11:00 AM" in task.inner_text()
+        expect(task).to_have_count(1)
+        expect(task).to_contain_text("11:00 AM")
         task.get_by_text("Pick a time", exact=True).click()
         task.get_by_label("Remind me (Phoenix time)").fill("2027-01-08T14:00")
         task.get_by_role("button", name="Save").click()
         settle()
-        assert "2:00 PM" in task.inner_text()
+        expect(task).to_contain_text("2:00 PM")
         measure(page, "master-tasks", device, 200, [])
         task.get_by_role("button", name="✓ Done").click()
         settle()
-        assert task.count() == 0
+        expect(task).to_have_count(0)
         page.goto(BASE + "/dashboard/tasks?tab=done&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
         task.get_by_role("button", name="Reopen").click()
         settle()
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
 
         created_title = "Dashboard task for " + device
         page.get_by_label("New task", exact=True).fill(created_title)
         page.get_by_role("form", name="Add a shop task").get_by_label("RO number", exact=True).fill("1")
         page.get_by_role("button", name="Add", exact=True).click()
         settle()
-        assert page.locator("article").filter(has_text=created_title).is_visible()
+        expect(page.locator("article").filter(has_text=created_title)).to_be_visible()
         stored = page.request.get(
             BASE + f"/internal/imperial/tasks/{task_id}",
             headers={"X-Internal-Key": "walkthrough-task-fixture-key"},
         )
         assert stored.ok, stored.text()
-        assert stored.json()["status"] == "open"
-        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00"
+        assert stored.json()["status"] == "open", stored.json()
+        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00", stored.json()
 
         page.get_by_role("link", name="My To-do", exact=True).click()
         settle()
-        assert not page.get_by_text(created_title, exact=True).count()
+        expect(page.get_by_text(created_title, exact=True)).to_have_count(0)
         todo_title = f"Call the fixture vendor on {device}"
         page.get_by_label("New to-do").fill(todo_title)
         page.get_by_role("form", name="Add a personal to-do").get_by_role("button", name="Add", exact=True).click()
         settle()
         todo = page.locator("article").filter(has_text=todo_title)
-        assert todo.is_visible()
+        expect(todo).to_be_visible()
         todo.get_by_role("button", name="Backburner").click()
         settle()
-        assert not todo.is_visible()
+        expect(todo).to_be_hidden()
         page.get_by_text("Backburner (", exact=False).click()
         todo.get_by_role("button", name="Do now").click()
         settle()
-        assert todo.is_visible()
+        expect(todo).to_be_visible()
 
     def customer():
         page.goto(BASE + "/customers/new")
