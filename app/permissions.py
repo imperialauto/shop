@@ -1,9 +1,11 @@
 """What each staff role can reach. Anything not listed is refused."""
 import re
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app import passkeys
 from app.database import get_db
 from app.models import User
 
@@ -13,8 +15,11 @@ OWNER_ONLY = ("/finance", "/changes", "/settings/users", "/settings/phone-times"
 ADMIN_ONLY = ("/live", "/dispatch/sending", "/dispatch/policies")
 OFFICE = ("/my-day", "/board", "/dashboard", "/customers", "/vehicles", "/ro", "/appointments", "/invoices", "/estimates", "/dispatch", "/ai", "/settings", "/uhaul", "/messages", "/notifications")
 TECH_READ = re.compile(r"^/(my-day|board(/panel|/manage)?|ro(/board|/|/\d+(/vehicles|/attachments/\d+|/ai-review/\d+(/status)?)?)?|vehicles/\d+|appointments/?|appointments/calendar|uhaul(/\d+)?|settings(/security)?)$")
-TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|inspection(/checklist)?|receipts|parts/\d+/arrived|trip/(step|where|times|arrived)|ai-review(/\d+/(approve|reject|retry|cancel))?)|uhaul/\d+/(step|where|arrived)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable))$")
+TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|inspection(/checklist)?|receipts|parts/\d+/arrived|trip/(step|where|times|arrived)|ai-review(/\d+/(approve|reject|retry|cancel))?)|uhaul/\d+/(step|where|arrived)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable)|settings/passkeys/(register(/options)?|\d+/remove))$")
 PASSWORD_CHANGE_PATHS = ("/settings", "/settings/change-password", "/logout")
+# Someone who must still set up two-step login can reach only these.
+SECOND_STEP_SETUP_PATHS = ("/settings/security", "/settings/security/start", "/settings/security/confirm",
+                           "/settings/passkeys/register/options", "/settings/passkeys/register", "/logout")
 
 
 def _under(path: str, prefixes: tuple[str, ...]) -> bool:
@@ -53,7 +58,12 @@ def role_gate(request: Request, db: Session = Depends(get_db)):
         raise _redirect("/login")
     if user.must_change_password and not _under(path, PUBLIC) and path not in PASSWORD_CHANGE_PATHS:
         raise _redirect("/settings?change=1")
+    if (not _under(path, PUBLIC) and path not in SECOND_STEP_SETUP_PATHS and passkeys.two_step_required()
+            and not passkeys.has_second_step(db, user.id)):
+        raise _redirect("/settings/security?setup=1")
     if user.role == "tech" and path == "/dashboard":
         raise _redirect("/my-day")
     if not allowed(user.role, request.method, path):
         raise HTTPException(status_code=403, detail="Your login doesn't have access to this.")
+    if passkeys.is_money_path(path) and passkeys.money_needs_passkey() and not passkeys.passkey_fresh(request):
+        raise _redirect("/settings/passkeys/confirm?next=" + quote(request.url.path + (("?" + request.url.query) if request.url.query else ""), safe=""))

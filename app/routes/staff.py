@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, hash_password
+from app import passkeys
 from app.database import get_db
 from app.models import User
 from app.permissions import ROLES
@@ -84,6 +85,8 @@ def reset_password(user_id: int, request: Request, new_password: str = Form(...)
     mfa = db.get(UserMfa, target.id)
     if mfa is not None:  # the usual reason for a reset is a lost phone
         db.delete(mfa)
+    for passkey in passkeys.user_passkeys(db, target.id):  # a lost phone takes its passkey with it
+        db.delete(passkey)
     db.commit()
     log.info("staff_reset by=%s user=%s", owner.id, target.id)
     return _back("reset")
