@@ -330,8 +330,9 @@ async def create_ro_from_estimate(
         digits = "".join(c for c in phone_number if c.isdigit())[-10:]
         normalized = "+1" + digits if len(digits) == 10 else ""
         # Match however the number was saved before, by its last ten digits.
-        customer = next((c for c in db.query(Customer).filter(Customer.phone.isnot(None)).all()
-                         if digits and "".join(ch for ch in c.phone if ch.isdigit())[-10:] == digits), None)
+        from app import phone_lookup
+        customer = next((c for c in (phone_lookup.candidates(db, digits) if digits else [])
+                         if "".join(ch for ch in c.phone if ch.isdigit())[-10:] == digits), None)
 
     if not customer:
         parts = data.get("name", "Unknown").split(maxsplit=1)

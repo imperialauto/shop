@@ -25,7 +25,7 @@ from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
 from app.routes import app_live
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_mail_sync, start_scheduler
+from app.scheduler import start_board_catch_up, start_mail_sync, start_scheduler
 
 import os
 import time
@@ -294,9 +294,12 @@ def startup():
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
-    # The email check is the one background job that runs: it only reads Gmail into the inbox.
+    # The email check: it only reads Gmail into the inbox.
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
+    # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
+    if not app.state.read_only and start_board_catch_up():
+        logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
 
 def _message_page(title: str, detail: str, status: int) -> HTMLResponse:
     return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -621,9 +624,15 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     if view:  # old links to a queue filter (/dashboard?view=customer) open the full queue
         return RedirectResponse(f"/dashboard/inbox?view={view}", status_code=302)
 
-    from app import shop_board
-    context = _home_context(request, db, user, "open")
-    context["board"] = shop_board.snapshot(db, user)
+    from app import open_jobs, shop_board
+    from sqlalchemy.exc import SQLAlchemyError
+    try:  # the open jobs, once for the whole page (jobs list, flags, next steps, the board's cars)
+        jobs = open_jobs.load(db)
+    except SQLAlchemyError:
+        db.rollback()
+        jobs = None
+    context = _home_context(request, db, user, "open", jobs=jobs)
+    context["board"] = shop_board.snapshot(db, user, jobs=jobs)
     if context["board"]["show_money"]:
         from app.routes.finance import home_goal
         context["goal_bar"] = home_goal(db)
@@ -659,18 +668,16 @@ def dashboard_inbox(request: Request, view: str = "open", db: Session = Depends(
     return templates.TemplateResponse("inbox.html", context)
 
 
-def _home_jobs(db: Session) -> tuple[list, dict, dict, int]:
+def _home_jobs(db: Session, all_open: list | None = None) -> tuple[list, dict, dict, int]:
     """Open jobs for Home, one row per customer's vehicle.
 
     A customer with two open jobs on the same car shows once, as the newest job, with the others linked
     from that row. Cars at the shop come first. Returns (shown jobs, {job id: [other open jobs]},
-    {job id: car is here}, number of open jobs)."""
+    {job id: car is here}, number of open jobs). `all_open` is open_jobs.load(db) when the page has it."""
     from sqlalchemy.exc import SQLAlchemyError
-    from app import shop_board
-    from app.models import RepairOrder
-    from app.ro_status_policy import CLOSED_STATUSES
+    from app import open_jobs, shop_board
 
-    jobs = db.query(RepairOrder).filter(RepairOrder.status.notin_(CLOSED_STATUSES)).order_by(RepairOrder.id.desc()).all()
+    jobs = open_jobs.with_status(open_jobs.load(db) if all_open is None else all_open)
     try:
         marks = shop_board.lot_marks(db)
     except SQLAlchemyError:
@@ -689,12 +696,15 @@ def _home_jobs(db: Session) -> tuple[list, dict, dict, int]:
     return shown, {ro.id: others[ro.id] for ro in shown}, here, len(jobs)
 
 
-def _home_context(request: Request, db: Session, user: User, view: str) -> dict:
+def _home_context(request: Request, db: Session, user: User, view: str, jobs: list | None = None) -> dict:
     from datetime import datetime
     from app.appointments import PHOENIX
-    open_ros, job_others, car_here, open_count = _home_jobs(db)
+    from app import open_jobs
+    if jobs is None:
+        jobs = open_jobs.load(db)
+    open_ros, job_others, car_here, open_count = _home_jobs(db, jobs)
     from app import job_flags
-    home_flags = job_flags.open_jobs_with_flags(db, 8)
+    home_flags = job_flags.open_jobs_with_flags(db, 8, jobs=jobs)
     queue = dispatch.dashboard_context(db, view)
     for row in queue.get("dispatch_items", []):
         # Days a conversation has waited on the shop; red on Home past LATE_DAYS.

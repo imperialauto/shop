@@ -294,7 +294,8 @@ def search_customers(q: str = Query(default="", max_length=100), db: Session = D
     term = q.strip()
     digits = _digits(term)
     if len(digits) >= 7:
-        found = [c for c in query.filter(Customer.phone.isnot(None)).all() if digits in _digits(c.phone)]
+        from app import phone_lookup
+        found = [c for c in phone_lookup.candidates(db, digits, query) if digits in _digits(c.phone)]
         return [customer_json(c) for c in found[:25]]
     if term:
         like = f"%{term}%"
@@ -317,7 +318,8 @@ def create_customer(payload: CustomerIn, db: Session = Depends(get_db),
     """A phone number already on file returns that customer instead of a duplicate."""
     digits = _digits(payload.phone)
     if len(digits) == 10:
-        for existing in db.query(Customer).filter(Customer.phone.isnot(None)).all():
+        from app import phone_lookup
+        for existing in phone_lookup.candidates(db, digits):
             if _digits(existing.phone) == digits:
                 return {"existing": True, "customer": customer_json(existing, detail=True)}
     customer = Customer(first_name=payload.first_name.strip(), last_name=payload.last_name.strip(),
