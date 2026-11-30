@@ -51,6 +51,12 @@ for offset in range(2, 12):
         start = day.replace(hour=hour)
         db.add(BookingSlot(resource_id="bay-1", starts_at=start.astimezone(timezone.utc), ends_at=(start + timedelta(hours=1)).astimezone(timezone.utc)))
 db.commit()
+# Made-up assistant keys for the Settings key check: one in use, and one extra per screen size to revoke.
+from app import agent_keys, port_times  # noqa: F401  registers their tables
+Base.metadata.create_all(engine)
+agent_keys.issue(db, 1, "Claude connector", ["customers:read", "estimates:read"], 90)
+for size in ("phone", "desktop"):
+    agent_keys.issue(db, 1, f"Extra {size}", ["customers:read"], 30)
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):
