@@ -272,7 +272,8 @@ def price(db, job: dict, year, make, model, where: str = "shop", diesel: bool = 
         else:
             quote.lines.append((f"{job['name']} labor", "labor", 1, labor, False))
     else:
-        kind = "mobile" if onsite else ("diesel" if diesel or job["rate"] == "diesel" else "shop")
+        # Diesel work is the diesel rate wherever it's done; other on-site work is the mobile rate.
+        kind = "diesel" if diesel or job["rate"] == "diesel" else ("mobile" if onsite else "shop")
         rate = pricing.rate_for(kind)
         labor = round(hours * rate, 2)
         quote.hours, quote.rate, quote.rate_kind = hours, rate, kind
@@ -283,7 +284,12 @@ def price(db, job: dict, year, make, model, where: str = "shop", diesel: bool = 
     supplies = shop_supplies_rule()
     if job["supplies"] and labor > 0 and supplies:
         quote.lines.append(("Shop supplies", "misc", 1, round(min(labor * supplies[0] / 100, supplies[1]), 2), False))
-    if onsite:
+    if onsite and quote.rate_kind == "diesel":
+        # Same as online booking: a diesel visit pays the diesel service call instead of the call plus distance.
+        from app.public_site import DIESEL_SERVICE_CALL
+        quote.mobile_fee = DIESEL_SERVICE_CALL
+        quote.lines.append(("Diesel service call", "misc", 1, DIESEL_SERVICE_CALL, False))
+    elif onsite:
         call = pricing.rates()["service_call"]
         quote.mobile_fee = round(call + zone.fee, 2)
         quote.lines.append(("Mobile service call", "misc", 1, round(call, 2), False))
