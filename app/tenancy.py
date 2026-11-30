@@ -32,6 +32,11 @@ def current_shop_id() -> int:
     return _current.get() or DEFAULT_SHOP_ID
 
 
+def other_shop() -> bool:
+    """True when the request belongs to a shop other than Imperial, which has no shop line of its own yet."""
+    return enabled() and current_shop_id() != DEFAULT_SHOP_ID
+
+
 @contextmanager
 def use_shop(shop_id: int | None):
     token = _current.set(int(shop_id) if shop_id else None)
