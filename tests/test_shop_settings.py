@@ -92,7 +92,7 @@ class ShopSettingsTests(unittest.TestCase):
             self.assertTrue(shop.is_test)
             self.assertEqual((shop.kind, shop.timezone, shop.track_arrivals), ("mobile", "America/Phoenix", True))
             self.assertEqual((owner.shop_id, owner.role, owner.must_change_password), (shop.id, "owner", False))
-            self.assertEqual(json.loads(saved["labor_rates"]), {"shop": 120.0, "mobile": 140.0})
+            self.assertEqual(json.loads(saved["labor_rates"]), {"shop": 120.0, "mobile": 140.0, "diesel": 120.0, "cspr": 120.0, "service_call": 0.0})
             self.assertEqual(float(saved["tax_rate"]), 0.086)
             self.assertEqual(json.loads(saved["shop_hours"])["0"], ["08:00", "17:00"])
             page = client.get("/shop/setup?welcome=1")
@@ -137,7 +137,8 @@ class ShopSettingsTests(unittest.TestCase):
             with tenancy.use_shop(shop_id):
                 self.assertEqual(pricing.rates()["shop"], 120.0)
                 self.assertEqual(pricing.rates()["mobile"], 140.0)
-                self.assertEqual(pricing.rates()["diesel"], pricing.DEFAULT_RATES["diesel"])
+                self.assertEqual(pricing.rates()["diesel"], 120.0)  # its own shop rate, not Imperial's
+                self.assertEqual(pricing.rates()["service_call"], 0.0)
                 self.assertEqual(shop_settings.tax_rate(), 0.086)
                 self.assertIsNone(business_settings.raw("google_review_link"))
                 self.assertIsNotNone(business_settings.raw("shop_hours"))
