@@ -55,7 +55,9 @@ BATTERY = (
 )
 
 # Area name (as on the checklist) -> its reading fields.
-GROUPS = {"Tires and tread": TIRES, "Brakes": BRAKES, "Battery and charging": BATTERY}
+# "Batteries and charging" is the semi checklist's name for the same battery test.
+GROUPS = {"Tires and tread": TIRES, "Brakes": BRAKES, "Battery and charging": BATTERY,
+          "Batteries and charging": BATTERY}
 _FIELDS = {f.key: f for group in GROUPS.values() for f in group}
 
 
