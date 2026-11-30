@@ -188,6 +188,15 @@ def create_ro(
     return RedirectResponse(f"/ro/{ro.id}", status_code=302)
 
 
+def _trip_note(request: Request, ro_id: int) -> str | None:
+    """The one-time note after a Port to port tap, shown only on the job it was for."""
+    note = request.session.get("trip_note")
+    if isinstance(note, dict) and note.get("ro") == ro_id:
+        request.session.pop("trip_note", None)
+        return str(note.get("note") or "")[:200] or None
+    return None
+
+
 @router.get("/{ro_id}", response_class=HTMLResponse)
 def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -211,9 +220,15 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         .all()
     )
     from app import job_texts  # the read-only "Texts with ..." card
+    from app import uhaul  # U-Haul jobs: no customer approval text, Snap or deposit
+    uhaul_job = uhaul.for_job(db, ro.id)
     from app import part_images
     part_pics = part_images.for_job(db, ro, sourced_parts)
+    from app import port_times  # Port to port card on mobile jobs
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "uhaul_job": uhaul_job,
+        "trip": port_times.card(db, ro) if uhaul_job is None else None,
+        "trip_note": _trip_note(request, ro.id),
         "request": request, "user": user, "ro": ro, "techs": techs,
         "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES),
         "deposit_override_ok": ro_status_policy.deposit_override_ok(ro, user.role),
@@ -235,11 +250,11 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "earlier_inspection": _inspection_followup().for_job(db, ro),
         "conditions": _evidence().CONDITIONS,
         "measure": inspection_measurements,
-        "can_text_link": user.role in SENDERS,
+        "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
-        "deposits": _deposits().summary(ro) if user.role != "tech" else None,
+        "deposits": _deposits().summary(ro) if user.role != "tech" and uhaul_job is None else None,
         "deposit_methods": _deposit_methods() if user.role in ("owner", "admin", "office") else [],
         "deposit_method_labels": _method_labels(),
         "today": _today(),
@@ -252,6 +267,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "canned_jobs": canned_jobs.menu(),
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
+        "recommended": _recommended().for_job(db, ro) if ro.status not in ("delivered", "cancelled") else [],
     })
 
 
@@ -259,6 +275,12 @@ def _inspection_followup():
     from app import inspection_followup
 
     return inspection_followup
+
+
+def _recommended():
+    from app import recommended_service
+
+    return recommended_service
 
 
 def _receipts():
@@ -299,7 +321,7 @@ def _checklist_context(ro) -> dict:
     from app import inspection_checklists
     checklist = inspection_checklists.for_job(ro)
     return {"inspection_areas": checklist["items"], "checklist": checklist,
-            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.lists()]}
+            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.choices_for(ro)]}
 
 
 def _evidence():
@@ -661,6 +683,29 @@ def part_picture(link: str) -> tuple[str | None, str | None, str]:
     image = part_images.image_from_link(clean)
     return clean, image, "" if image else "none"
 
+
+@router.post("/{ro_id}/recommendations/{line_id}/add")
+def add_recommendation(request: Request, ro_id: int, line_id: int, db: Session = Depends(get_db)):
+    """Copies a next recommended service from this car's earlier job onto this one, still needing approval."""
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    if not ro or ro.status in ("delivered", "cancelled"):
+        raise HTTPException(404, "Job not found.")
+    line = next((li for li in _recommended().for_job(db, ro) if li.id == line_id), None)
+    if line is None:
+        return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)  # already added or removed
+    invoice = next((inv for inv in ro.invoices if inv.status != "void"), None)
+    if invoice and (invoice.status != "draft" or invoice.customer_signed_at):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=invoiced#line-items", status_code=303)
+    _recommended().add_to_job(db, line, ro, user.username)
+    if invoice:
+        from app.routes.invoices import refresh_draft
+        db.refresh(ro)
+        refresh_draft(db, invoice, ro)
+    db.commit()
+    return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)
 
 
 def line_item_revision(li):

@@ -38,6 +38,17 @@ class AutoPickTests(unittest.TestCase):
         self.assertEqual(checklists.auto_key(job("Volvo", "S80")), "car")
         self.assertEqual(checklists.auto_key(job("Ford", "E-450", "6.8L V10", fleet="U-Haul Shop 478000")), "uhaul")
 
+    def test_gas_vehicles_never_get_or_see_diesel_lists(self):
+        gas_sprinter = job("Mercedes-Benz", "Sprinter 2500", "2.0L I4 gas")
+        self.assertEqual(checklists.auto_key(gas_sprinter), "car")
+        self.assertEqual(checklists.auto_key(job("Ford", "Transit Connect", "2.5L I4")), "car")
+        keys = [c["key"] for c in checklists.choices_for(job("Honda", "Civic", "2.0L I4"))]
+        self.assertEqual(keys, ["car", "uhaul"])
+        self.assertNotIn("diesel", [c["key"] for c in checklists.choices_for(job("Ford", "F-250", "6.2L V8"))])
+        # engine not filled in yet: everything stays on offer
+        self.assertIn("diesel", [c["key"] for c in checklists.choices_for(job("Ford", "F-250", ""))])
+        self.assertIn("diesel", [c["key"] for c in checklists.choices_for(job("Ram", "2500", "6.7L Cummins"))])
+
     def test_car_list_is_the_same_ten_areas_as_before(self):
         from app.routes import ro_evidence
         self.assertEqual(checklists.by_key("car")["items"], list(ro_evidence.INSPECTION_AREAS))
@@ -106,6 +117,19 @@ class ChecklistPageTests(unittest.TestCase):
         store.clear_cache()
         self.assertEqual(json.loads(store.raw(checklists.PICKS) or "{}"), {})
         self.assertEqual(tech.post("/ro/5/inspection/checklist", data={"checklist": "nope"}).status_code, 422)
+
+    def test_diesel_list_cannot_be_picked_on_a_gas_vehicle_and_an_old_pick_is_ignored(self):
+        owner = self.sign_in()
+        owner.post("/ro/5/inspection/checklist", data={"checklist": "semi"})
+        with self.Session() as db:
+            db.get(Vehicle, 1).engine = "6.4L HEMI V8"
+            db.commit()
+        store.clear_cache()
+        page = owner.get("/ro/5").text
+        self.assertIn('<option value="car" selected', page)
+        self.assertNotIn('value="diesel"', page)
+        self.assertNotIn('value="semi"', page)
+        self.assertEqual(owner.post("/ro/5/inspection/checklist", data={"checklist": "diesel"}).status_code, 422)
 
     def test_old_form_without_area_names_still_uses_the_jobs_list(self):
         self.sign_in().post("/ro/5/inspection", data={"cond_0": "good"})
