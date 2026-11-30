@@ -100,7 +100,8 @@
       var action = elt.getAttribute("action") || location.pathname;
       var path = action;
       try { path = new URL(action, location.href).pathname; } catch (e) {}
-      if (elt.hasAttribute("data-no-app") || (elt.target && elt.target !== "_self")
+      // A form with no action is sent by the page's own script (fetch), so htmx must not send it too.
+      if (!elt.hasAttribute("action") || elt.hasAttribute("data-no-app") || (elt.target && elt.target !== "_self")
           || (elt.getAttribute("enctype") || "").toLowerCase() === "multipart/form-data"
           || FULL_PAGE.test(path)) skip = true;
     }

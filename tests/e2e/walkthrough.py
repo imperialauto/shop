@@ -58,6 +58,12 @@ def flows(page, device):
     page_options = DEVICE_OPTIONS[device]
     context = {}
 
+    def settle(p=None):
+        """An in-place (htmx) post returns from click() before the new page is in; wait for it."""
+        p = p or page
+        p.wait_for_function("() => !document.querySelector('.htmx-request')", timeout=15000)
+        p.wait_for_load_state("networkidle")
+
     def login():
         page.goto(BASE + "/login")
         page.fill("[name=username]", "walkthrough")
@@ -105,13 +111,16 @@ def flows(page, device):
         task.get_by_text("Pick a time", exact=True).click()
         task.get_by_label("Remind me (Phoenix time)").fill("2027-01-08T14:00")
         task.get_by_role("button", name="Save").click()
+        settle()
         assert "2:00 PM" in task.inner_text()
         measure(page, "master-tasks", device, 200, [])
         task.get_by_role("button", name="✓ Done").click()
+        settle()
         assert task.count() == 0
         page.goto(BASE + "/dashboard/tasks?tab=done&scope=review")
         assert task.is_visible()
         task.get_by_role("button", name="Reopen").click()
+        settle()
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")
         assert task.is_visible()
 
@@ -119,6 +128,7 @@ def flows(page, device):
         page.get_by_label("New task", exact=True).fill(created_title)
         page.get_by_role("form", name="Add a shop task").get_by_label("RO number", exact=True).fill("1")
         page.get_by_role("button", name="Add", exact=True).click()
+        settle()
         assert page.locator("article").filter(has_text=created_title).is_visible()
         stored = page.request.get(
             BASE + f"/internal/imperial/tasks/{task_id}",
@@ -129,16 +139,20 @@ def flows(page, device):
         assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00"
 
         page.get_by_role("link", name="My To-do", exact=True).click()
+        settle()
         assert not page.get_by_text(created_title, exact=True).count()
         todo_title = f"Call the fixture vendor on {device}"
         page.get_by_label("New to-do").fill(todo_title)
         page.get_by_role("form", name="Add a personal to-do").get_by_role("button", name="Add", exact=True).click()
+        settle()
         todo = page.locator("article").filter(has_text=todo_title)
         assert todo.is_visible()
         todo.get_by_role("button", name="Backburner").click()
+        settle()
         assert not todo.is_visible()
         page.get_by_text("Backburner (", exact=False).click()
         todo.get_by_role("button", name="Do now").click()
+        settle()
         assert todo.is_visible()
 
     def customer():
@@ -317,6 +331,7 @@ def flows(page, device):
         page.fill("form[action='/settings/users/create'] [name=username]", name)
         page.fill("form[action='/settings/users/create'] [name=password]", temporary)
         page.click("form[action='/settings/users/create'] button[type=submit]")
+        settle()
         assert "Login created" in page.inner_text("body")
         hire = sign_in(name, temporary)
         assert "/settings" in hire.url, hire.url
@@ -325,12 +340,14 @@ def flows(page, device):
         hire.fill("[name=current_password]", temporary)
         hire.fill("[name=new_password]", chosen)
         hire.click("form[action='/settings/change-password'] button[type=submit]")
+        settle(hire)
         assert "Password updated" in hire.inner_text("body")
         assert hire.goto(BASE + "/ro/").status == 200
         hire.context.close()
         row = page.locator("tr", has_text=name)
         page.goto(BASE + "/settings")
         row.locator("button", has_text="Turn off").click()
+        settle()
         assert "turned off" in page.inner_text("body")
         off = sign_in(name, chosen)
         assert "/login" in off.url, off.url
