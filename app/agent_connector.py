@@ -43,7 +43,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLS
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app import agent_keys, board_agent, change_review, question_agent, shop_board, website_alerts
+from app import agent_keys, board_agent, change_review, question_agent, shop_board, suggestion_agent, website_alerts
 from app.auth import get_current_user
 from app.config import SECRET_KEY
 from app.database import get_db
@@ -558,6 +558,21 @@ TOOLS = {
                                 "happened, or he answered it somewhere else). By question_id or task_key.",
                                 question_agent.QuestionWithdraw,
                                 lambda db, key, a: question_agent.withdraw(db, key, a), False),
+    "add_suggestion": ("board", "Put an improvement idea on the owner's Suggestions page for him to Approve or "
+                       "Pass: a dashboard or website fix, an automation, a cost cut, an iPhone shortcut. Use it every "
+                       "time you think of something that would help and isn't already being built, instead of "
+                       "leaving it in a chat. One idea per call, specific. An idea already on the list, or one he "
+                       "passed on, isn't added again. Nothing is sent to anyone and nothing changes until he "
+                       "approves it.", suggestion_agent.SuggestionAdd,
+                       lambda db, key, a: suggestion_agent.add(db, key, a), False),
+    "list_suggestions": ("board", "The owner's Suggestions list: ideas he approved that are waiting for you to "
+                         "build, ones being built, ones still waiting on him, and the titles he passed on (don't "
+                         "suggest those again). Read only.", suggestion_agent.SuggestionList,
+                         lambda db, key, a: suggestion_agent.list_suggestions(db, a), True),
+    "update_suggestion": ("board", "Mark an approved suggestion building (you started it) or built (done; his usual "
+                          "okay still decides if it goes live), or withdraw one still waiting on him that no longer "
+                          "makes sense. You can't approve or pass one for him.", suggestion_agent.SuggestionUpdate,
+                          lambda db, key, a: suggestion_agent.update(db, key, a), False),
     "list_board_timers": ("board", "Countdown timers showing on the shop TV, soonest first, with time left; one that "
                           "ran out shows as time up for a while.", _Empty,
                           lambda db, key, a: board_agent.list_timers(db), True),
