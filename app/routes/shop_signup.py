@@ -132,6 +132,9 @@ def signup(request: Request, name: str = Form(""), kind: str = Form(""), phone: 
     rates = {"shop": _money(shop_rate), "mobile": _money(mobile_rate or shop_rate)}
     if None in rates.values():
         return back("rate")
+    # The rates a new shop didn't type start at its own shop rate (diesel, customer's parts) and no service
+    # call, never Imperial's numbers. Each one can be changed on its setup page.
+    rates.update(diesel=rates["shop"], cspr=rates["shop"], service_call=0.0)
     tax = _tax_percent(tax_percent)
     if tax is None:
         return back("tax")
