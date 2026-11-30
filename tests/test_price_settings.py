@@ -142,6 +142,27 @@ class OwnerChangesKeyPermissions(_Setup):
         r = self.client.post(PRICES, headers=headers, json={"labor_rates": {"shop": 155}})
         self.assertEqual(r.status_code, 200, r.text)
 
+    def test_boxes_show_without_an_extra_tap_and_saving_says_so(self):
+        key_id, _ = self.issue(scopes=READER)
+        owner = self.sign_in("owner")
+        page = owner.get("/settings").text
+        self.assertNotIn("<details", page.split("Assistant Access", 1)[1].split("New Key", 1)[0])
+        self.assertIn(f'action="/settings/users/assistant-keys/{key_id}/scopes"', page)
+        self.assertIn("Save changes", page)
+        r = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes",
+                       data={"scopes": READER + ["settings:prices"]}, follow_redirects=False)
+        self.assertEqual(r.headers["location"], f"/settings?agent_saved={key_id}#key-{key_id}")
+        page = owner.get(f"/settings?agent_saved={key_id}").text
+        self.assertIn("Saved.", page)
+        self.assertNotIn("Saved.", owner.get("/settings").text)
+
+    def test_revoking_says_so(self):
+        key_id, _ = self.issue(scopes=READER)
+        owner = self.sign_in("owner")
+        r = owner.post(f"/settings/users/assistant-keys/{key_id}/revoke", follow_redirects=False)
+        self.assertEqual(r.headers["location"], "/settings?agent_revoked=1#assistant-keys")
+        self.assertIn("Key revoked.", owner.get("/settings?agent_revoked=1").text)
+
     def test_only_the_owner_can_and_not_with_every_box_unticked(self):
         key_id, _ = self.issue(scopes=READER)
         office = self.sign_in("office")
