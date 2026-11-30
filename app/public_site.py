@@ -28,7 +28,8 @@ BUSINESS = {
     "hours": [
         ("Monday – Friday", "11 AM – 7 PM"),
         ("Saturday", "12 PM – 5 PM"),
-        ("Sunday", "Closed, except qualifying emergency roadside service"),
+        ("Sunday", "Shop closed"),
+        ("Roadside and mobile diesel", "24 hours, 7 days"),
     ],
 }
 
@@ -45,6 +46,8 @@ class ServiceLine:
     # Owner-approved price list shown on the page: column headings and (name, description, prices) rows.
     price_columns: tuple[str, ...] = ()
     price_rows: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
+    # Optional line shown under the page headline, such as round-the-clock roadside hours.
+    tagline: str = ""
 
 
 SERVICE_LINES: tuple[ServiceLine, ...] = (
@@ -78,12 +81,13 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
     ),
     ServiceLine(
         "heavy-duty", "Heavy-duty diesel trucks",
-        "Semis, 18-wheelers, box trucks and medium-duty diesel work trucks.",
+        "Semis, 18-wheelers, box trucks and medium-duty diesel work trucks. Roadside help 24/7.",
         "We repair heavy-duty and medium-duty diesel trucks, at the shop or where the truck broke down.",
         ("18-wheelers and Class 8 semis", "Box trucks and medium-duty work trucks",
          "No-start, charging and starting systems", "Fuel, cooling and air system repairs",
          "Electrical and module diagnostics"),
         note="Large trucks are often repaired on site. Tell us where the truck is when you send a request.",
+        tagline="Broken down at night? Roadside service runs 24/7.",
     ),
     ServiceLine(
         "fleet", "Fleet service",
@@ -94,12 +98,13 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
     ),
     ServiceLine(
         "mobile-roadside", "Mobile no-start and roadside",
-        "18-wheeler jump starts, no-start calls and on-site repairs when a vehicle can't come to us.",
+        "24/7 18-wheeler jump starts, no-start calls and on-site repairs when a vehicle can't come to us.",
         "Stuck with a truck or car that won't start? We come to you for jump starts, no-start diagnosis and on-site repairs.",
         ("18-wheeler and semi jump starts", "No-start diagnosis at your location",
          "Batteries, starters, alternators and belts", "Air system and charging problems",
          "Cars, pickups, work trucks and Class 8 semis"),
         note="Roadside work is quoted when we confirm the call. Send a roadside request online, or call for emergencies.",
+        tagline="Open 24 hours, 7 days a week, including nights, weekends and holidays.",
     ),
     ServiceLine(
         "towing", "Towing and roadside dispatch",
@@ -107,6 +112,7 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
         "Broken down or need a vehicle moved? Send the location and vehicle details. If you are in danger, call 911 first.",
         ("Towing requests", "Roadside help requests", "Vehicle bring-ins for repairs"),
         note="Dispatch requests need staff confirmation. Nothing is dispatched until we confirm it with you.",
+        tagline="Roadside dispatch 24/7.",
     ),
     ServiceLine(
         "rentals", "Vehicle rentals",
