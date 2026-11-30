@@ -555,7 +555,7 @@
     <span class="text-xs" data-area-note="{{ area }}" role="status"></span>
   </div>
   {%- endmacro %}
-  <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2">
+  <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2" data-inspection-form>
     {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}
     {% set rows = (inspection_areas|list) + (extra|map(attribute='area')|list) %}
     {% for area in rows %}{% set r = saved.get(area) %}
@@ -626,7 +626,7 @@
     <p class="text-stone-500 text-xs mt-1">Adds a 1 hr labor line at this job's labor rate with the note on it. Edit it to the ALLDATA time. Nothing is sent.</p>
   </div>
   {% endif %}
-  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Readings pick a status for you (tread 2/32 or less, pads 3 mm or less, a failed battery = Needs attention); change it if you know better. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
+  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Readings pick a status for you (tread 2/32 or less, pads 3 mm or less, a rotor at or under its minimum, a failed battery = Needs attention); change it if you know better. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
   <script>
   (function () {
     var T = {{ measure.thresholds_for_js()|tojson }};
@@ -661,6 +661,21 @@
         else if (s && select.value !== s) note.textContent += " (you picked " + (words[select.value] || "Not checked") + ")";
       }
       box.addEventListener("input", update); box.addEventListener("change", update); update();
+    });
+    // Readings typed with no status and none they settle on their own (say, tested CCA without the rating):
+    // stop here and say so, rather than lose everything typed to an error page.
+    var form = document.querySelector("[data-inspection-form]");
+    if (form) form.addEventListener("submit", function (e) {
+      var stuck = null;
+      form.querySelectorAll("[data-readings]").forEach(function (box) {
+        var select = document.getElementById(box.dataset.cond), any = false;
+        box.querySelectorAll("[data-m]").forEach(function (el) { if (el.value !== "") any = true; });
+        if (any && select.value === "" && !stuck) stuck = {box: box, select: select};
+      });
+      if (!stuck) return;
+      e.preventDefault();
+      stuck.box.querySelector("[data-suggest]").textContent = "Pick a status. These readings don't settle it on their own.";
+      stuck.select.focus();
     });
   })();
   </script>

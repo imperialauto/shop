@@ -44,6 +44,14 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(m.suggest({"volts": 12.1}), "watch")
         self.assertIsNone(m.suggest({"cca_rated": 650}))
 
+    def test_semi_battery_area_takes_the_battery_test(self):
+        from app.inspection_checklists import DEFAULTS
+        semi = next(row for row in DEFAULTS if row["key"] == "semi")
+        battery = [item for item in semi["items"] if "atter" in item]
+        self.assertTrue(battery)
+        for item in battery:
+            self.assertEqual(m.fields_for(item), m.BATTERY)
+
     def test_parse_rejects_bad_numbers(self):
         self.assertEqual(m.parse("Tires and tread", {"m_tread_lf": "6", "m_tread_rf": " ", "m_pad_lf": "4"}), {"tread_lf": 6})
         with self.assertRaises(ValueError):
