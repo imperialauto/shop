@@ -46,6 +46,8 @@ class InstantQuoteTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override
         self.store_patch = patch.object(store, "SessionLocal", self.Session)
         self.store_patch.start()
+        self.supplies_patch = patch.object(instant_quote, "shop_supplies_rule", return_value=(8.0, 35.0))  # the shop's rule: on, 8%, $35
+        self.supplies_patch.start()
         store.clear_cache()
         self.read_only = app.state.read_only
         app.state.read_only = False
@@ -57,6 +59,7 @@ class InstantQuoteTests(unittest.TestCase):
             db.commit()
 
     def tearDown(self):
+        self.supplies_patch.stop()
         self.store_patch.stop()
         store.clear_cache()
         app.state.read_only = self.read_only
@@ -121,6 +124,15 @@ class InstantQuoteTests(unittest.TestCase):
         job = instant_quote.clean([{**ALTERNATOR, "hours": 8.0, "vehicles": []}])[0]
         quote = instant_quote.price(None, job, 2012, "Ram", "2500")
         self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [35.0])  # 8% of $1,200 is $96, capped at $35
+
+    def test_supplies_follow_the_shops_own_rule_and_none_when_it_is_off(self):
+        job = instant_quote.clean([ALTERNATOR])[0]
+        with patch.object(instant_quote, "shop_supplies_rule", return_value=None):
+            quote = instant_quote.price(None, job, 2012, "Toyota", "Camry")
+        self.assertNotIn("Shop supplies", [l[0] for l in quote.lines])
+        with patch.object(instant_quote, "shop_supplies_rule", return_value=(10.0, 20.0)):
+            quote = instant_quote.price(None, job, 2012, "Toyota", "Camry")
+        self.assertEqual([l[3] for l in quote.lines if l[0] == "Shop supplies"], [20.0])  # 10% of $225 is $22.50, most $20
 
     def test_a_job_without_numbers_is_not_priced(self):
         no_hours = instant_quote.clean([{**ALTERNATOR, "hours": None, "vehicles": []}])

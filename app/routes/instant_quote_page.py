@@ -28,7 +28,7 @@ def _page(request, user, status=200, **extra):
             for j in instant_quote.jobs()]
     return templates.TemplateResponse("instant_quotes.html", {
         "request": request, "user": user, "jobs": rows, "rates": pricing.rates(), "live": instant_quote.enabled(),
-        "supplies_percent": instant_quote.SUPPLIES_PERCENT, "supplies_cap": instant_quote.SUPPLIES_CAP, **extra},
+        "supplies": instant_quote.shop_supplies_rule(), **extra},
         status_code=status)
 
 

@@ -7,7 +7,7 @@ The price is the owner's own numbers only, never a guess:
 - parts from what the shop last charged for the same parts on the same kind of vehicle
   (past job lines, which carry the AutoZone cost with no markup), else the price book's
   parts price;
-- shop supplies on hour-based jobs (8% of labor, capped at $35, the owner's rule Nov 28 2026),
+- shop supplies on hour-based jobs, by the shop's own supplies rule on Settings (off: none),
   none on fixed-price
   packages such as the oil change and front brakes;
 - tax at the one shop rate, on parts only.
@@ -31,8 +31,6 @@ from app import business_settings, pricing
 
 SETTING = "instant_quotes"
 RATE_KINDS = ("shop", "diesel")
-SUPPLIES_PERCENT = 8.0  # owner's rule, Nov 28 2026: 8% of labor, $35 cap per job
-SUPPLIES_CAP = 35.0
 LAST_PAID_DAYS = 365
 YEAR_SPREAD = 2  # a past job counts for "last paid" when the model year is this close
 MAX_JOBS = 40
@@ -284,8 +282,9 @@ def price(db, job: dict, year, make, model, where: str = "shop", diesel: bool = 
         quote.lines.append((f"{job['name']} labor ({hours:g} hr at ${rate:,.0f}/hr)", "labor", 1, labor, False))
     if parts > 0:
         quote.lines.append((f"{job['name']} parts", "part", 1, round(parts, 2), True))
-    if job["supplies"] and labor > 0:
-        quote.lines.append(("Shop supplies", "misc", 1, round(min(labor * SUPPLIES_PERCENT / 100, SUPPLIES_CAP), 2), False))
+    supplies = shop_supplies_rule()
+    if job["supplies"] and labor > 0 and supplies:
+        quote.lines.append(("Shop supplies", "misc", 1, round(min(labor * supplies[0] / 100, supplies[1]), 2), False))
     if onsite:
         call = pricing.rates()["service_call"]
         quote.mobile_fee = round(call + zone.fee, 2)
@@ -322,14 +321,31 @@ def add_to_job(db, ro, quote: Quote) -> list:
     return added
 
 
+def shop_supplies_rule() -> tuple[float, float] | None:
+    """(percent of labor, most per job) from the shop's own supplies rule on Settings; None when it is off,
+    so the website price matches what the job itself adds."""
+    from app import shop_supplies
+    rule = shop_supplies.rules()
+    return (rule["rate"] * 100, rule["cap"]) if rule["on"] else None
+
+
 def owner_note(quote: Quote) -> str:
     """What the owner reads on the job and in his queue."""
     labor = ("labor at the package price" if quote.rate_kind == "package" else
              f"labor from {quote.hours_source} ({quote.hours:g} hr at ${quote.rate:,.0f}/hr, {quote.rate_kind})")
     return (f"Instant website price shown: ${quote.total:,.2f} with tax. {labor[0].upper() + labor[1:]}; "
             f"parts from {quote.parts_source}. "
-            "Check the VIN, ALLDATA hours and parts, then press Ask customer to approve. "
-            "After the customer approves, enter it in ALLDATA Shop Manager.")
+            "Check the VIN, book hours and parts, then press Ask customer to approve."
+            + ("" if _other_shop() else " After the customer approves, enter it in ALLDATA Shop Manager."))
+
+
+def _other_shop() -> bool:
+    """Another shop's login or site (shops switched on); its owner doesn't use Imperial's ALLDATA."""
+    try:
+        from app import tenancy
+    except ImportError:  # one shop only
+        return False
+    return tenancy.enabled() and tenancy.current_shop_id() != tenancy.DEFAULT_SHOP_ID
 
 
 # ── Settings page text ───────────────────────────────────────────────────────
