@@ -54,12 +54,12 @@ CONTACT_OPTIONS = OrderedDict([("text", "Text"), ("call", "Call"), ("email", "Em
 
 FAQ = (
     ("Where are you located?", "7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307."),
-    ("What are your hours?", "Monday to Friday 11 AM to 7 PM, Saturday 12 PM to 5 PM. Closed Sunday, except qualifying emergency roadside service."),
+    ("What are your hours?", "The shop is open Monday to Friday 11 AM to 7 PM and Saturday 12 PM to 5 PM. Roadside and mobile diesel service runs 24 hours a day, 7 days a week."),
     ("Can I book online?", "Standard services can be booked online when a time is open. Complex repairs need an estimate and your approval first."),
     ("Do you come to me?", "Selected services can be done at your location, depending on your address. A mobile fee and travel time apply where shown."),
     ("Will I get an estimate before repairs?", "Yes. Complex repairs start with an estimate, and work starts after you approve it."),
     ("How do I check on my vehicle?", "Use the repair status page with your reference number and phone number."),
-    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks and fleet units."),
+    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks and fleet units. Roadside calls for semis run 24/7."),
     ("Do you tow?", "Yes. Send a towing request with the location and we will confirm it with you before anyone is dispatched."),
 )
 STATUS_LIMIT = SubmissionLimiter(limit=20, control="status_hourly_limit")
