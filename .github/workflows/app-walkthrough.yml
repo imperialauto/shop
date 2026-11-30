@@ -44,6 +44,7 @@ jobs:
           PUBLIC_AUTO_TIMES: '{"resources":["bay-2"],"step_minutes":60}'
           PUBLIC_MOBILE_ZONES: '{"85000":{"fee":5,"travel_minutes":30}}'
           MULTI_SHOP_ENABLED: 'true'
+          SHOP_SIGNUP_ENABLED: 'true'
           AGENT_API_ENABLED: 'true'
           APPOINTMENT_FEED_ENABLED: 'true'
           MAIL_INBOX_ENABLED: 'true'
