@@ -187,6 +187,15 @@ def create_ro(
     return RedirectResponse(f"/ro/{ro.id}", status_code=302)
 
 
+def _trip_note(request: Request, ro_id: int) -> str | None:
+    """The one-time note after a Port to port tap, shown only on the job it was for."""
+    note = request.session.get("trip_note")
+    if isinstance(note, dict) and note.get("ro") == ro_id:
+        request.session.pop("trip_note", None)
+        return str(note.get("note") or "")[:200] or None
+    return None
+
+
 @router.get("/{ro_id}", response_class=HTMLResponse)
 def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -210,9 +219,15 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         .all()
     )
     from app import job_texts  # the read-only "Texts with ..." card
+    from app import uhaul  # U-Haul jobs: no customer approval text, Snap or deposit
+    uhaul_job = uhaul.for_job(db, ro.id)
     from app import part_images
     part_pics = part_images.for_job(db, ro, sourced_parts)
+    from app import port_times  # Port to port card on mobile jobs
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "uhaul_job": uhaul_job,
+        "trip": port_times.card(db, ro) if uhaul_job is None else None,
+        "trip_note": _trip_note(request, ro.id),
         "request": request, "user": user, "ro": ro, "techs": techs,
         "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES),
         "deposit_override_ok": ro_status_policy.deposit_override_ok(ro, user.role),
@@ -231,11 +246,11 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
         "conditions": _evidence().CONDITIONS,
-        "can_text_link": user.role in SENDERS,
+        "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
-        "deposits": _deposits().summary(ro) if user.role != "tech" else None,
+        "deposits": _deposits().summary(ro) if user.role != "tech" and uhaul_job is None else None,
         "deposit_methods": _deposit_methods() if user.role in ("owner", "admin", "office") else [],
         "deposit_method_labels": _method_labels(),
         "today": _today(),

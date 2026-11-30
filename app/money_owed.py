@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session, joinedload
 
-from app import approval_links, job_deposits, job_stage, payment_options
+from app import approval_links, job_deposits, job_stage, payment_options, ro_status_policy
 from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
 from app.models import Invoice, LineItem, RepairOrder
 
@@ -77,6 +77,13 @@ def _finished_at(ro):
     return max(done) if done else ro.updated_at
 
 
+def _uhaul_settled(db: Session, ro_id: int) -> bool:
+    """The U-Haul page shows this job's PO as paid."""
+    from app import uhaul
+    req = uhaul.for_job(db, ro_id)
+    return req is not None and req.status == "paid"
+
+
 def rows(db: Session, now: datetime | None = None) -> dict:
     from app.routes.invoices import totals_for
     now = now or datetime.now(timezone.utc)
@@ -107,6 +114,8 @@ def rows(db: Session, now: datetime | None = None) -> dict:
     for ro in jobs:
         if ro.id in invoiced or not job_stage.is_work(ro) or not _finished(ro):
             continue
+        if ro_status_policy.paid_by_uhaul(ro) and _uhaul_settled(db, ro.id):
+            continue  # U-Haul billed and paid it through its portal, so nothing is owed here
         total = totals_for([li for li in ro.line_items if li.billable])[3]
         left = round(total - job_deposits.unapplied_total(ro), 2)
         if left <= 0:
