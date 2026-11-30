@@ -19,6 +19,23 @@ def _car_here(ro) -> bool:
     return shop_board.car_here(ro)
 
 
+def shop_name(user) -> str | None:
+    """Another shop's own name for the menu and page titles; None for Imperial."""
+    from app import permissions
+    if not permissions.other_shop(user):
+        return None
+    from app.database import SessionLocal
+    from app.shop_model import Shop
+    db = SessionLocal()
+    try:
+        shop = db.get(Shop, user.shop_id)
+        return (shop.name if shop else None) or "Your shop"
+    except Exception:  # noqa: BLE001 - a menu label never breaks a page
+        return "Your shop"
+    finally:
+        db.close()
+
+
 class Jinja2Templates(_Base):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -34,6 +51,9 @@ class Jinja2Templates(_Base):
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist
+        from app import permissions
+        self.env.globals["other_shop"] = permissions.other_shop  # another shop's login: hide Imperial-only pages
+        self.env.globals["shop_name"] = shop_name  # the signed-in shop's own name, for another shop
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
         if args and isinstance(args[0], str):

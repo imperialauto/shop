@@ -113,6 +113,24 @@ class MultiShopTests(unittest.TestCase):
             self.assertNotIn("Imperial job", other.get("/ro/").text)
             self.assertEqual(other.get("/settings/shops").status_code, 403)
 
+    def test_another_shop_cannot_open_imperials_own_pages_or_see_them_in_the_menu(self):
+        with self.on():
+            self.add_test_shop(self.sign_in())
+            other = self.second_shop_owner()
+            for path in ("/changes", "/alerts", "/finance/", "/finance/costs", "/notifications", "/questions",
+                         "/suggestions", "/mail", "/uhaul", "/settings/security-privacy", "/settings/phone-times"):
+                self.assertEqual(other.get(path).status_code, 403, path)
+            self.assertEqual(other.post("/board/todos", data={"title": "Not ours"}).status_code, 403)
+            home = other.get("/dashboard")
+            self.assertEqual(home.status_code, 200)
+            for link in ('href="/changes"', 'href="/alerts"', 'href="/finance/"', 'href="/notifications"', "Report a problem"):
+                self.assertNotIn(link, home.text, link)
+            self.assertNotIn("Imperial Auto Care<small>", home.text)
+            self.assertNotIn("Imperial Auto Care", home.text.split("</title>")[0])
+            owner = self.sign_in()  # Imperial's own owner still has everything
+            self.assertEqual(owner.get("/changes").status_code, 200)
+            self.assertIn('href="/changes"', owner.get("/dashboard").text)
+
     def test_new_records_belong_to_the_shop_that_made_them_even_with_the_same_phone(self):
         with self.on():
             owner = self.sign_in()
