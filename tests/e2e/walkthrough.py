@@ -19,7 +19,17 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("questions", "/questions"), ("site-faq", "/site/faq"), ("site-status", "/site/status"),
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"),
+         # Added Nov 30: every staff page and public page, on a phone and a computer.
+         ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
+         ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
+         ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
+         ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
+         ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
+         ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
+         ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
+         ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
+         ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
          ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
          ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
 # Every customer service page, on phone and computer.
@@ -29,13 +39,20 @@ PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
 
 def measure(page, label, device, status, errors):
     metrics = page.evaluate("""() => {
-      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      // checkVisibility() also skips what sits inside a closed <details>, which Chrome lays out but does not show.
+      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && (!el.checkVisibility || el.checkVisibility()); };
       const inView = (el) => { const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; };
       const targets = [...document.querySelectorAll('a,button,select,input:not([type=hidden]),textarea')].filter(visible).filter(inView);
       const small = targets.filter(el => el.getBoundingClientRect().height < 40).map(el => (el.innerText || el.name || el.tagName).trim().slice(0, 30));
       const unreadable = [...document.querySelectorAll('input,select,textarea')].filter(visible).filter(el => parseFloat(getComputedStyle(el).fontSize) < 16).length;
+      // A button the user can't reach: past the right edge of the screen (often inside a wide table) or left of it.
+      const offscreen = [...document.querySelectorAll('button,input[type=submit],a.btn-primary,a.btn-danger,a.btn-gold,a.btn')].filter(visible)
+        .filter(el => !el.closest('[aria-hidden=true],dialog:not([open]),.hidden'))
+        .filter(el => { const r = el.getBoundingClientRect(); return r.right > innerWidth + 2 || r.left < -2; })
+        .map(el => (el.innerText || el.value || el.name || el.tagName).trim().slice(0, 30));
       return { overflow: document.documentElement.scrollWidth - innerWidth, title: document.title, h1: (document.querySelector('.page-title,h1') || {}).innerText || '',
-               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight };
+               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight,
+               offscreenButtons: [...new Set(offscreen)].slice(0, 8) };
     }""")
     results.append({"device": device, "page": label, "status": status, "errors": errors[:6], **metrics})
     page.screenshot(path=str(OUT / f"{device}-{label}.png"), full_page=True)
@@ -668,6 +685,47 @@ def flows(page, device):
         assert page.input_value("input[name='first_name']") == "Halfway"
     step("report keeps the form", device, report_keeps_form)
 
+    def assistant_key_boxes():
+        # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.
+        page.goto(BASE + "/settings")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        assert box.is_visible(), "price box hidden"
+        box.check()
+        save = card.get_by_role("button", name="Save changes")
+        save.scroll_into_view_if_needed()
+        right = save.bounding_box()["x"] + save.bounding_box()["width"]
+        assert right <= page.viewport_size["width"], "Save changes is off the screen"
+        save.click()
+        page.wait_for_selector("text=Saved.")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert card.locator("input[value='settings:prices']").is_checked()
+        measure(page, "settings-key-saved", device, 200, [])
+        extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
+        revoke = extra.get_by_role("button", name="Revoke")
+        revoke.scroll_into_view_if_needed()
+        assert revoke.is_visible(), "Revoke hidden"
+        revoke.click()
+        page.wait_for_selector("text=Key revoked.")
+        assert page.locator("#assistant-key-list > div", has_text=f"Extra {device}").count() == 0
+    step("assistant key: tick a box, save, revoke", device, assistant_key_boxes)
+
+    def email_compose_fields():
+        page.goto(BASE + "/mail/compose")
+        body = page.inner_text("body")
+        if "Send" not in body:  # no mailbox connected on the test copy: the page must say so plainly
+            assert "connect" in body.lower(), body[:300]
+            return
+        for name in ("to", "subject", "body"):
+            field = page.locator(f"[name={name}]").first
+            field.scroll_into_view_if_needed()
+            assert field.is_visible(), f"{name} hidden"
+        send = page.get_by_role("button", name="Send").first
+        send.scroll_into_view_if_needed()
+        assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
+    step("email: new email form fits", device, email_compose_fields)
+
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
                   "desktop": {"viewport": {"width": 1440, "height": 900}}}
@@ -700,7 +758,8 @@ for result in results:
             expected_not_found.append(result)
         else:
             unexpected.append(result)
-    elif result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2:
+    elif (result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2
+          or result.get("offscreenButtons") or result.get("errors")):
         unexpected.append(result)
 print(json.dumps(unexpected, indent=1))
 print(f"{len(results)} checks, {len(unexpected)} failures, {len(expected_not_found)} expected 404 probes")
