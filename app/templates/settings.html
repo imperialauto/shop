@@ -35,6 +35,12 @@
     <strong>Security &amp; Privacy</strong>
     <div class="text-sm text-stone-400">Every protection in one list: sign-in limits, form limits, browser protections, customer links, privacy notice, terms and what the website shows</div>
   </a>
+  {% if phone_times_on %}
+  <a href="/settings/phone-times" class="card max-w-md" style="display:block; text-decoration:none;">
+    <strong>Port-to-port phone times</strong>
+    <div class="text-sm text-stone-400">Your iPhone marks Left shop and Back at shop on mobile jobs and U-Haul trips, with no tap</div>
+  </a>
+  {% endif %}
   {% endif %}
   <a href="/settings/security" class="card max-w-md" style="display:block; text-decoration:none;">
     <strong>Two-step login</strong>
