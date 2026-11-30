@@ -7,7 +7,8 @@ change, a battery test or a U-Haul job. It is off until the owner turns it on: t
 How it behaves:
 * The supplies line is a misc line named like "Shop supplies (8% of labor, $35 max)". It follows the
   labor on the job while it is still a draft line (not yet sent to the customer, not marked done,
-  no invoice past draft). Once the customer has been asked about it, it is left alone.
+  no invoice past draft). Once the customer has been asked about it, it never goes up, but it comes
+  down when labor on the job is declined, so supplies are never charged on work that isn't done.
 * Raising it on one job: edit the amount on the line. It then becomes a plain "Shop supplies" line
   that the rule never touches again. Any line the shop typed with "shop supplies" in it wins the
   same way, so jobs from before the rule keep exactly what they had.
@@ -148,7 +149,14 @@ def sync(session, ro, rule: dict) -> str | None:
     if autos:
         li = autos[0]
         if not _draft(li):
-            return None  # the customer was already asked about it
+            # The customer was already asked about this figure. It never goes up without asking them
+            # again, but when they turn labor down it comes down to 8% of the labor actually being done
+            # (found Nov 30: declined labor kept its supplies, and a fully declined job still owed them).
+            current = round((li.unit_price or 0) * (li.quantity or 1), 2)
+            if li.approval == "declined" or want >= current - 0.004:
+                return None
+            li.quantity, li.unit_price = 1.0, want
+            return "lowered"
         if want <= 0:
             session.delete(li)
             return "removed"
