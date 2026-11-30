@@ -306,10 +306,13 @@ def status_view(request: Request, db: Session = Depends(get_db)):
     if order is None or not order.public_token or link_expired(order):
         request.session.pop("site_status_view", None)
         return RedirectResponse("/site/status", status_code=303)
+    from app import shop_settings
+    from app.public_site import business_for
     visit = _next_visit(db, order)
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": order, "reference": f"WEB-{order.id}", "view_only": True,
-        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
+        "business": business_for(order.shop_id),
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(order.shop_id)) if visit else "",
         "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
     }, headers=PRIVATE_PAGE)
 
