@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app import tenancy
 from app.ro_status_policy import CLOSED_STATUSES
 from app.approval_links import conversation_key
 from app.dispatch_model import OPEN_STATUSES, DispatchItem, DispatchOutbound
@@ -74,7 +75,9 @@ def for_job(db: Session, ro: RepairOrder, role: str) -> dict | None:
                 "post": f"/invoices/create/{ro.id}", "fields": {}, "button": "Create invoice"} if office else None
     if undecided and ro.status not in STARTED:
         return {"who": "Office", "title": f"Ask the customer to approve {len(undecided)} item{'s' if len(undecided) != 1 else ''}",
-                "detail": (f"Texts {_first(ro)} their approval link from the shop line now." if sender
+                "detail": (f"Makes {_first(ro)}'s approval link for you to send them yourself. Nothing is texted."
+                           if tenancy.other_shop() else
+                           f"Texts {_first(ro)} their approval link from the shop line now." if sender
                            else "Queues the approval text for the owner's YES. Nothing goes out on its own."),
                 "post": f"/ro/{ro.id}/request-approval", "fields": {}, "button": "Ask for approval"} if office else None
     if pending and (not approved or ro.status not in STARTED):
