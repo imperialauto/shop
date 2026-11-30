@@ -1,12 +1,10 @@
 {% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
 {% block title %}Email — Imperial Auto Care{% endblock %}
 {% block content %}
 {% include "mail/_style.html" %}
-<div class="page-header"><div><div class="page-title">Email</div></div></div>
-<div class="page-body ml-wrap">
-  <div class="card">
-    <div class="card-title">Email isn't turned on yet</div>
-    <p style="margin:8px 0 0; color:var(--imp-muted);">The business mailbox comes into the dashboard once its database tables are added and MAIL_INBOX_ENABLED is set to true on Railway. Both wait for your okay.</p>
-  </div>
+<div class="page-body ml-shell" style="max-width:780px;">
+  <h1 class="ml-subject">Email</h1>
+  <div class="ml-list"><div class="ml-empty">{{ ic.i('mail', 34) }}<strong style="color:var(--imp-ink);">Email isn't turned on yet</strong><span>The business mailbox comes into the dashboard once its database tables are added and MAIL_INBOX_ENABLED is set to true on Railway. Both wait for your okay.</span></div></div>
 </div>
 {% endblock %}

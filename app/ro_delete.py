@@ -2,7 +2,7 @@
 
 Only the job and the rows that cannot exist without it are removed. Rows that
 merely point at the job (texts, leads, estimate drafts) are kept and unlinked.
-A job with an invoice or payment, or one that is finished, is never removed,
+A job with an invoice, payment or deposit, or one that is finished, is never removed,
 and nothing is sent to anyone.
 """
 import logging
@@ -18,7 +18,7 @@ from app.models import RepairOrder
 log = logging.getLogger(__name__)
 
 # Never delete rows from these tables as a side effect of removing a job.
-PROTECTED = {"customers", "vehicles", "users", "invoices", "payments"}
+PROTECTED = {"customers", "vehicles", "users", "invoices", "payments", "job_deposits"}
 FINISHED = {"complete", "delivered"}
 MAX_DEPTH = 4
 
@@ -32,6 +32,9 @@ def blockers(ro: RepairOrder) -> list[str]:
     reasons = []
     if ro.invoices:
         reasons.append("It has an invoice. Void or delete the invoice first.")
+    if getattr(ro, "deposits", None):
+        # Even a deposit taken off the job stays as the record of money that came in.
+        reasons.append("It has a deposit on record. Money received is never deleted with a job.")
     if (ro.status or "") in FINISHED:
         reasons.append("The work is marked complete or delivered.")
     return reasons

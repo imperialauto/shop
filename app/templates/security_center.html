@@ -54,7 +54,7 @@
       <label style="display:block"><strong>{{ c.title }}</strong>{% if row.changed %} <span class="badge badge-fleet">changed</span>{% elif row.from_railway %} <span class="badge badge-intake">set in Railway</span>{% endif %}
         <span style="display:block;margin-top:2px" class="text-sm text-stone-400 mb-2">{{ c.help }}</span>
         <textarea name="{{ c.key }}" rows="3" class="form-input" style="width:100%">{{ row.display }}</textarea></label>
-      {% if c.key == 'hidden_services' %}<span style="display:block;margin-top:2px" class="text-sm text-stone-400">Short names: auto-repair, diesel, heavy-duty, european-sprinter, dps6-transmission, fleet, mobile-roadside, towing, rentals, nvzn-customs.</span>{% endif %}
+      {% if c.key == 'hidden_services' %}<span style="display:block;margin-top:2px" class="text-sm text-stone-400">Short names: auto-repair, diesel, heavy-duty, european-sprinter, dps6-transmission, fleet, mobile-roadside, towing, rentals, window-tint-wraps, detailing, paint-correction-ceramic.</span>{% endif %}
       {% endif %}
     </div>
     {% endfor %}

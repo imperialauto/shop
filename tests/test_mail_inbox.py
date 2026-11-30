@@ -477,6 +477,29 @@ class PageTests(_Setup):
         self.assertEqual(resp.headers["location"], "/mail?note=synced")
         self.assertIn("new one", self.client.get("/mail").text)
 
+    def test_check_now_while_another_check_runs(self):
+        self.fake.add(mail_fake.raw_message("s2", "ts2", "friend@example.test", "later one", "hi"))
+        with patch.object(mail_sync, "_claim_sync_lock", return_value=False):
+            resp = self.client.post("/mail/sync", data={"next": "/mail"})
+        self.assertEqual(resp.headers["location"], "/mail?note=busy")
+        self.assertIn("Already checking for mail", self.client.get("/mail?note=busy").text)
+        with self.Session() as db:
+            self.assertEqual(db.query(MailMessage).filter_by(gmail_message_id="s2").count(), 0)
+
+    def test_check_now_database_snag_is_not_a_crash(self):
+        from sqlalchemy.exc import IntegrityError
+        with patch.object(mail_sync, "sync", side_effect=IntegrityError("INSERT", {}, Exception("duplicate"))):
+            resp = self.client.post("/mail/sync", data={"next": "/mail"})
+        self.assertEqual(resp.status_code, 303)
+        self.assertEqual(resp.headers["location"], "/mail/settings?error=sync")
+        self.assertIn("saved nothing", self.client.get("/mail/settings?error=sync").text)
+
+    def test_check_now_button_locks_after_one_tap(self):
+        for path in ("/mail", "/mail/settings"):
+            page = self.client.get(path).text
+            form = page[page.index('action="/mail/sync"'):][:300]
+            self.assertIn("b.disabled=true", form)
+
     def test_disconnect_forgets_token(self):
         self.client.post("/mail/disconnect")
         with self.Session() as db:
