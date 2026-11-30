@@ -30,7 +30,7 @@ import os
 import time
 
 from app.security import limiter
-from app.permissions import ROLES, role_gate
+from app.permissions import ROLES, other_shop, role_gate
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
@@ -587,6 +587,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     from app import shop_board
     context = _home_context(request, db, user, "open")
     context["board"] = shop_board.snapshot(db, user)
+    other = other_shop(user)  # another shop: its Home leaves out Imperial's bills goal, U-Haul and questions
+    if other:
+        context["board"]["show_money"] = False
     if context["board"]["show_money"]:
         from app.routes.finance import home_goal
         context["goal_bar"] = home_goal(db)
@@ -598,9 +601,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
     from app import uhaul
-    context["uhaul_home"] = uhaul.home_summary(db)
+    context["uhaul_home"] = None if other else uhaul.home_summary(db)
     context["questions"] = None
-    if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
+    if user.role == "owner" and imperial_tasks.enabled() and not other:  # Claude's questions waiting on him, oldest first
         from app import owner_questions
         context["questions"] = owner_questions.home_card(db)
     return templates.TemplateResponse("dashboard.html", context)

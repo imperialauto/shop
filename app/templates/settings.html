@@ -27,11 +27,11 @@
     <strong>Inspection checklists</strong>
     <div class="text-sm text-stone-400">Car, diesel, Sprinter, U-Haul and semi: the areas each job's inspection lists</div>
   </a>
-  <a href="/settings/security-privacy" class="card max-w-md" style="display:block; text-decoration:none;">
+  {% if not (other_shop is defined and other_shop(user)) %}<a href="/settings/security-privacy" class="card max-w-md" style="display:block; text-decoration:none;">
     <strong>Security &amp; Privacy</strong>
     <div class="text-sm text-stone-400">Every protection in one list: sign-in limits, form limits, browser protections, customer links, privacy notice, terms and what the website shows</div>
-  </a>
-  {% if phone_times_on %}
+  </a>{% endif %}
+  {% if phone_times_on and not (other_shop is defined and other_shop(user)) %}
   <a href="/settings/phone-times" class="card max-w-md" style="display:block; text-decoration:none;">
     <strong>Port-to-port phone times</strong>
     <div class="text-sm text-stone-400">Your iPhone marks Left shop and Back at shop on mobile jobs and U-Haul trips, with no tap</div>
