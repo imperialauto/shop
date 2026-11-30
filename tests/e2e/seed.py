@@ -50,6 +50,9 @@ for offset in range(2, 12):
     for hour in (11, 13, 15):
         start = day.replace(hour=hour)
         db.add(BookingSlot(resource_id="bay-1", starts_at=start.astimezone(timezone.utc), ends_at=(start + timedelta(hours=1)).astimezone(timezone.utc)))
+# Publish the Terms and Privacy pages so the walkthrough checks them as customers see them.
+from app import security_controls
+security_controls.save(db, {"terms_published": True, "privacy_notice_published": True}, "walkthrough")
 db.commit()
 # Made-up assistant keys for the Settings key check: one in use, and one extra per screen size to revoke.
 from app import agent_keys, port_times  # noqa: F401  registers their tables

@@ -27,10 +27,14 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
          ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
          ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
-         ("site-our-work", "/site/our-work"),  # privacy, terms and rentals pages stay hidden until switched on in Settings
          ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
-         ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside")]
+         ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
+         ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
+         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
+# Every customer service page, on phone and computer.
+PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
+    "auto-repair", "european-sprinter", "dps6-transmission", "fleet", "towing", "window-tint-wraps", "detailing", "paint-correction-ceramic")]
 
 
 def measure(page, label, device, status, errors):
@@ -506,6 +510,38 @@ def flows(page, device):
         measure(visitor, "site-mobile-booked", device, 200, [])
         visitor.context.close()
 
+    def site_diesel_booking():
+        # A diesel visit pays the $175 diesel service call, not the distance fee (owner's rate, Nov 30, 2026).
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=battery-charging")
+        visitor.locator("label.choice", has=visitor.locator("input[value=mobile]")).click()
+        visitor.fill("[name=zip]", "85000")
+        visitor.locator("label.choice", has=visitor.locator("input[name=diesel]")).click()
+        visitor.click("button:has-text('Update times')")
+        body = visitor.inner_text("body")
+        assert "Diesel service call" in body and "$175.00" in body and "$215.00" in body, "diesel service call not shown"
+        visitor.locator("details[open] label.choice", has=visitor.locator("input[name=slot_id]")).last.click()
+        visitor.fill("[name=street]", "200 Test St")
+        visitor.fill("[name=year]", "2017")
+        visitor.fill("[name=make]", "Ford")
+        visitor.fill("[name=model]", "F-250")
+        visitor.fill("[name=first_name]", "Diesel" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550128")
+        visitor.click("button:has-text('Book this time')")
+        visitor.wait_for_url("**/site/book/received")
+        assert "$175.00" in visitor.inner_text("body"), "diesel service call missing after booking"
+        measure(visitor, "site-diesel-booked", device, 200, [])
+        visitor.context.close()
+
+    def site_terms_deposit():
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/terms")
+        assert response and response.status == 200, "terms page did not open"
+        assert "Every job needs a 50% deposit before parts are ordered." in visitor.inner_text("body"), "deposit line missing"
+        visitor.context.close()
+
     def site_taken_time():
         one = page.context.browser.new_context(**page_options).new_page()
         one.goto(BASE + "/site/book?service=pre-purchase")
@@ -591,7 +627,7 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
