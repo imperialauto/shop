@@ -56,10 +56,12 @@ def agent(scope: str):
         if not agent_keys.enabled():
             raise HTTPException(503, "The assistant API is turned off.")
         throttle = "agent:" + client_key(request)
-        if limiter.locked(throttle):
-            raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
+        # A valid key always works. Claude's requests come from addresses many people share, so
+        # someone else's bad tries must not lock the shop's own key out. Only bad keys are slowed.
         key = agent_keys.find(db, _presented(authorization, x_agent_key))
         if key is None:
+            if limiter.locked(throttle):
+                raise HTTPException(429, "Too many failed key attempts. Wait a few minutes.")
             limiter.record(throttle)
             raise HTTPException(401, "Missing, expired or revoked assistant key.")
         if scope not in key.scope_list:
@@ -96,6 +98,7 @@ def customer_json(c: Customer, detail: bool = False) -> dict:
 def line_json(li: LineItem) -> dict:
     return {"id": li.id, "description": li.description, "item_type": li.item_type, "quantity": li.quantity,
             "unit_price": li.unit_price, "taxable": li.taxable, "approval": li.approval, "total": li.total,
+            "image_url": li.part_image_url, "part_link": li.part_link,
             "changed_from": (lambda w: {"total": w.get("total"), "description": w.get("description"),
                                         "approval": w.get("approval")} if w else None)(line_changes.was(li))}
 
@@ -160,6 +163,22 @@ class LineIn(BaseModel):
     quantity: float = Field(default=1.0, gt=0, le=10_000)
     unit_price: float = Field(default=0.0, ge=0, le=1_000_000)
     taxable: bool = True
+    image_url: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: an https link to a picture of the part, shown to the "
+                                  "shop beside the line (never to the customer). Ignored on other lines.")
+    part_link: str | None = Field(default=None, max_length=2000,
+                                  description="Part lines only: the https supplier product page for the part. If no "
+                                  "image_url is sent, the picture is read from this page. Ignored on other lines.")
+
+    _clean = field_validator("image_url", "part_link", mode="before")(_blank_to_none)
+
+    @field_validator("image_url", "part_link")
+    @classmethod
+    def https_link(cls, value):
+        from app import part_images
+        if value is not None and part_images.clean_image_url(value) is None:
+            raise ValueError("must be a plain https link (no spaces, no user name or password)")
+        return value
 
 
 class LineUpdate(BaseModel):
@@ -183,7 +202,14 @@ def _add_line(db: Session, ro: RepairOrder, line: LineIn, actor: str) -> None:
                 raise HTTPException(422, "The discounts would be more than the job's charges.") from None
             raise HTTPException(422, "A discount needs a description and an amount off above 0.") from None
         return
-    db.add(LineItem(repair_order_id=ro.id, **line.model_dump()))
+    values = line.model_dump(exclude={"image_url", "part_link"})
+    li = LineItem(repair_order_id=ro.id, **values)
+    if line.item_type == "part" and (line.image_url or line.part_link):
+        from app import part_images
+        li.part_link = line.part_link
+        # A picture sent is used as is; a product page is read only when no picture came with it.
+        li.part_image_url = line.image_url or part_images.image_from_link(line.part_link)
+    db.add(li)
     db.flush()
 
 
@@ -501,6 +527,8 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
         raise HTTPException(409, "Picked up can text the customer a review request, so the office marks it on the dashboard.")
     if target not in AGENT_STATUSES:
         raise HTTPException(422, "Unknown status. Use one of: " + ", ".join(AGENT_STATUSES) + ".")
+    if target == "complete" and "jobs:close" not in key.scope_list:
+        raise HTTPException(403, f"This key is not allowed to {agent_keys.SCOPES['jobs:close'].lower()}.")
     ro = db.get(RepairOrder, ro_id)
     if ro is None:
         raise HTTPException(404, "Job not found.")
@@ -603,14 +631,14 @@ class CloseOutIn(BaseModel):
     approved_line_ids: list[int] = Field(default_factory=list, description=(
         "Lines the customer agreed to in person or by phone. Lines not listed that were never agreed are "
         "marked not agreed and aren't billed. Lines already approved stay approved."))
-    picked_up: bool = Field(default=True, description="True: the car is picked up. False: done, waiting for pickup.")
+    picked_up: bool = Field(default=False, description="True: the car is picked up (refused while billable work has no invoice). False: done, waiting for pickup.")
     source: str = Field(default="in_person", description="in_person or phone.")
     note: str | None = Field(default=None, max_length=200)
 
 
 @router.post("/jobs/{ro_id}/close-out")
 def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
-              key: AgentKey = Depends(agent("estimates:write"))):
+              key: AgentKey = Depends(agent("jobs:close"))):
     """Owner's close-out: record the in-person approval, mark the work done, and move the job to
     Complete or Picked up in one step. No text goes to the customer (no pickup text, no review
     request), and no invoice is made. Use only when the owner says the job is done."""
@@ -632,6 +660,86 @@ def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
     return data
 
 
+LINE_DECISIONS = {"approved": "approved", "declined": "declined", "waiting": "pending", "pending": "pending"}
+WORK_STATUSES = ("in_progress", "waiting_parts", "complete")
+
+
+class LineApprovalIn(BaseModel):
+    line_ids: list[int] = Field(min_length=1, max_length=50, description="The lines' ids from get_job.")
+    decision: str = Field(description="approved, declined, or waiting (back to waiting on the customer).")
+    source: str = Field(default="phone", description="How the customer answered the owner: in_person or phone.")
+    note: str | None = Field(default=None, max_length=200, description="Short reason, kept in the change log.")
+
+
+@router.post("/jobs/{ro_id}/lines/approval")
+def set_line_approval(ro_id: int, payload: LineApprovalIn, db: Session = Depends(get_db),
+                      key: AgentKey = Depends(agent("jobs:close"))):
+    """Record the customer's answer on estimate lines, on the owner's word: approved, declined, or back
+    to waiting. Same limits as the job page: not on a finished, picked-up or closed job, not while it
+    has an invoice, and not on discount lines or lines marked done. Logged on the job as done by the
+    assistant for the owner. Nothing is texted to anyone."""
+    from app import approval_links
+    from app.dispatch_model import DispatchAudit
+    decision = LINE_DECISIONS.get((payload.decision or "").strip().lower())
+    if decision is None:
+        raise HTTPException(422, "decision must be approved, declined or waiting.")
+    if payload.source not in ("in_person", "phone"):
+        raise HTTPException(422, "source must be in_person or phone.")
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).with_for_update().first()
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    if ro.status in ("complete", "delivered", "cancelled"):
+        raise HTTPException(409, "This job is finished or closed. Staff must review charges.")
+    if any(inv.status != "void" for inv in ro.invoices):
+        raise HTTPException(409, "This job has an invoice. Void it first if the approvals really need to change.")
+    by_id = {li.id: li for li in ro.line_items}
+    wanted = list(dict.fromkeys(payload.line_ids))
+    missing = [i for i in wanted if i not in by_id]
+    if missing:
+        raise HTTPException(404, f"Not on this job: line {', '.join(map(str, missing))}.")
+    chosen = [by_id[i] for i in wanted]
+    for li in chosen:
+        if li.item_type == "discount":
+            raise HTTPException(409, f"Line {li.id} is a discount line; it follows the work it's on.")
+        if li.completed_at:
+            raise HTTPException(409, f"Line {li.id} is marked done. Reopen it first if it really wasn't agreed.")
+    if decision != "approved" and ro.status in WORK_STATUSES:
+        left = [li for li in ro.line_items if li.item_type != "discount" and li.approval == "approved"
+                and li.id not in set(wanted)]
+        if not left:
+            raise HTTPException(409, "That would leave this job in work with nothing approved. "
+                                     "Move the job back first, or close it if the customer passed on everything.")
+    who = f"assistant:{key.key_prefix}"[:64]
+    now = datetime.now(timezone.utc)
+    changed = [li for li in chosen if li.approval != decision]
+    for li in changed:
+        if decision == "pending":
+            li.approval, li.decided_at, li.approval_source, li.approval_recorded_by = "pending", None, None, None
+        else:
+            li.approval, li.decided_at = decision, now
+            li.approval_source, li.approval_recorded_by = payload.source, who
+    if changed:
+        if not any(li.approval == "pending" for li in ro.line_items):
+            if ro.status in ("intake", "diagnosing", "waiting_approval") and any(
+                    li.approval == "approved" for li in ro.line_items if li.item_type != "discount"):
+                ro.status = "approval_received"
+            approval_links.close_for(db, ro, actor=who, action=f"lines_{decision}_owner_word")
+        line_changes.answered(ro)
+        label = {"approved": "approved", "declined": "declined", "pending": "back to waiting"}[decision]
+        how = payload.source.replace("_", " ")
+        detail = (f"Job #{ro.id}: lines {', '.join(str(li.id) for li in changed)} {label} ({how}), "
+                  f"recorded by the assistant on the owner's word. No text sent."
+                  + (f" {payload.note.strip()}" if payload.note and payload.note.strip() else ""))
+        db.add(DispatchAudit(item_id=None, actor=who, action="line_approval_owner_word", detail=detail[:255]))
+        agent_keys.record(db, key, "estimate.line_approval", "repair_order", ro.id, detail[:300])
+        db.commit()
+    db.refresh(ro)
+    data = job_json(ro)
+    data.update(changed=[li.id for li in changed], decision=payload.decision,
+                note="Recorded on the owner's word. Nothing was texted to the customer.")
+    return data
+
+
 @router.get("/jobs/{ro_id}/estimate.pdf")
 def estimate_pdf_file(ro_id: int, db: Session = Depends(get_db), key: AgentKey = Depends(agent("estimates:read"))):
     """The job's estimate as a printable PDF. Read only."""
@@ -647,7 +755,7 @@ def estimate_pdf_file(ro_id: int, db: Session = Depends(get_db), key: AgentKey =
 
 @router.post("/jobs/{ro_id}/deposits")
 def record_deposit(ro_id: int, payload: DepositIn, db: Session = Depends(get_db),
-                   key: AgentKey = Depends(agent("estimates:write"))):
+                   key: AgentKey = Depends(agent("payments:write"))):
     """Record a deposit the customer already paid on a job. It moves onto the invoice when the invoice is made.
     Nothing is sent to anyone."""
     from app import job_deposits

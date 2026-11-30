@@ -1,0 +1,25 @@
+<script>
+(function () {
+  document.querySelectorAll('[data-starter]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var box = document.getElementById('body');
+      box.value = box.value.trim() ? box.value.replace(/\s*$/, '') + '\n\n' + b.dataset.starter : b.dataset.starter;
+      box.focus();
+    });
+  });
+  document.querySelectorAll('[data-attach]').forEach(function (input) {
+    input.addEventListener('change', function () {
+      var out = input.closest('form').querySelector('[data-attach-names]');
+      if (!out) return;
+      var names = Array.prototype.map.call(input.files, function (f) { return f.name; });
+      out.textContent = names.length ? names.join(', ') : '';
+    });
+  });
+  document.querySelectorAll('[data-send-form]').forEach(function (form) {
+    form.addEventListener('submit', function () {
+      var b = form.querySelector('[data-send]');
+      if (b) { b.disabled = true; b.lastChild.textContent = 'Sending…'; }
+    });
+  });
+})();
+</script>

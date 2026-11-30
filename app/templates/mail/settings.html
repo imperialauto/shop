@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
+{% block title %}Email settings — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "mail/_style.html" %}
+<div class="page-body ml-shell" style="max-width:780px;">
+  <header class="ml-top">
+    {% if acct %}<a href="/mail" class="ml-crumb">{{ ic.i('back') }}Email</a>{% endif %}
+  </header>
+  <h1 class="ml-subject">Email settings</h1>
+  {% if note %}<p class="ml-note" role="status">{{ ic.i('check') }}<span>{{ note }}</span></p>{% endif %}
+  {% if error %}<p class="ml-err" role="alert">{{ ic.i('alert') }}<span>{{ error }}</span></p>{% endif %}
+
+  <section class="ml-panel" style="margin-bottom:14px;">
+    <h3>{{ ic.i('mail', 15) }}Mailbox</h3>
+    {% if acct %}
+    <div class="ml-person" style="margin-bottom:4px;">
+      {{ ic.avatar('Imperial Auto', 'me') }}
+      <div style="min-width:0;"><strong style="overflow-wrap:anywhere;">{{ acct.address }}</strong>
+        <div style="margin-top:4px;"><span class="ml-status {{ 'ok' if acct.status == 'connected' else 'bad' }}">{{ ic.i('dot', 10) }}{{ {'connected': 'Connected', 'error': 'Needs attention', 'disconnected': 'Disconnected'}.get(acct.status, acct.status) }}</span></div>
+      </div>
+    </div>
+    {% if acct.last_error %}<p class="ml-err" style="margin-top:12px;">{{ ic.i('alert') }}<span>{{ acct.last_error }}</span></p>{% endif %}
+    <div class="ml-stats">
+      <div class="ml-stat"><b>{{ stats.threads }}</b><span>conversations</span></div>
+      <div class="ml-stat"><b>{{ stats.messages }}</b><span>emails copied in</span></div>
+      <div class="ml-stat"><b>{{ acct.last_sync_at|mail_when if acct.last_sync_at else 'Never' }}</b><span>last checked</span></div>
+    </div>
+    <p class="ml-muted">{% if not sync_on %}Automatic checks are off (MAIL_SYNC_ENABLED), so tap Check now for new mail.{% else %}New mail is checked every minute.{% endif %}</p>
+    <div class="ml-btns" style="margin-top:12px;">
+      <form method="post" action="/mail/sync" onsubmit="var b=this.querySelector('button');b.disabled=true;b.lastChild.textContent='Checking…';"><input type="hidden" name="next" value="/mail"><button class="btn-primary">{{ ic.i('refresh', 16) }}Check now</button></form>
+      <a class="btn-secondary" href="/mail/connect">Sign in again</a>
+      <form method="post" action="/mail/disconnect" data-confirm="Disconnect {{ acct.address }}? Nothing in Gmail is deleted."><button class="btn-secondary">Disconnect</button></form>
+    </div>
+    {% elif missing %}
+    <p class="ml-muted">Before the mailbox can connect, these Railway variables are needed:</p>
+    <ul style="margin:6px 0 0 18px; line-height:1.7;">{% for m in missing %}<li><code>{{ m }}</code></li>{% endfor %}</ul>
+    <p class="ml-muted" style="margin-top:10px;">Google sign-in return address for the app setup: <code style="overflow-wrap:anywhere;">{{ redirect_uri }}</code></p>
+    {% else %}
+    <p class="ml-muted">Sign in with the business Google account. Allow reading and sending mail. The last 30 days come in quietly, with no alerts; new mail after that is sorted and alerts you when it matters.</p>
+    <div class="ml-btns" style="margin-top:12px;"><a class="btn-primary" href="/mail/connect">{{ ic.i('mail', 16) }}Connect Gmail</a></div>
+    {% endif %}
+  </section>
+
+  <section class="ml-panel">
+    <h3>{{ ic.i('alert', 15) }}What alerts you</h3>
+    <div class="ml-rule"><i>{{ ic.i('user', 17) }}</i><span>A new lead, web form or email from a customer</span></div>
+    <div class="ml-rule"><i>{{ ic.i('truck', 17) }}</i><span>A U-Haul job offer or dispatch</span></div>
+    <div class="ml-rule"><i>{{ ic.i('bill', 17) }}</i><span>A bill that says past due, cancelled, failed or shutoff</span></div>
+    <p class="ml-muted" style="margin-top:10px;">Alerts land in Needs you on Home. Everything else sorts quietly into its tab. Move an email to another tab and it stays there.</p>
+  </section>
+</div>
+<script>
+document.querySelectorAll('form[data-confirm]').forEach(function (form) {
+  form.addEventListener('submit', function (event) {
+    if (!window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();
+  });
+});
+</script>
+{% endblock %}

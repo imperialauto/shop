@@ -1,6 +1,8 @@
+import math
 from html import escape
 from fastapi import APIRouter, Request, Depends, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from app import job_stage
 from app.ro_status_policy import CLOSED_STATUSES
 from app.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -185,6 +187,15 @@ def create_ro(
     return RedirectResponse(f"/ro/{ro.id}", status_code=302)
 
 
+def _trip_note(request: Request, ro_id: int) -> str | None:
+    """The one-time note after a Port to port tap, shown only on the job it was for."""
+    note = request.session.get("trip_note")
+    if isinstance(note, dict) and note.get("ro") == ro_id:
+        request.session.pop("trip_note", None)
+        return str(note.get("note") or "")[:200] or None
+    return None
+
+
 @router.get("/{ro_id}", response_class=HTMLResponse)
 def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -208,10 +219,22 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         .all()
     )
     from app import job_texts  # the read-only "Texts with ..." card
+    from app import uhaul  # U-Haul jobs: no customer approval text, Snap or deposit
+    uhaul_job = uhaul.for_job(db, ro.id)
+    from app import part_images
+    part_pics = part_images.for_job(db, ro, sourced_parts)
+    from app import port_times  # Port to port card on mobile jobs
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "uhaul_job": uhaul_job,
+        "trip": port_times.card(db, ro) if uhaul_job is None else None,
+        "trip_note": _trip_note(request, ro.id),
         "request": request, "user": user, "ro": ro, "techs": techs,
-        "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES), "subtotal": subtotal, "comms": comms,
+        "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES),
+        "deposit_override_ok": ro_status_policy.deposit_override_ok(ro, user.role),
+        "job_stage": job_stage.label(ro), "subtotal": subtotal, "comms": comms,
         "sourced_parts": sourced_parts,
+        "part_pics": part_pics,
+        "sourced_pics": part_images.for_parts(sourced_parts, ro, part_pics),
         "texts": job_texts.for_job(db, ro),
         "next_step": next_action.for_job(db, ro, user.role),
         "tag_list": tags.names_for(db, "job", [ro.id]).get(ro.id, []), "tag_known": tags.known(db),
@@ -221,13 +244,13 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
-        "inspection_areas": _evidence().INSPECTION_AREAS,
+        **_checklist_context(ro),
         "conditions": _evidence().CONDITIONS,
-        "can_text_link": user.role in SENDERS,
+        "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
-        "deposits": _deposits().summary(ro) if user.role != "tech" else None,
+        "deposits": _deposits().summary(ro) if user.role != "tech" and uhaul_job is None else None,
         "deposit_methods": _deposit_methods() if user.role in ("owner", "admin", "office") else [],
         "deposit_method_labels": _method_labels(),
         "today": _today(),
@@ -240,7 +263,14 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "canned_jobs": canned_jobs.menu(),
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
+        "recommended": _recommended().for_job(db, ro) if ro.status not in ("delivered", "cancelled") else [],
     })
+
+
+def _recommended():
+    from app import recommended_service
+
+    return recommended_service
 
 
 def _receipts():
@@ -276,6 +306,14 @@ def _today():
     return _shop_day(_dt.utcnow()).isoformat()
 
 
+def _checklist_context(ro) -> dict:
+    """The job's inspection checklist by vehicle (app/inspection_checklists.py)."""
+    from app import inspection_checklists
+    checklist = inspection_checklists.for_job(ro)
+    return {"inspection_areas": checklist["items"], "checklist": checklist,
+            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.choices_for(ro)]}
+
+
 def _evidence():
     from app.routes import ro_evidence  # imports require_user from here
     return ro_evidence
@@ -288,20 +326,28 @@ def update_status(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     status: str = Form(...),
+    deposit_override: str = Form(default=""),
 ):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
-    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    # Lock the job row so a double tap can't both read the old status and send the pickup text twice.
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).with_for_update().first()
     if not ro:
         raise HTTPException(status_code=404)
 
     if status not in dict(RO_STATUSES):
         raise HTTPException(status_code=422, detail="Unknown status.")
-    blocked = ro_status_policy.status_error(ro, status, user.role)
+    override = deposit_override == "1" and user.role == "owner" and status == "waiting_parts"
+    overridden = override and ro_status_policy.deposit_override_ok(ro, user.role)
+    blocked = ro_status_policy.status_error(ro, status, user.role, deposit_override=override)
     if blocked:
         code, reason = blocked
         raise HTTPException(status_code=code, detail=reason)
+    if overridden:
+        from app.dispatch_model import DispatchAudit
+        db.add(DispatchAudit(item_id=None, actor=(user.username or "owner")[:64], action="parts_without_deposit",
+                             detail=f"job {ro.id} {ro.status} -> waiting_parts with no deposit on file (owner override)"[:255]))
     prev_status = ro.status
     ro.status = status
     if status != "intake":
@@ -560,6 +606,7 @@ def add_line_item(
     item_type: str = Form("labor"),
     quantity: float = Form(1.0),
     unit_price: float = Form(0.0),
+    part_link: str = Form(""),
 ):
     user = require_user(request, db)
     if not user:
@@ -567,8 +614,13 @@ def add_line_item(
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
     if not ro:
         raise HTTPException(404, "Job not found.")
+    pic_note = ""
     if not description.strip():
         return RedirectResponse(f"/ro/{ro_id}?line_error=description#line-items", status_code=303)
+    # "nan" and "inf" parse as numbers and would turn the invoice total into NaN.
+    if not (math.isfinite(quantity) and math.isfinite(unit_price) and math.isfinite(quantity * unit_price)):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=amount#line-items", status_code=303)
+    unit_price = round(unit_price, 2)  # whole cents, so lines, subtotal and PDF agree
     invoice = next((inv for inv in ro.invoices if inv.status != "void"), None)
     if item_type == "discount":
         # The amount off, typed as a plain number (75 or -75 both mean $75 off). Approved by the shop,
@@ -594,6 +646,8 @@ def add_line_item(
             quantity=quantity,
             unit_price=unit_price,
         )
+        if item_type == "part" and part_link.strip():
+            li.part_link, li.part_image_url, pic_note = part_picture(part_link)
         db.add(li)
         db.flush()
     if invoice:  # a draft invoice keeps up with the job, so a late line is billed
@@ -601,8 +655,47 @@ def add_line_item(
         db.refresh(ro)
         refresh_draft(db, invoice, ro)
     db.commit()
-    return RedirectResponse(f"/ro/{ro_id}" + ("?line_added=invoice#line-items" if invoice else ""), status_code=302)
+    query = "&".join(q for q in ("line_added=invoice" if invoice else "", f"pic={pic_note}" if pic_note else "") if q)
+    return RedirectResponse(f"/ro/{ro_id}" + (f"?{query}#line-items" if query else ""), status_code=302)
 
+
+def part_picture(link: str) -> tuple[str | None, str | None, str]:
+    """(part_link, part_image_url, note) for a pasted product or picture link. Blank clears both.
+    note is "" when a picture was found or cleared, "none" when the link is kept without a picture,
+    "bad" when the link isn't usable (then nothing is kept)."""
+    from app import part_images
+    link = (link or "").strip()
+    if not link:
+        return None, None, ""
+    clean = part_images.clean_image_url(link)
+    if clean is None:
+        return None, None, "bad"
+    image = part_images.image_from_link(clean)
+    return clean, image, "" if image else "none"
+
+
+@router.post("/{ro_id}/recommendations/{line_id}/add")
+def add_recommendation(request: Request, ro_id: int, line_id: int, db: Session = Depends(get_db)):
+    """Copies a next recommended service from this car's earlier job onto this one, still needing approval."""
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    if not ro or ro.status in ("delivered", "cancelled"):
+        raise HTTPException(404, "Job not found.")
+    line = next((li for li in _recommended().for_job(db, ro) if li.id == line_id), None)
+    if line is None:
+        return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)  # already added or removed
+    invoice = next((inv for inv in ro.invoices if inv.status != "void"), None)
+    if invoice and (invoice.status != "draft" or invoice.customer_signed_at):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=invoiced#line-items", status_code=303)
+    _recommended().add_to_job(db, line, ro, user.username)
+    if invoice:
+        from app.routes.invoices import refresh_draft
+        db.refresh(ro)
+        refresh_draft(db, invoice, ro)
+    db.commit()
+    return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)
 
 
 def line_item_revision(li):
@@ -638,9 +731,11 @@ def edit_line_item_page(request: Request, ro_id: int, li_id: int, db: Session = 
     if user.role not in ("owner", "admin", "office"):
         raise HTTPException(403, "Office access required.")
     li = editable_line_item(db, ro_id, li_id, sent_ok=True)
+    from app import part_images
     return templates.TemplateResponse("repair_orders/edit_line_item.html", {
         "request": request, "user": user, "li": li,
         "ro_id": ro_id, "revision": line_item_revision(li),
+        "picture": part_images.for_job(db, li.repair_order).get(li.id),
     })
 
 
@@ -649,7 +744,7 @@ def edit_line_item(
     request: Request, ro_id: int, li_id: int, db: Session = Depends(get_db),
     description: str = Form(...), item_type: str = Form(...),
     quantity: float = Form(...), unit_price: float = Form(...),
-    revision: str = Form(...),
+    revision: str = Form(...), part_link: str = Form(""), part_link_shown: str = Form(""),
 ):
     """Saves a line. A line the customer was already asked about (waiting, approved or declined) goes
     back to waiting on them, with what they saw kept to show as "Changed". Nothing is texted."""
@@ -667,6 +762,13 @@ def edit_line_item(
         raise HTTPException(422, "Quantity must be positive and unit price must be zero or greater.")
     if not math.isfinite(quantity * unit_price):
         raise HTTPException(422, "The line total is too large.")
+    picture = None
+    if part_link_shown:  # the form had the box: a blank box clears the picture, an old form leaves it alone
+        # Read the page before locking the line, so no lock is held while it loads.
+        stored = db.query(LineItem.part_link, LineItem.part_image_url).filter(
+            LineItem.id == li_id, LineItem.repair_order_id == ro_id).first()
+        if stored is not None and part_link.strip() != (stored.part_link or stored.part_image_url or ""):
+            picture = part_picture(part_link)
     li = editable_line_item(db, ro_id, li_id, sent_ok=True)
     if not secrets.compare_digest(revision, line_item_revision(li)):
         raise HTTPException(409, "This item changed after you opened it. Reload the editor before saving.")
@@ -675,9 +777,17 @@ def edit_line_item(
                                      quantity=quantity, unit_price=unit_price)
     except line_changes.LineChangeError as exc:
         raise HTTPException(exc.status, exc.message) from None
+    # The picture is shop-only, so changing it never sends the line back to the customer.
+    pic_note = ""
+    if picture is not None and li.item_type == "part":
+        pic_note = picture[2]
+        if pic_note != "bad":
+            li.part_link, li.part_image_url = picture[0], picture[1]
     db.commit()
-    note = "?line_changed=back" if result["back_to_customer"] else "?line_changed=restored" if result["restored"] else ""
-    return RedirectResponse(f"/ro/{ro_id}{note}#line-items", status_code=303)
+    notes = ["line_changed=back" if result["back_to_customer"] else "line_changed=restored" if result["restored"] else "",
+             f"pic={pic_note}" if pic_note else ""]
+    query = "&".join(n for n in notes if n)
+    return RedirectResponse(f"/ro/{ro_id}{'?' + query if query else ''}#line-items", status_code=303)
 
 
 @router.post("/{ro_id}/delete-line-item/{li_id}")

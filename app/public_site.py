@@ -8,6 +8,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field, replace
+from datetime import time as dt_time
 
 from app import business_settings
 
@@ -41,6 +42,9 @@ class ServiceLine:
     points: tuple[str, ...]
     note: str = ""
     division: str = "Imperial Auto Care"
+    # Owner-approved price list shown on the page: column headings and (name, description, prices) rows.
+    price_columns: tuple[str, ...] = ()
+    price_rows: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
 
 
 SERVICE_LINES: tuple[ServiceLine, ...] = (
@@ -111,13 +115,50 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
         ("Rentals for gig drivers", "Current availability by request"),
         note="Rental rates are shared when you ask, not published here yet.",
     ),
+    # Imperial Auto Customs (public name; NVZN stays off the website, owner's call Nov 2026).
+    # Tint and wraps are quote-only until the owner sets a pricing matrix (Nov 27, 2026).
     ServiceLine(
-        "nvzn-customs", "NVZN Customs",
-        "Window tint, wraps, paint protection film and detailing.",
-        "NVZN Customs is our appearance division for tint, wraps, paint protection film and detailing.",
-        ("Window tint", "Vinyl wraps", "Paint protection film (PPF)", "Detailing and paint correction",
-         "Ceramic coating"),
-        division="NVZN Customs",
+        "window-tint-wraps", "Window tint and wraps",
+        "Window tint and vinyl wraps, quoted for your vehicle.",
+        "Cut heat and glare and protect your interior from the Arizona sun, or change your vehicle's look. "
+        "Tint and wraps are quoted for your vehicle before any work starts.",
+        ("Front side windows", "Rear side windows and back glass", "Windshield visor strip",
+         "Old tint removal", "Full and partial vinyl wraps"),
+        note="Tell us the year, make and model, which windows or panels you want done, and whether there's old tint or vinyl to remove.",
+        division="Imperial Auto Customs",
+    ),
+    ServiceLine(
+        "detailing", "Auto detailing",
+        "Interior and exterior detailing, from daily drivers to work trucks.",
+        "We bring the inside and outside back to clean, and take our time on the parts most places rush: "
+        "door jambs, vents, seats, carpet and trim.",
+        ("Exterior detail: hand wash, wheels and tires, trim dressing, sealant",
+         "Interior detail: vacuum, shampoo, seats, dash, vents and glass",
+         "Full detail, inside and out", "Add a detail while your vehicle is here for repairs"),
+        note="Detailing is quoted by vehicle size and condition. Pet hair, heavy stains and work-truck interiors may add time.",
+        division="Imperial Auto Customs",
+    ),
+    # Prices approved by the owner on 2026-11-27. Multi-stage restoration and 7-year ceramic are not
+    # approved for the website yet, so they are quoted after we see the vehicle.
+    ServiceLine(
+        "paint-correction-ceramic", "Paint correction and ceramic coating",
+        "Remove swirls and light scratches, then lock in the gloss.",
+        "Paint correction is machine polishing that removes swirl marks, haze and light scratches from your clear coat. "
+        "A ceramic coating goes on after, so the paint stays glossy, sheds water and dirt, and washes clean faster.",
+        ("Paint inspection before any work starts", "1-step and 2-step machine correction",
+         "2-year and 5-year ceramic coatings", "Full decontamination wash with every ceramic coating"),
+        note="We look at your paint first and confirm which level it needs before work starts. "
+             "Heavily neglected paint and longer-term coatings are quoted after we see the vehicle.",
+        division="Imperial Auto Customs",
+        price_columns=("Car or coupe", "SUV or half-ton", "Full-size, HD or van"),
+        price_rows=(
+            ("1-step correction", "Removes light swirls and haze, with a sealant finish.", ("$349", "$449", "$549")),
+            ("2-step correction", "For heavier swirls and scratches.", ("$649", "$799", "$949")),
+            ("Shield ceramic, 2-year", "Includes a full decontamination wash and a 1-step enhancement polish.",
+             ("$699", "$849", "$999")),
+            ("Armor ceramic, 5-year", "Includes a full decontamination wash and a 1-step enhancement polish.",
+             ("$1,099", "$1,299", "$1,499")),
+        ),
     ),
 )
 
@@ -126,15 +167,16 @@ SERVICE_LINE_BY_SLUG = {line.slug: line for line in SERVICE_LINES}
 # The main online action for each service line. Phone stays available, but never as the main path,
 # except as the emergency option on roadside and towing.
 ROADSIDE_LINES = {"towing", "mobile-roadside"}
+CUSTOMS_LINES = {"window-tint-wraps", "detailing", "paint-correction-ceramic"}
 
 
 def hidden_slugs() -> set[str]:
-    """Services the owner hid in the Security & Privacy Center (NVZN and rentals by default)."""
+    """Services the owner hid in the Security & Privacy Center (rentals by default)."""
     try:
         from app import security_controls
         return set(security_controls.value("hidden_services"))
     except Exception:
-        return {"nvzn-customs", "rentals"}
+        return {"rentals"}
 
 
 def visible_lines() -> tuple[ServiceLine, ...]:
@@ -153,6 +195,8 @@ def line_actions(slug: str) -> list[tuple[str, str]]:
         return [("Request roadside help", "/site/roadside"), estimate]
     if slug in ("diesel", "european-sprinter", "dps6-transmission", "fleet"):
         return [estimate, ("Book a diagnostic", "/site/book?service=diagnostic")]
+    if slug in CUSTOMS_LINES:
+        return [("Request a quote", f"/site/estimate?service={slug}")]
     return [("Request online", f"/site/estimate?service={slug}")]
 
 
@@ -169,11 +213,19 @@ class BookableService:
     # Vehicle-class starting prices for a package (e.g. brakes): {"sedan": 349, ...}. Never a final price.
     tiers: tuple = ()
     per: str = ""  # unit the price covers, e.g. "axle"
+    # A special stays off the site until the owner saves its price. It is never "price on request".
+    needs_price: bool = False
+    # Price when done at the customer's location, before the ZIP's mobile fee. None: same as the shop price.
+    mobile_price: float | None = None
 
     @property
     def price_label(self) -> str:
         if self.price is None:
             return "Price coming soon"
+        if self.price == 0 and self.price_type == "exact" and not self.per:
+            if self.mobile and self.mobile_price:
+                return f"Free at the shop, ${self.mobile_price:,.2f} at your location".replace(".00 ", " ")
+            return "Free"
         amount = f"${self.price:,.2f}".removesuffix(".00")
         label = f"From {amount}" if self.price_type == "starting" else amount
         return f"{label} per {self.per}" if self.per else label
@@ -194,6 +246,10 @@ BOOKABLE_SERVICES: tuple[BookableService, ...] = (
     # by the shop before the price is final, so it is always shown as a starting price.
     BookableService("brake-pads-rotors", "Brake pads and rotors", "New pads and rotors on one axle. The final price is confirmed after we check parts for your exact vehicle.", 120,
                     price_type="starting", per="axle"),
+    # Owner asked for this special on 2026-11-22 (full synthetic, up to 5 qt, filter, inspection).
+    # Hidden until its price is saved in Settings, so the site never shows it unpriced.
+    BookableService("oil-change", "Full synthetic oil change", "Up to 5 quarts of full synthetic oil, a new oil filter and a free multi-point inspection. "
+                    "Plus tax on parts. Extra quarts are $10.99 each; a special filter is quoted before we start.", 30, needs_price=True),
 )
 
 VEHICLE_CLASSES = {"sedan": "Sedan or compact", "suv": "SUV or crossover", "pickup": "Pickup or large SUV"}
@@ -225,6 +281,15 @@ def service_catalog() -> dict[str, dict]:
     return data if isinstance(data, dict) else {}
 
 
+# Quick jobs that may be booked at the customer's location. Anything needing heavy lifting or the A/C
+# machine (A/C check, pre-purchase on a lift) stays at the shop, whatever the catalog says.
+MOBILE_OK_SERVICES = frozenset({"diagnostic", "brake-inspection", "brake-pads-rotors", "battery-charging"})
+
+# Owner, Nov 28 2026: the battery test is free at the shop; at the customer's location it is $37.50,
+# plus the ZIP's mobile fee. Used only while the shop price is $0; a catalog "mobile_price" overrides it.
+MOBILE_PRICE_DEFAULTS = {"battery-charging": 37.50}
+
+
 def _with_catalog(service: BookableService, entry: dict) -> BookableService:
     try:
         price = None if entry.get("price") is None else float(entry["price"])
@@ -233,6 +298,14 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
         return service
     if (price is not None and price < 0) or not 15 <= minutes <= 480:
         return service
+    try:
+        default = MOBILE_PRICE_DEFAULTS.get(service.slug) if price == 0 else None  # only while the shop visit is free
+        mobile_price = entry.get("mobile_price", default)
+        mobile_price = None if mobile_price is None else round(float(mobile_price), 2)
+    except (TypeError, ValueError):
+        mobile_price = None
+    if mobile_price is not None and not 0 <= mobile_price <= 100000:
+        mobile_price = None
     kind = "starting" if entry.get("price_type") == "starting" or service.tiers or entry.get("tiers") else "exact"
     tiers = ()
     if isinstance(entry.get("tiers"), dict):
@@ -243,7 +316,9 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
         if tiers and price is None:
             price = min(t[2] for t in tiers)
         kind = "starting"
-    return replace(service, price=price, minutes=minutes, price_type=kind, mobile=entry.get("mobile") is True, tiers=tiers)
+    mobile = entry.get("mobile") is True and service.slug in MOBILE_OK_SERVICES
+    return replace(service, price=price, minutes=minutes, price_type=kind, mobile=mobile, tiers=tiers,
+                   mobile_price=mobile_price if mobile and not tiers else None)
 
 
 def approved_bookable_services() -> list[BookableService]:
@@ -251,7 +326,8 @@ def approved_bookable_services() -> list[BookableService]:
     catalog = service_catalog()
     raw = os.getenv("PUBLIC_BOOKING_SERVICES")
     wanted = None if raw is None else {part.strip() for part in raw.split(",") if part.strip()}
-    return [_with_catalog(s, catalog.get(s.slug) or {}) for s in BOOKABLE_SERVICES if wanted is None or s.slug in wanted]
+    services = [_with_catalog(s, catalog.get(s.slug) or {}) for s in BOOKABLE_SERVICES if wanted is None or s.slug in wanted]
+    return [s for s in services if not (s.needs_price and s.price is None)]
 
 
 def _unpriced_preview() -> bool:
@@ -288,6 +364,60 @@ def auto_times() -> dict:
     if not resources or step not in (15, 20, 30, 60):
         return {}
     return {"resources": resources[:4], "step_minutes": step}
+
+
+@dataclass(frozen=True)
+class MobileRules:
+    admin_minutes: int = 30   # paperwork, cleanup and loading the truck, after the drive back
+    daily_limit: int = 2      # online mobile visits a day (every mobile visit on the calendar counts)
+    last_start: dt_time = dt_time(15, 0)
+    needs_approval: bool = True  # online mobile bookings wait for the owner's Confirm
+
+
+# "How did you find us?" on online bookings, so the owner can see which ads and listings bring work in.
+FOUND_US_OPTIONS = ("Google search", "Google Maps", "Facebook or Instagram", "TikTok", "Yelp", "Apple Maps",
+                    "Friend or family", "Drove by", "Returning customer", "Other")
+
+
+def found_us(choice, utm_source=None) -> str:
+    """The customer's answer, or the ad tag on the link they came from. Anything else is dropped."""
+    picked = next((o for o in FOUND_US_OPTIONS if o == (choice or "").strip()), "")
+    tag = "".join(c for c in (utm_source or "").strip().lower() if c.isalnum() or c in "-_.")[:40]
+    return "; ".join(p for p in (picked, f"link tag {tag}" if tag else "") if p)
+
+
+def referred_by(value) -> str:
+    """Name or phone number of the person who sent the customer, one line, 80 characters at most."""
+    text = " ".join(str(value or "").replace("<", " ").replace(">", " ").split())
+    return text[:80].strip()
+
+
+def mobile_rules() -> MobileRules:
+    """PUBLIC_MOBILE_RULES: {"admin_minutes": 30, "daily_limit": 2, "last_start": "15:00", "needs_approval": true}.
+    Missing or bad values fall back to these defaults, never to looser ones."""
+    default = MobileRules()
+    try:
+        data = json.loads(business_settings.raw("mobile_booking_rules") or "{}")
+        if not isinstance(data, dict):
+            return default
+    except ValueError:
+        return default
+    rules = {}
+    try:
+        if 0 <= int(data.get("admin_minutes", default.admin_minutes)) <= 120:
+            rules["admin_minutes"] = int(data.get("admin_minutes", default.admin_minutes))
+        if 0 <= int(data.get("daily_limit", default.daily_limit)) <= 10:
+            rules["daily_limit"] = int(data.get("daily_limit", default.daily_limit))
+    except (TypeError, ValueError):
+        pass
+    try:
+        hour, minute = str(data.get("last_start", "15:00")).split(":")
+        rules["last_start"] = dt_time(int(hour), int(minute))
+    except (TypeError, ValueError):
+        pass
+    if data.get("needs_approval") is False:
+        rules["needs_approval"] = False
+    return replace(default, **rules)
 
 
 @dataclass(frozen=True)

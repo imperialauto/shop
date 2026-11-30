@@ -40,8 +40,16 @@ if (process.env.DISPATCH_RECOVERY_ENABLED === "true") {
     const { runRecovery } = require("./src/lib/dispatchRecovery");
     const { deliverOwnerMessages } = require("./src/lib/dispatchActions");
     const { createCallEvents, ensureCallWebhook } = require("./src/lib/callEvents");
+    // Off unless MISSED_CALL_TEXT_ENABLED=true. Turn Quo's own missed-call
+    // auto-replies off first, or new callers get two texts.
+    let missedText = null;
+    if (process.env.MISSED_CALL_TEXT_ENABLED === "true") {
+      const { createMissedCallText } = require("./src/lib/missedCallText");
+      missedText = createMissedCallText({ ...options, ownNumber: process.env.QUO_DEFAULT_FROM_NUMBER });
+    }
     app.set("callEvents", createCallEvents({
       ...options,
+      missedText,
       runPass: () => runRecovery(options),
       deliver: () => deliverOwnerMessages({ quo, shopClient }),
     }));

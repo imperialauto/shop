@@ -119,6 +119,27 @@ def _section(name: str, lines: list, rate: float) -> Section:
     )
 
 
+def what_if(sec: Section, rate: float) -> dict:
+    """Numbers the owner sheet's sliders start from: parts and labor split out from everything else."""
+    parts = [ln for ln in sec.lines if ln.bucket == "parts"]
+    labor = [ln for ln in sec.lines if ln.bucket == "labor" and ln.item.item_type == "labor"]
+    rest = [ln for ln in sec.lines if ln not in parts and ln not in labor]
+    labor_hours = round(sum(ln.item.quantity or 0 for ln in labor), 2)
+    labor_rev = round(sum(ln.revenue for ln in labor), 2)
+    return {
+        "parts_rev": round(sum(ln.revenue for ln in parts), 2),
+        "parts_cost": round(sum(ln.cost or 0.0 for ln in parts), 2),
+        "parts_taxed": sec.parts_taxed,
+        "labor_rev": labor_rev,
+        "labor_hours": labor_hours,
+        "labor_rate": round(labor_rev / labor_hours, 2) if labor_hours else 0.0,
+        "other_rev": round(sum(ln.revenue for ln in rest), 2),
+        "other_cost": round(sum(ln.cost or 0.0 for ln in rest), 2),
+        "tax_rate": rate,
+        "missing_costs": sec.missing_costs,
+    }
+
+
 def build(db, ro: RepairOrder, margin_target: float = MARGIN_TARGET) -> dict:
     """Everything the owner sheet shows for one job."""
     rate = tax_rate()
@@ -177,7 +198,9 @@ def build(db, ro: RepairOrder, margin_target: float = MARGIN_TARGET) -> dict:
                          else f"Deposit short: ${paid:,.2f} recorded of ${deposit_due:,.2f}")
 
     parts_to_get = [ln for ln in main + optional if ln.item.item_type == "part"]
+    from app import part_images
     return {
+        "pictures": part_images.for_job(db, ro, sources),
         "ro": ro, "main": main_s, "optional": opt_s, "declined": declined_s,
         "tax_rate": rate, "shop_rate": shop_rate, "margin_target": margin_target,
         "invoice": invoice, "paid": round(paid, 2), "deposit_due": deposit_due,
@@ -186,6 +209,7 @@ def build(db, ro: RepairOrder, margin_target: float = MARGIN_TARGET) -> dict:
         "effective_rate": round(main_s.labor_dollars / main_s.hours, 2) if main_s.hours else None,
         "profit_per_hour": round(main_s.profit / main_s.hours, 2) if main_s.hours else None,
         "bucket_labels": BUCKET_LABELS,
+        "what_if": what_if(main_s, rate),
     }
 
 
@@ -201,6 +225,10 @@ def save_source(db, ro: RepairOrder, li: LineItem, cost: float | None, part_numb
         record = PartsOrder(repair_order_id=ro.id, description=core[:500], quantity=int(li.quantity or 1),
                             status="sourcing", cost=0.0)
         db.add(record)
+    if not record.image_url and li.part_image_url:
+        record.image_url = li.part_image_url  # the part line's picture goes with it to the parts list
+    if not record.part_link and li.part_link:
+        record.part_link = li.part_link
     if cost is not None:
         record.cost = round(cost, 2)
     record.part_number = (part_number or "").strip()[:64] or record.part_number

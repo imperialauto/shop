@@ -43,7 +43,7 @@
         {% endfor %}
         <span class="text-sm text-stone-400">starting price per {{ s.per }}</span>
         <label><input name="minutes_{{ s.slug }}" inputmode="numeric" value="{{ s.minutes }}" class="form-input" style="width:80px"> minutes</label>
-        <label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>
+        {% if s.slug in mobile_ok %}<label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>{% else %}<span class="text-sm text-stone-400">Shop only</span>{% endif %}
       </div>
       {% else %}
       <div class="flex flex-wrap items-center gap-3 mt-2">
@@ -53,7 +53,7 @@
           <option value="starting" {% if s.price_type == 'starting' %}selected{% endif %}>Starting price</option>
         </select>
         <label><input name="minutes_{{ s.slug }}" inputmode="numeric" value="{{ s.minutes }}" class="form-input" style="width:80px"> minutes</label>
-        <label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>
+        {% if s.slug in mobile_ok %}<label><input type="checkbox" name="mobile_{{ s.slug }}" {% if s.mobile %}checked{% endif %}> Can be mobile</label>{% else %}<span class="text-sm text-stone-400">Shop only</span>{% endif %}
       </div>
       {% endif %}
     </div>
@@ -113,6 +113,12 @@
     <p class="text-sm text-stone-400 mt-2">Once per customer, ever. Goes out during shop hours the day after a job is marked picked up, after the bill is paid, and only for pickups in the last 7 days. If they texted you since pickup, a balance was waived, or their texts can't be checked, the draft waits for your YES. Mark a customer as already reviewed on their page and they're never asked. It never offers a discount for a review; Google doesn't allow that.</p>
   </section>
   <section class="card">
+    <h2 class="font-bold mb-2">After-service check-in</h2>
+    <input type="hidden" name="automatic_service_checkin_shown" value="1">
+    <label><input type="checkbox" name="automatic_service_checkin" {% if settings.automatic_service_checkin %}checked{% endif %}> Text a check-in a week after pickup</label>
+    <p class="text-sm text-stone-400 mt-2">"Is everything running right? If anything seems off, just reply here." Goes out during shop hours 7 days after a job is marked picked up, at most once a month per customer, and only for pickups in the last 14 days. If they texted you since pickup, owe a balance, or their texts can't be checked, the draft waits for your YES. Skipped if they're back in with another open job. It names no price; declined work stays on their Next recommended service list.</p>
+  </section>
+  <section class="card">
     <h2 class="font-bold mb-2">Deposit text</h2>
     <input type="hidden" name="automatic_deposit_text_shown" value="1">
     <label><input type="checkbox" name="automatic_deposit_text" {% if settings.automatic_deposit_text %}checked{% endif %}> Text the deposit request when a customer approves on their link</label>
@@ -154,6 +160,16 @@
     <input type="hidden" name="automatic_snap_link_shown" value="1">
     <label><input type="checkbox" name="automatic_snap_link" {% if settings.automatic_snap_link %}checked{% endif %}> Text the Snap Finance apply link when a customer asks for it</label>
     <p class="text-sm text-stone-400 mt-2">Only a short text that clearly asks, like "send the Snap link" or "can I finance it", gets the link on its own. If the text also asks a price or anything else, or an earlier message is still waiting on you, it comes to you instead. Once a week per customer at most.</p>
+  </section>
+  <section class="card" id="shop-supplies-settings">
+    <h2 class="font-bold mb-2">Shop supplies</h2>
+    <input type="hidden" name="shop_supplies_shown" value="1">
+    <label><input type="checkbox" name="shop_supplies_on" {% if settings.shop_supplies.on %}checked{% endif %}> Add shop supplies to jobs automatically</label>
+    <div class="flex flex-wrap gap-4 mt-2">
+      <label class="text-sm">Percent of labor <input type="text" inputmode="decimal" name="shop_supplies_percent" class="w-20" value="{{ '%g'|format(settings.shop_supplies.rate * 100) }}">%</label>
+      <label class="text-sm">Most per job $<input type="text" inputmode="decimal" name="shop_supplies_cap" class="w-20" value="{{ '%g'|format(settings.shop_supplies.cap) }}"></label>
+    </div>
+    <p class="text-sm text-stone-400 mt-2">Skipped on diag-only visits, oil changes, battery tests and U-Haul jobs. The line follows the labor until the estimate goes to the customer. To charge more on one job, change the amount on its line; to skip it on one job, remove the line. Jobs that already have a shop supplies line keep it as is.</p>
   </section>
   <section class="card" aria-labelledby="payment-methods">
     <h2 id="payment-methods" class="font-bold mb-1">Payment methods</h2>

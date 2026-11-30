@@ -158,24 +158,8 @@
     <div class="h-clock"><div class="time" id="home-time">{{ now.strftime('%-I:%M %p') if now else '' }}</div><div class="date" id="home-date">{{ now.strftime('%A, %B %-d') if now else '' }}</div></div>
   </header>
 
-  {% if health and not health.ok %}
-  {# Only what is broken, one short line each. Working checks are under More. #}
-  <div class="h-card h-alert h-note" id="system-health">
-    {% for c in health.problems %}<div><strong style="color:var(--h-red);">{{ c.name }}</strong>: {{ c.detail }}</div>{% endfor %}
-  </div>
-  {% endif %}
-
-  {% if sending_paused %}
-  <a href="/dashboard/inbox" class="h-card h-alert h-note"><strong>All texting is stopped.</strong> Nothing goes to customers or you until you resume. Resume it on the Needs you page →</a>
-  {% endif %}
-
-  {% if legal_review %}
-  <a href="/settings/security-privacy#review" class="h-card h-note">
-    <strong>{{ legal_review|length }} item{{ 's' if legal_review|length != 1 else '' }} waiting for your review</strong> · {{ legal_review|join(', ') }}. Nothing is blocked; open to read each one →
-  </a>
-  {% endif %}
-
-  {% if home_flags %}{% include "_flags_home.html" %}{% endif %}
+  {# Alerts (system problems, texting stopped, items to review, jobs that need a look, questions) live behind the bell: /notifications. #}
+  {% if uhaul_home %}{% include "_uhaul_home.html" %}{% endif %}
 
   {% if board.show_money %}{% set g = goal_bar %}{% set m = home.money if home and home.ready else none %}
   <section class="h-card h-moneystrip {% if (scoreboard and scoreboard.hit) or (not scoreboard and g and g.hit) %}hit{% endif %}" aria-label="Money">
@@ -426,9 +410,6 @@
     function tick() { var n = new Date(); t.textContent = tf.format(n); d.textContent = df.format(n); }
     tick(); setInterval(tick, 15000);
   })();
-  // One-tap next steps ask once before they change anything.
-  document.querySelectorAll('form[data-confirm]').forEach(function (f) {
-    f.addEventListener('submit', function (e) { if (!window.confirm(f.dataset.confirm)) e.preventDefault(); });
-  });
+  // One-tap next steps ask once before they change anything (handled for every page in imperial-ui.js).
 </script>
 {% endblock %}

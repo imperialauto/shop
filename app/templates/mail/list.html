@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% import "mail/_icons.html" as ic %}
+{% block title %}Email{% if unread_all %} ({{ unread_all }}){% endif %} — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "mail/_style.html" %}
+{% set qs = '&q=' ~ (q|urlencode) if q else '' %}
+{% set box_names = {'inbox': 'Inbox', 'starred': 'Starred', 'sent': 'Sent', 'all': 'All mail'} %}
+<div class="page-body ml-shell">
+  <header class="ml-top ml-hero">
+    <div class="ml-top-title">
+      <div class="ml-kicker">Imperial · Mail</div>
+      <h1 class="imp-shimmer">{{ box_names.get(box, 'Email') }}</h1>
+      <div class="ml-sub"><i class="ml-live{% if acct.status == 'error' %} bad{% endif %}" aria-hidden="true"></i><span>{{ acct.address }}{% if acct.last_sync_at %} · checked {{ acct.last_sync_at|mail_when }}{% endif %}</span>{% if unread_all %}<b class="ml-unread">{{ unread_all }} new</b>{% endif %}</div>
+    </div>
+    <div class="ml-tools">
+      <form method="post" action="/mail/sync" onsubmit="var b=this.querySelector('button');b.disabled=true;b.title='Checking…';b.setAttribute('aria-label','Checking…');" style="margin:0;"><input type="hidden" name="next" value="{{ request.url.path }}?{{ request.url.query }}"><button class="ml-ibtn" title="Check now" aria-label="Check now">{{ ic.i('refresh') }}</button></form>
+      <a href="/mail/settings" class="ml-ibtn" title="Email settings" aria-label="Email settings">{{ ic.i('gear') }}</a>
+      <a href="/mail/compose" class="btn-primary ml-compose" aria-label="New email">{{ ic.i('pen') }}<span class="ml-label">New email</span></a>
+    </div>
+  </header>
+
+  {% if note %}<p class="ml-note" role="status">{{ ic.i('check') }}<span>{{ note }}</span></p>{% endif %}
+  {% if flash_error %}<p class="ml-err" role="alert">{{ ic.i('alert') }}<span>{{ flash_error }}</span></p>{% endif %}
+  {% if acct.status == 'error' %}<p class="ml-err">{{ ic.i('alert') }}<span>The last check didn't work: {{ acct.last_error }} <a href="/mail/settings">Settings</a></span></p>{% endif %}
+  {% if search_error %}<p class="ml-err">{{ ic.i('alert') }}<span>Gmail search didn't work: {{ search_error }}</span></p>{% endif %}
+
+  <form class="ml-search" method="get" action="/mail" role="search">
+    {{ ic.i('search') }}
+    {% if tab %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
+    {% if box != 'inbox' %}<input type="hidden" name="box" value="{{ box }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Search name, email, subject or words" aria-label="Search email" enterkeyhint="search">
+  </form>
+  {% if q %}
+  <div class="ml-searchnote">
+    <span>Results for “{{ q }}”</span>
+    <a href="/mail?box=all&q={{ q|urlencode }}&gmail=1">Search all of Gmail</a>
+    <a href="/mail{% if box != 'inbox' %}?box={{ box }}{% endif %}">Clear</a>
+  </div>
+  {% endif %}
+
+  <nav class="ml-seg" aria-label="Mailbox">
+    <a class="{% if box == 'inbox' %}on{% endif %}" href="/mail"{% if box == 'inbox' %} aria-current="page"{% endif %}>Inbox{% if unread_all %} <span class="ml-count">{{ unread_all }}</span>{% endif %}</a>
+    <a class="{% if box == 'starred' %}on{% endif %}" href="/mail?box=starred"{% if box == 'starred' %} aria-current="page"{% endif %}>Starred</a>
+    <a class="{% if box == 'sent' %}on{% endif %}" href="/mail?box=sent"{% if box == 'sent' %} aria-current="page"{% endif %}>Sent</a>
+    <a class="{% if box == 'all' %}on{% endif %}" href="/mail?box=all"{% if box == 'all' %} aria-current="page"{% endif %}>All mail</a>
+  </nav>
+  {% if box == 'inbox' %}
+  <nav class="ml-chips" aria-label="Sorted tabs">
+    <a class="ml-chip{% if not tab %} on{% endif %}" href="/mail{{ '?' ~ qs[1:] if qs else '' }}">Everything</a>
+    {% for slug, label in categories.items() %}
+    <a class="ml-chip{% if tab == slug %} on{% endif %}" href="/mail?tab={{ slug }}{{ qs }}">{{ label }}{% if counts.get(slug) %} <span class="ml-count">{{ counts[slug] }}</span>{% endif %}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  <div class="ml-list">
+    {% for t in threads %}
+    {% set c = customers.get(t.customer_id) %}
+    {% set who = t.last_from or '(unknown)' %}
+    <a class="ml-row{% if t.unread %} unread{% endif %}" href="/mail/t/{{ t.id }}">
+      {{ ic.avatar((c.first_name ~ ' ' ~ c.last_name) if c else who, 'cust' if c else '') }}
+      <span class="ml-main-col">
+        <span class="ml-line1"><span class="ml-from">{{ who }}</span>{% if t.message_count > 1 %}<span class="ml-n">{{ t.message_count }}</span>{% endif %}</span>
+        <span class="ml-line2"><span class="ml-subj">{{ t.subject or '(no subject)' }}</span>{% if t.snippet %} — {{ t.snippet }}{% endif %}</span>
+        {% if t.urgent or c or not tab or box != 'inbox' %}
+        <span class="ml-tags">{% if t.urgent %}<span class="ml-tag hot">Needs you</span>{% endif %}{% if c %}<span class="ml-tag cust">{{ c.first_name }} {{ c.last_name }}</span>{% endif %}{% if not tab or box != 'inbox' %}<span class="ml-tag">{{ categories.get(t.category, 'Other') }}</span>{% endif %}</span>
+        {% endif %}
+      </span>
+      <span class="ml-meta">
+        <span class="ml-time">{{ t.last_at|mail_when }}</span>
+        {% if t.starred %}<span class="ml-starred" aria-label="Starred">{{ ic.i('star-fill', 15) }}</span>{% endif %}
+      </span>
+    </a>
+    {% else %}
+    <div class="ml-empty">{{ ic.i('inbox', 34) }}<span>{% if q %}Nothing matches “{{ q }}” here. Try “Search all of Gmail”.{% elif box == 'inbox' and tab %}Nothing in {{ categories[tab] }} right now.{% elif box == 'inbox' %}Inbox is clear.{% else %}Nothing here yet.{% endif %}</span></div>
+    {% endfor %}
+  </div>
+  <div class="ml-pager">
+    {% if page > 1 %}<a class="btn-secondary" href="/mail?box={{ box }}{% if tab %}&tab={{ tab }}{% endif %}{{ qs }}&page={{ page - 1 }}">← Newer</a>{% else %}<span></span>{% endif %}
+    {% if more %}<a class="btn-secondary" href="/mail?box={{ box }}{% if tab %}&tab={{ tab }}{% endif %}{{ qs }}&page={{ page + 1 }}">Older →</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

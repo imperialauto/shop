@@ -13,7 +13,7 @@ import httpx
 
 from app.public_site import preview_code, preview_mode
 
-PAGES = ("/site/", "/site/services", "/site/services/towing", "/site/services/nvzn-customs", "/site/pricing",
+PAGES = ("/site/", "/site/services", "/site/services/towing", "/site/services/paint-correction-ceramic", "/site/pricing",
          "/site/rentals", "/site/faq", "/site/our-work", "/site/status", "/site/contact", "/site/estimate")
 
 

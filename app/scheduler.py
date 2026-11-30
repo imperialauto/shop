@@ -77,8 +77,33 @@ async def finance_rollover_job():
         db.close()
 
 
+def mail_sync_wanted() -> bool:
+    on = lambda name: os.getenv(name, "").strip().lower() == "true"
+    return on("MAIL_SYNC_ENABLED") and on("MAIL_INBOX_ENABLED")
+
+
+def _add_mail_job() -> None:
+    from app.mail_sync import scheduled_sync
+    scheduler.add_job(scheduled_sync, "interval", seconds=60, id="mail_sync_job", replace_existing=True,
+                      max_instances=1, coalesce=True)
+
+
+def start_mail_sync() -> bool:
+    """Only the once-a-minute email check, nothing else. The app starts without the full scheduler
+    (no follow-up texts, no bill roll-forward), so this is how the inbox stays current on its own.
+    Reads Gmail and saves mail; sends nothing. Returns True when the job was scheduled."""
+    if not mail_sync_wanted():
+        return False
+    _add_mail_job()
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
 def start_scheduler():
     scheduler.add_job(followup_job, "cron", hour=9, minute=0, id="followup_job", replace_existing=True)
     scheduler.add_job(finance_rollover_job, "cron", hour=0, minute=15, id="finance_rollover_job", replace_existing=True)
+    if mail_sync_wanted():
+        _add_mail_job()
     scheduler.start()
     print("[Scheduler] Started — follow-up job daily at 9:00 AM, bill roll-forward daily at 12:15 AM Phoenix time")

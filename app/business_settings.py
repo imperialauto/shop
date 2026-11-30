@@ -27,6 +27,7 @@ KEYS = {
     "next_visit_offer": "NEXT_VISIT_OFFER",
     "automatic_review_text": "AUTOMATIC_REVIEW_TEXT",
     "google_review_link": "GOOGLE_REVIEW_LINK",
+    "automatic_service_checkin": "AUTOMATIC_SERVICE_CHECKIN",
     "automatic_deposit_text": "AUTOMATIC_DEPOSIT_TEXT",
     "automatic_pickup_text": "AUTOMATIC_PICKUP_TEXT",
     "automatic_oil_reminders": "AUTOMATIC_OIL_REMINDERS",
@@ -40,6 +41,8 @@ KEYS = {
     "alert_rules": "ALERT_RULES_JSON",
     "labor_rates": "LABOR_RATES_JSON",
     "booking_auto_times": "PUBLIC_AUTO_TIMES",
+    # Online mobile visits: admin/cleanup minutes, visits a day, latest start, owner approval (app/public_site.py).
+    "mobile_booking_rules": "PUBLIC_MOBILE_RULES",
     "security_controls": "SECURITY_CONTROLS_JSON",
     "payment_methods": "PAYMENT_METHODS",
     "legal_review": "LEGAL_REVIEW_JSON",
@@ -64,6 +67,13 @@ KEYS = {
     "booking_confirmation_texts": "BOOKING_CONFIRMATION_TEXTS",
     # Owner's yes / not now on each code change, set on the Changes page (app/change_review.py).
     "change_approvals": "CHANGE_APPROVALS_JSON",
+    # Bell notifications someone cleared, by their key (app/notifications.py).
+    "notifications_cleared": "NOTIFICATIONS_CLEARED_JSON",
+    # Automatic shop supplies (app/shop_supplies.py): {"on": true, "rate": 0.08, "cap": 35, "waived": [job ids]}.
+    "shop_supplies_rules": "SHOP_SUPPLIES_RULES_JSON",
+    # Inspection checklists by vehicle (app/inspection_checklists.py): the lists, and each job's switched list.
+    "inspection_checklists": "INSPECTION_CHECKLISTS_JSON",
+    "inspection_checklist_picks": "INSPECTION_CHECKLIST_PICKS_JSON",
 }
 CACHE_SECONDS = 15
 _cache: dict = {"at": 0.0, "values": None}

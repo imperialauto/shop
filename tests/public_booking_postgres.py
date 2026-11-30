@@ -20,7 +20,7 @@ os.environ['SHOP_HOURS_JSON'] = '{"0":["10:00","18:00"],"1":["10:00","18:00"],"2
 os.environ.pop('PUBLIC_BOOKING_SERVICES', None)
 os.environ['PUBLIC_SERVICE_CATALOG'] = json.dumps({
     'diagnostic': {'price': 10, 'minutes': 60}, 'oil-service': {'price': 20, 'minutes': 60},
-    'pre-purchase': {'price': 30, 'price_type': 'starting', 'minutes': 90},
+    'pre-purchase': {'price': 30, 'price_type': 'starting', 'minutes': 90, 'mobile': True},  # shop only all the same
     'battery-charging': {'price': 40, 'minutes': 30, 'mobile': True},
     'brake-pads-rotors': {'tiers': {'sedan': 300, 'suv': 350, 'pickup': 400}, 'minutes': 120}})
 os.environ['PUBLIC_MOBILE_ZONES'] = json.dumps({'85000': {'fee': 5, 'travel_minutes': 30}})
@@ -34,6 +34,7 @@ from app.appointment_model import Appointment, BookingSlot
 from app.auth import hash_password
 from app.lead_model import ServiceLead, ServiceLeadAudit
 from app.routes import public_site as public_routes
+from app import business_settings
 
 MIGRATIONS = ('migrations/20261031_appointments.sql', 'migrations/20261102_live_overlay.sql', 'migrations/20261102_dispatcher.sql',
               'migrations/20261102_dispatch_draft.sql', 'migrations/20261102_dispatch_contact.sql', 'migrations/20261103_dispatch_call.sql',
@@ -313,9 +314,137 @@ class PublicBooking(unittest.TestCase):
         self.assertEqual(self.client.post('/site/book', data=form, follow_redirects=False).status_code, 303, 'mobile')
         with SessionLocal() as db:
             item = db.query(Appointment).one()
-            self.assertEqual((item.location, item.travel_before_minutes, item.buffer_after_minutes, float(item.booked_value)), ('mobile', 30, 30, 45))
+            # Drive out before; drive back plus 30 minutes of admin and cleanup after.
+            self.assertEqual((item.location, item.travel_before_minutes, item.buffer_after_minutes, float(item.booked_value)), ('mobile', 30, 60, 45))
+            # A mobile visit is a request until the owner confirms it.
+            self.assertEqual(item.status, 'tentative')
             self.assertEqual(item.ends_at - item.starts_at, timedelta(minutes=30))
             self.assertIn('100 Test St', db.get(RepairOrder, item.repair_order_id).concern)
+
+    def staff_job(self, start: datetime, minutes: int = 60, resource: str = 'bay 1', location: str = 'shop',
+                  travel: int = 0, buffer: int = 0, status: str = 'confirmed') -> int:
+        """A job booked on the dashboard, saved the way staff save it ("bay 1")."""
+        with SessionLocal() as db:
+            customer = Customer(first_name='TEST', last_name='STAFF')
+            db.add(customer); db.flush()
+            vehicle = Vehicle(customer_id=customer.id, make='TEST', model='ONLY')
+            db.add(vehicle); db.flush()
+            order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, public_token=f'staff-{start.timestamp()}-{resource}')
+            db.add(order); db.flush()
+            item = Appointment(repair_order_id=order.id, resource_id=resource, starts_at=start.astimezone(timezone.utc),
+                               ends_at=(start + timedelta(minutes=minutes)).astimezone(timezone.utc), status=status,
+                               location=location, travel_before_minutes=travel, buffer_after_minutes=buffer)
+            db.add(item); db.commit()
+            return item.id
+
+    def mobile_form(self, slot_id, **changes):
+        return self.form(slot_id, service='battery-charging', where='mobile', zip='85000', street='100 Test St', **changes)
+
+    def test_tiered_mobile_service_shows_the_zone_fee_before_vehicle_type(self):
+        self.slot(weekday_at(12), minutes=120)
+        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
+        catalog['brake-pads-rotors']['mobile'] = True
+        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
+            business_settings.clear_cache()
+            page = self.client.get('/site/book?service=brake-pads-rotors&where=mobile&zip=85000').text
+        business_settings.clear_cache()
+        self.assertIn('Mobile service fee: $5.00, added to the price for your vehicle.', page)
+        self.assertNotIn('to be confirmed', page)
+
+    def test_found_us_and_referrer_are_kept_on_the_job(self):
+        slot_id = self.slot(weekday_at(11))
+        page = self.client.get('/site/book?service=diagnostic&utm_source=meta').text
+        self.assertIn('How did you find us?', page)
+        self.assertIn('Who referred you?', page)
+        self.assertEqual(self.client.post('/site/book', data=self.form(slot_id, found_us='Friend or family', utm_source='meta',
+                                                                      referred_by='Maria Lopez 602-555-0101'),
+                                          follow_redirects=False).status_code, 303)
+        with SessionLocal() as db:
+            concern = db.query(RepairOrder).one().concern
+        self.assertIn('Found us: Friend or family; link tag meta.', concern)
+        self.assertIn('Referred by: Maria Lopez 602-555-0101.', concern)
+
+    def test_free_battery_test_is_free_at_the_shop_and_37_50_plus_the_fee_at_your_location(self):
+        catalog = json.loads(os.environ['PUBLIC_SERVICE_CATALOG'])
+        catalog['battery-charging']['price'] = 0
+        with patch.dict(os.environ, {'PUBLIC_SERVICE_CATALOG': json.dumps(catalog)}):
+            business_settings.clear_cache()
+            shop = self.client.get('/site/book?service=battery-charging').text
+            mobile = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+        business_settings.clear_cache()
+        self.assertIn('Free at the shop, $37.50 at your location', shop)
+        self.assertIn('at your location: $37.50. Mobile service fee: $5.00. Total: $42.50.', mobile)
+
+    def test_dashboard_jobs_block_online_times(self):
+        start = weekday_at(11)
+        inside = self.slot(start + timedelta(minutes=30))
+        after = self.slot(start + timedelta(hours=3))
+        self.staff_job(start, minutes=120, resource='bay 1', buffer=30)  # dashboard spelling of bay-1
+        page = self.client.get('/site/book?service=diagnostic').text
+        self.assertNotIn(f'value="{inside}"', page)
+        self.assertIn(f'value="{after}"', page)
+        self.assertEqual(self.client.post('/site/book', data=self.form(inside)).status_code, 409)
+        self.assertEqual(self.count(Appointment), 1)
+
+    def test_a_mobile_job_blocks_shop_times_in_every_bay(self):
+        start = weekday_at(12)
+        shop_time = self.slot(start)
+        other_bay = self.slot(start, resource='bay-2')
+        self.staff_job(start, resource='bay 3', location='mobile', travel=30, buffer=60)
+        page = self.client.get('/site/book?service=diagnostic').text
+        self.assertNotIn(f'value="{shop_time}"', page)
+        self.assertNotIn(f'value="{other_bay}"', page)
+
+    def test_a_shop_job_in_any_bay_blocks_mobile_times(self):
+        start = weekday_at(12)
+        mobile_time = self.slot(start)
+        self.staff_job(start, resource='bay 2')
+        page = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+        self.assertNotIn(f'value="{mobile_time}"', page)
+        self.assertEqual(self.client.post('/site/book', data=self.mobile_form(mobile_time)).status_code, 409)
+        # A shop visit in bay 1 is still fine next to the bay 2 job.
+        self.assertIn(f'value="{mobile_time}"', self.client.get('/site/book?service=diagnostic').text)
+
+    def test_two_mobile_visits_leave_drive_admin_and_drive_between(self):
+        first = weekday_at(10)  # 30 minute visit, 10:00 to 10:30
+        first_id = self.slot(first)
+        # 10:30 + 30 back + 30 admin = 11:30, then 30 out: the next visit can start at 12:00, not before.
+        too_soon = self.slot(first + timedelta(minutes=105))
+        on_time = self.slot(first + timedelta(minutes=120))
+        self.assertEqual(self.client.post('/site/book', data=self.mobile_form(first_id), follow_redirects=False).status_code, 303)
+        page = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+        self.assertNotIn(f'value="{too_soon}"', page)
+        self.assertIn(f'value="{on_time}"', page)
+
+    def test_mobile_visits_stop_at_two_a_day_and_start_by_three(self):
+        day = weekday_at(10)
+        late = self.slot(day.replace(hour=15, minute=30))
+        self.assertNotIn(f'value="{late}"', self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text)
+        self.assertIn(f'value="{late}"', self.client.get('/site/book?service=battery-charging').text)  # shop is fine
+        self.staff_job(day, location='mobile', travel=30, buffer=60, status='tentative')
+        self.staff_job(day + timedelta(hours=2), location='mobile', travel=30, buffer=60)  # blocked to 1:30
+        third = self.slot(day + timedelta(hours=4, minutes=30))  # 2:30: clear of both, but the day has its two
+        page = self.client.get('/site/book?service=battery-charging&where=mobile&zip=85000').text
+        self.assertNotIn(f'value="{third}"', page)
+        self.assertEqual(self.client.post('/site/book', data=self.mobile_form(third)).status_code, 409)
+
+    def test_pre_purchase_is_shop_only(self):
+        # A/C is shop only too (see test_mobile_booking_rules); here it has no price, so it can't be booked at all.
+        slot_id = self.slot(weekday_at(12))
+        for service in ('pre-purchase',):
+            page = self.client.get(f'/site/book?service={service}&where=mobile&zip=85000').text
+            self.assertNotIn('At my location', page, service)
+            response = self.client.post('/site/book', data=self.form(slot_id, service=service, where='mobile', zip='85000', street='100 Test St'))
+            self.assertEqual(response.status_code, 422, service)
+        self.assertEqual(self.count(Appointment), 0)
+
+    def test_mobile_booking_shows_a_request_not_a_confirmation(self):
+        slot_id = self.slot(weekday_at(12))
+        self.assertEqual(self.client.post('/site/book', data=self.mobile_form(slot_id), follow_redirects=False).status_code, 303)
+        page = self.client.get('/site/book/received').text
+        self.assertIn('We have your request', page)
+        self.assertIn('confirm it before we head out', page)
+        self.assertNotIn('Confirmed:', page)
 
     def test_mobile_needs_a_served_zip_and_a_mobile_service(self):
         slot_id = self.slot(weekday_at(12))
@@ -332,8 +461,12 @@ class PublicBooking(unittest.TestCase):
             order = db.query(RepairOrder).one()
             ref, token = f'WEB-{order.id}', order.public_token
         found = self.client.post('/site/status', data={'reference': ref, 'phone': '602-555-0177'}, follow_redirects=False)
-        self.assertEqual(found.headers['location'], f'/status/{token}')
-        self.assertEqual(self.client.get(found.headers['location']).status_code, 200)
+        # The lookup opens a view-only page; the private approval link stays in the customer's texts.
+        self.assertEqual(found.headers['location'], '/site/status/view')
+        view = self.client.get(found.headers['location'], follow_redirects=False)
+        self.assertEqual(view.status_code, 200)
+        self.assertIn(ref, view.text)
+        self.assertNotIn(token, view.text)
         self.assertEqual(self.client.post('/site/status', data={'reference': ref, 'phone': '602-555-0100'}).status_code, 404)
 
     def test_service_without_a_final_price_cannot_be_booked(self):

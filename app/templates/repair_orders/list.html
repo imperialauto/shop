@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Repair Orders — Imperial Auto Care{% endblock %}
+{% block title %}{{ 'Estimates' if status_filter == 'waiting_approval' else 'Repair Orders' }} — Imperial Auto Care{% endblock %}
 {% block content %}
+{% set estimates_view = status_filter == 'waiting_approval' %}
 
 <div class="flex items-center justify-between mb-6">
-  <h1 class="text-2xl font-bold text-yellow-400">Repair Orders</h1>
+  <div><h1 class="text-2xl font-bold text-yellow-400">{{ 'Estimates' if estimates_view else 'Repair Orders' }}</h1>{% if estimates_view %}<p class="text-sm text-stone-400 mt-1">Jobs waiting on the customer's approval</p>{% endif %}</div>
   <div class="flex gap-2">{% if user.role in ('owner', 'admin', 'office') %}<a href="/ro/receipts" class="btn-secondary">Match a parts receipt</a>{% endif %}<a href="/ro/new" class="btn-primary">+ New RO</a></div>
 </div>
 
@@ -19,6 +20,7 @@
       <label class="form-label">Status</label>
       <select name="status" class="form-select w-40" onchange="this.form.submit()">
         <option value="open" {% if status_filter=='open' %}selected{% endif %}>Open</option>
+        <option value="waiting_approval" {% if status_filter=='waiting_approval' %}selected{% endif %}>Waiting on approval</option>
         <option value="delivered" {% if status_filter=='delivered' %}selected{% endif %}>Delivered</option>
         <option value="all" {% if status_filter=='all' %}selected{% endif %}>All</option>
       </select>
