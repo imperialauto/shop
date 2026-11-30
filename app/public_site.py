@@ -28,9 +28,23 @@ BUSINESS = {
     "hours": [
         ("Monday – Friday", "11 AM – 7 PM"),
         ("Saturday", "12 PM – 5 PM"),
-        ("Sunday", "Closed, except qualifying emergency roadside service"),
+        ("Sunday", "Shop closed"),
+        ("Roadside and mobile diesel", "24 hours, 7 days"),
     ],
 }
+
+
+# Google rating and reviews, copied word for word from the Google Business listing on 2026-11-30.
+# Owner asked for three quoted reviews plus the star rating with a link (Nov 30, 2026).
+GOOGLE_RATING = {"stars": "4.8", "count": 49,
+                 "url": "https://www.google.com/maps/search/?api=1&query=Imperial+Auto+Care+7915+N+Glen+Harbor+Blvd+Glendale+AZ"}
+REVIEWS = (
+    ("Trey J.", "10/10 couldn’t recommend a better shop. Went to the shop thinking I needed my compressor replaced "
+                "( compressor was fine) but Jay quickly assessed the issue and sent me on my way with ice cold A/C."),
+    ("Jennifer B.", "Great and friendly service he came and picked up my key for me then went and got my car for me "
+                    "when I was having a hard time and great prices also so get at them."),
+    ("Hector G.", "Great dude! Has got me back on the road twice now! Great service definitely recommend."),
+)
 
 
 @dataclass(frozen=True)
@@ -78,8 +92,9 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
     ),
     ServiceLine(
         "heavy-duty", "Heavy-duty diesel trucks",
-        "Semis, 18-wheelers, box trucks and medium-duty diesel work trucks.",
-        "We repair heavy-duty and medium-duty diesel trucks, at the shop or where the truck broke down.",
+        "Semis, 18-wheelers, box trucks and medium-duty diesel work trucks. Roadside help 24/7.",
+        "We repair heavy-duty and medium-duty diesel trucks, at the shop or where the truck broke down. "
+        "Broken down at night? Roadside service runs 24/7.",
         ("18-wheelers and Class 8 semis", "Box trucks and medium-duty work trucks",
          "No-start, charging and starting systems", "Fuel, cooling and air system repairs",
          "Electrical and module diagnostics"),
@@ -94,19 +109,23 @@ SERVICE_LINES: tuple[ServiceLine, ...] = (
     ),
     ServiceLine(
         "mobile-roadside", "Mobile no-start and roadside",
-        "18-wheeler jump starts, no-start calls and on-site repairs when a vehicle can't come to us.",
-        "Stuck with a truck or car that won't start? We come to you for jump starts, no-start diagnosis and on-site repairs.",
+        "24/7 18-wheeler jump starts, no-start calls and on-site repairs when a vehicle can't come to us.",
+        "Stuck with a truck or car that won't start? We come to you for jump starts, no-start diagnosis and on-site repairs. "
+        "Open 24 hours, 7 days a week, including nights, weekends and holidays.",
         ("18-wheeler and semi jump starts", "No-start diagnosis at your location",
          "Batteries, starters, alternators and belts", "Air system and charging problems",
          "Cars, pickups, work trucks and Class 8 semis"),
-        note="Roadside work is quoted when we confirm the call. Send a roadside request online, or call for emergencies.",
+        note="Roadside work is quoted when we confirm the call. Mobile service calls are $75 to $150 for cars, based on distance, "
+             "and $175 and up for diesel. They aren't taken off the repair. After shop hours: a $350 call-out fee, then $262.50 an hour "
+             "($300 an hour on holidays). We serve Phoenix, Glendale and beyond; longer trips are quoted by mileage. Send a roadside request online, or call for emergencies.",
     ),
     ServiceLine(
         "towing", "Towing and roadside dispatch",
         "Towing is available through Imperial Auto Care. Send the location and we will confirm your request.",
-        "Broken down or need a vehicle moved? Send the location and vehicle details. If you are in danger, call 911 first.",
+        "Broken down or need a vehicle moved? Roadside dispatch runs 24/7. Send the location and vehicle details. "
+        "If you are in danger, call 911 first.",
         ("Towing requests", "Roadside help requests", "Vehicle bring-ins for repairs"),
-        note="Dispatch requests need staff confirmation. Nothing is dispatched until we confirm it with you.",
+        note="Towing is $95 plus $4 a mile. Dispatch requests need staff confirmation. Nothing is dispatched until we confirm it with you.",
     ),
     ServiceLine(
         "rentals", "Vehicle rentals",

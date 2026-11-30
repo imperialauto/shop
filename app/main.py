@@ -834,6 +834,22 @@ async def create_assistant_key(request: Request, db: Session = Depends(get_db)):
     return response
 
 
+@app.post("/settings/users/assistant-keys/{key_id}/scopes", response_class=HTMLResponse)
+async def change_assistant_key_scopes(key_id: int, request: Request, db: Session = Depends(get_db)):
+    """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
+    owner = _assistant_owner(request, db)
+    form = await request.form()
+    try:
+        key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
+    except ValueError as exc:
+        return _settings(request, db, owner, agent_error=str(exc))
+    if key is None:
+        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+    logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
+                                            key.id, owner.id, key.scopes)
+    return RedirectResponse("/settings#assistant-keys", status_code=303)
+
+
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
 def revoke_assistant_key(key_id: int, request: Request, db: Session = Depends(get_db)):
     owner = _assistant_owner(request, db)

@@ -167,9 +167,9 @@
     <label><input type="checkbox" name="shop_supplies_on" {% if settings.shop_supplies.on %}checked{% endif %}> Add shop supplies to jobs automatically</label>
     <div class="flex flex-wrap gap-4 mt-2">
       <label class="text-sm">Percent of labor <input type="text" inputmode="decimal" name="shop_supplies_percent" class="w-20" value="{{ '%g'|format(settings.shop_supplies.rate * 100) }}">%</label>
-      <label class="text-sm">Most per job $<input type="text" inputmode="decimal" name="shop_supplies_cap" class="w-20" value="{{ '%g'|format(settings.shop_supplies.cap) }}"></label>
+      <label class="text-sm">Most per job $<input type="text" inputmode="decimal" name="shop_supplies_cap" class="w-20" placeholder="No cap" value="{{ '%g'|format(settings.shop_supplies.cap) if settings.shop_supplies.cap is not none else '' }}"></label>
     </div>
-    <p class="text-sm text-stone-400 mt-2">Skipped on diag-only visits, oil changes, battery tests and U-Haul jobs. The line follows the labor until the estimate goes to the customer. To charge more on one job, change the amount on its line; to skip it on one job, remove the line. Jobs that already have a shop supplies line keep it as is.</p>
+    <p class="text-sm text-stone-400 mt-2">Leave Most per job empty for no cap. Skipped on diag-only visits, oil changes, battery tests and U-Haul jobs. The line follows the labor until the estimate goes to the customer. To charge more on one job, change the amount on its line; to skip it on one job, remove the line. Jobs that already have a shop supplies line keep it as is.</p>
   </section>
   <section class="card" aria-labelledby="payment-methods">
     <h2 id="payment-methods" class="font-bold mb-1">Payment methods</h2>
