@@ -183,6 +183,7 @@
   <script src="/static/app-shell.js?v={{ static_v('app-shell.js') }}"></script>
   <script src="/static/imperial-ui.js?v={{ static_v('imperial-ui.js') }}" defer></script>
   <script src="/static/reply-desk.js?v={{ static_v('reply-desk.js') }}" defer></script>
+  {% if user is defined and user %}<script src="/static/app-live.js?v={{ static_v('app-live.js') }}" defer></script>{% endif %}
   {# Prebuilt Tailwind (scripts/build_css.sh). Last in <head>, where the old CDN script put its styles. #}
   <link rel="stylesheet" href="/static/tw.css?v={{ static_v('tw.css') }}">
 </head>
