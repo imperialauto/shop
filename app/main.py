@@ -422,6 +422,9 @@ def _preview_logins(db):
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, db: Session = Depends(get_db)):
+    home = account_security.signed_in_home(request, db)
+    if home:  # already signed in (e.g. the code was sent twice): go straight in
+        return RedirectResponse(home, status_code=302)
     return templates.TemplateResponse("login.html", {"request": request, "preview_logins": _preview_logins(db)})
 
 
