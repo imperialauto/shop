@@ -21,7 +21,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
          ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"),
          # Added Nov 30: every staff page and public page, on a phone and a computer.
-         ("board-manage", "/board/manage"), ("board-panel", "/board/panel"), ("changes", "/changes"), ("customer-import", "/customers/import"),
+         ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
          ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
          ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
@@ -39,7 +39,8 @@ PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
 
 def measure(page, label, device, status, errors):
     metrics = page.evaluate("""() => {
-      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      // checkVisibility() also skips what sits inside a closed <details>, which Chrome lays out but does not show.
+      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && (!el.checkVisibility || el.checkVisibility()); };
       const inView = (el) => { const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; };
       const targets = [...document.querySelectorAll('a,button,select,input:not([type=hidden]),textarea')].filter(visible).filter(inView);
       const small = targets.filter(el => el.getBoundingClientRect().height < 40).map(el => (el.innerText || el.name || el.tagName).trim().slice(0, 30));
