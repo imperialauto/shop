@@ -19,6 +19,8 @@ from app.routes import owner_questions_page
 from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import uhaul as uhaul_routes
+from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
@@ -99,6 +101,10 @@ app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(uhaul_routes.intake_router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(uhaul_routes.router, prefix="/uhaul", tags=["uhaul"])
+app.include_router(port_times_routes.hook_router, prefix="/webhooks", tags=["webhooks"])
+app.include_router(port_times_routes.router, tags=["port_times"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
 app.include_router(messages_page.router, tags=["messages"])
 app.include_router(notifications_page.router, tags=["notifications"])
@@ -207,7 +213,8 @@ async def preview_gate(request: Request):
     # The outbound workstation authenticates with its dedicated X-Local-Node-Key;
     # it cannot complete the browser-only preview access-code challenge.
     if (not code or request.url.path in ("/healthz", "/readyz")
-            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-"))):
+            or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
+                                             "/webhooks/phone/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
@@ -588,6 +595,8 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
             context["scoreboard"] = None
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
+    from app import uhaul
+    context["uhaul_home"] = uhaul.home_summary(db)
     context["questions"] = None
     if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
         from app import owner_questions
@@ -692,7 +701,20 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **extra})
+        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
+
+
+def _phone_times(db: Session, user: User) -> dict:
+    """Owner-only Settings link to the phone-times setup: a tech's iPhone marks Left shop and Back at shop on
+    mobile jobs and U-Haul trips. It's a backup for a forgotten tap, so it sits in Settings."""
+    if user.role != "owner":
+        return {}
+    from app import port_times
+    try:
+        return {"phone_times_on": port_times.ready(db)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _calendar_feed(user: User) -> dict:
