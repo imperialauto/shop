@@ -6,6 +6,8 @@ estimate-approval routes remain independent and keep their existing semantics.
 
 This module has no side effects, database writes, or outbound messaging.
 """
+import os
+
 from app.models import RepairOrder
 
 
@@ -32,6 +34,17 @@ def has_deposit(ro) -> bool:
         return True
     return any(inv.status != "void" and (getattr(inv, "paid_total", 0) or 0) > 0
                for inv in (getattr(ro, "invoices", None) or []))
+
+
+def paid_by_uhaul(ro) -> bool:
+    """A U-Haul job: U-Haul okays the work on its repair PO and pays through its vendor portal, so there is
+    no customer deposit to wait for before ordering parts. Only once the U-Haul page is switched on, so a
+    live U-Haul customer's jobs keep the usual approval and deposit rules until then."""
+    if os.getenv("UHAUL_ENABLED", "").strip().lower() != "true":
+        return False
+    customer = getattr(ro, "customer", None)
+    return (getattr(customer, "customer_type", None) == "fleet"
+            and (getattr(customer, "fleet_name", None) or "").strip().lower().startswith("u-haul"))
 
 
 def deposit_override_ok(ro: RepairOrder, role: str) -> bool:
@@ -72,7 +85,8 @@ def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool
         return 403, "Only the owner can reopen a job that was picked up."
 
     lines = ro.line_items
-    approved = any(line.approval == "approved" for line in lines)
+    # A U-Haul job is okayed on U-Haul's repair PO, not line by line, so its lines count as approved.
+    approved = paid_by_uhaul(ro) or any(line.approval == "approved" for line in lines)
     unresolved = any(line.approval in (None, "pending") for line in lines)
 
     if target == "waiting_approval" and not any(line.approval == "pending" for line in lines):
@@ -89,7 +103,8 @@ def status_error(ro: RepairOrder, target: str, role: str, deposit_override: bool
         return 409, "Approve at least one quoted repair before starting work or waiting for repair parts."
 
     # Owner's rule, Nov 28: no parts get ordered until the customer has put money down.
-    if target == "waiting_parts" and not has_deposit(ro) and not (deposit_override and role == "owner"):
+    if (target == "waiting_parts" and not has_deposit(ro) and not paid_by_uhaul(ro)
+            and not (deposit_override and role == "owner")):
         return 409, NO_DEPOSIT
 
     if target == "complete" and unresolved and not approved:
