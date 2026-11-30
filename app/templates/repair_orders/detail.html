@@ -573,14 +573,14 @@
     <div class="flex flex-wrap gap-2 items-end pb-2" data-readings="{{ area }}" data-cond="cond-{{ loop.index0 }}" style="padding-left:2px;">
       {% for f in mfields %}
       <label class="text-xs text-stone-400 flex flex-col gap-1">
-        <span>{{ f.label }}{% if f.unit == '32' %} /32{% elif f.unit == 'mm' %} mm{% endif %}</span>
+        <span>{{ f.label }}{% if f.unit == '32' %} /32{% elif f.unit == 'mm' %} mm{% elif f.unit == 'in' %} in{% endif %}</span>
         {% if f.choices %}
         <select name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-select" style="min-height:44px">
           <option value="">Not tested</option>
           {% for val, lab in f.choices %}<option value="{{ val }}" {% if mv.get(f.key) == val %}selected{% endif %}>{{ lab }}</option>{% endfor %}
         </select>
         {% else %}
-        <input name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-input" style="min-height:44px; width:{{ '5.5rem' if f.unit in ('CCA',) else '4.5rem' }}" type="number" inputmode="decimal" min="{{ f.low|int }}" max="{{ f.high|int }}" step="{{ '1' if f.whole else '0.1' }}" value="{{ mv.get(f.key, '') }}">
+        <input name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-input" style="min-height:44px; width:{{ '5.5rem' if f.unit in ('CCA',) else '4.5rem' }}" type="number" inputmode="decimal" min="{{ f.low|int }}" max="{{ f.high|int }}" step="{{ f.step or ('1' if f.whole else '0.1') }}" value="{{ mv.get(f.key, '') }}">
         {% endif %}
       </label>
       {% endfor %}
@@ -626,7 +626,7 @@
     <p class="text-stone-500 text-xs mt-1">Adds a 1 hr labor line at this job's labor rate with the note on it. Edit it to the ALLDATA time. Nothing is sent.</p>
   </div>
   {% endif %}
-  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Readings pick a status for you (tread 2/32 or less, pads 3 mm or less, a rotor at or under its minimum, a failed battery = Needs attention); change it if you know better. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
+  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Readings pick a status for you (tread 2/32 or less, semi steer tires 4/32 or less, pads 3 mm or less, a rotor at or under its minimum, pushrod stroke at or past its limit, a failed battery = Needs attention); change it if you know better. On semis, enter the lowest tire and the longest stroke on each side. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
   <script>
   (function () {
     var T = {{ measure.thresholds_for_js()|tojson }};
@@ -643,6 +643,17 @@
       ["f", "r"].forEach(function (a) {
         var r = num(box, "rotor_" + a), m = num(box, "rotor_" + a + "_min");
         if (r !== null && m) out.push(r <= m ? "now" : r <= m + 0.5 ? "watch" : "good");
+      });
+      ["l", "r"].forEach(function (s) {
+        var st = num(box, "tread_steer_" + s); if (st !== null) out.push(st <= T.steerNow ? "now" : st <= T.steerWatch ? "watch" : "good");
+        ["drive", "trailer"].forEach(function (p) {
+          var t = num(box, "tread_" + p + "_" + s); if (t !== null) out.push(t <= T.treadNow ? "now" : t <= T.treadWatch ? "watch" : "good");
+        });
+        var lim = num(box, "stroke_limit");
+        ["steer", "drive", "trailer"].forEach(function (p) {
+          var k = num(box, "stroke_" + p + "_" + s);
+          if (k !== null && lim) out.push(k >= lim ? "now" : k >= lim - T.strokeWatch ? "watch" : "good");
+        });
       });
       var rated = num(box, "cca_rated"), tested = num(box, "cca_tested");
       if (tested !== null && rated) { var share = tested / rated; out.push(share < T.ccaNow ? "now" : share < T.ccaWatch ? "watch" : "good"); }
