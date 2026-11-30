@@ -33,6 +33,8 @@ class Jinja2Templates(_Base):
         from app import mail_model
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
+        from app import owner_inbox
+        self.env.globals["questions_count"] = owner_inbox.nav_count  # the number beside Questions for you
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
