@@ -1,13 +1,18 @@
 /* Reply desk for the Needs-you queue (Home and the Needs-you page).
-   - [data-queue-refresh]: re-reads the rows every 25 s so new texts and fresh drafts appear without a reload.
+   - [data-queue-refresh]: re-reads the rows at once when the live pulse fires `app:changed` (app-live.js),
+     and every 60 s as a fallback, so new texts and fresh drafts appear without a reload.
      A row the owner is working in (typed, dictating, or focused) is never replaced; it gets a
      "new text came in" note instead, and Send on the old row is refused by the server anyway.
+   - Safe with boosted navigation: listeners attach once, containers are looked up at each refresh,
+     and dictate buttons in newly swapped content are set up on htmx:load.
    - Dictate: the browser's own speech input fills the rough box, where the browser supports it.
    - Clean up: rewrites the rough box into a clean text in the reply box.
    Nothing here sends a text. Only the form's Send button does. */
 (function () {
   "use strict";
-  var REFRESH_MS = 25000;
+  if (window.ImpReplyDesk) return; // evaluated twice: keep the first copy's listeners and timer
+  window.ImpReplyDesk = true;
+  var REFRESH_MS = 60000;
   var Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   function rowOf(el) { return el && el.closest ? el.closest("[data-queue-item]") : null; }
@@ -162,10 +167,15 @@
     note.appendChild(load);
   }
 
-  setupMics(document);
-  var containers = document.querySelectorAll("[data-queue-refresh]");
-  if (containers.length && window.fetch) {
-    setInterval(function () { containers.forEach(refresh); }, REFRESH_MS);
-    document.addEventListener("visibilitychange", function () { if (!document.hidden) containers.forEach(refresh); });
+  function refreshAll() {
+    if (!window.fetch) return;
+    document.querySelectorAll("[data-queue-refresh]").forEach(refresh);
   }
+
+  setupMics(document);
+  // htmx events bubble, so a document listener outlives a swapped <body>.
+  document.addEventListener("htmx:load", function (event) { if (event.target && event.target.querySelectorAll) setupMics(event.target); });
+  document.addEventListener("app:changed", refreshAll); // the live pulse saw something change
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshAll(); });
+  setInterval(refreshAll, REFRESH_MS);
 })();

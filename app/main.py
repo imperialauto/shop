@@ -23,6 +23,7 @@ from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
+from app.routes import app_live
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_mail_sync, start_scheduler
 
@@ -110,6 +111,7 @@ app.include_router(port_times_routes.router, tags=["port_times"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
 app.include_router(messages_page.router, tags=["messages"])
 app.include_router(notifications_page.router, tags=["notifications"])
+app.include_router(app_live.router, tags=["app"])  # live pulse and phone alerts (also registers the push hooks)
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
 # Internal service-to-service API for the standalone messaging module (see
 # app/routes/internal_messaging.py) — gated by INTERNAL_API_KEY, not a user
@@ -738,7 +740,17 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
+        "must_change": bool(user.must_change_password), "push_state": _push_state(),
+        **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
+
+
+def _push_state() -> str:
+    """Phone alerts card: off (no keys on the server), no_table (migration not applied) or on."""
+    from app import web_push
+    try:
+        return web_push.state()
+    except Exception:
+        return "off"
 
 
 def _phone_times(db: Session, user: User) -> dict:
