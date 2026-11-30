@@ -145,6 +145,40 @@ class MultiShopTests(unittest.TestCase):
             self.assertEqual(po_numbers.for_job(21), "IAC-PO-0021")
             self.assertEqual(po_numbers.find_in_text("PO-0021"), [])
 
+    def test_another_shops_ask_for_approval_makes_the_link_to_send_and_never_touches_imperials_line(self):
+        from app import customer_file
+        from app.models import LineItem
+        with self.on():
+            self.add_test_shop(self.sign_in())
+            other = self.second_shop_owner()
+            with tenancy.all_shops(), self.Session() as db:
+                shop_id = db.query(User).filter(User.username == "testshop").one().shop_id
+            with tenancy.use_shop(shop_id), self.Session() as db:
+                buyer = Customer(first_name="Linkonly", last_name="Customer", phone="(602) 555-0123")
+                db.add(buyer)
+                db.flush()
+                car = Vehicle(customer_id=buyer.id, year=2018, make="Honda", model="CR-V")
+                db.add(car)
+                db.flush()
+                ro = RepairOrder(customer_id=buyer.id, vehicle_id=car.id, concern="Brakes")
+                db.add(ro)
+                db.flush()
+                db.add(LineItem(repair_order_id=ro.id, description="Front brakes", unit_price=195, item_type="labor"))
+                db.commit()
+                ro_id = ro.id
+            with patch.object(customer_file.httpx, "get", side_effect=AssertionError("read Imperial's shop line")):
+                page = other.get(f"/ro/{ro_id}").text
+                self.assertNotIn("their approval link now", page)
+                self.assertNotIn("Offer Snap Finance", page)
+                asked = other.post(f"/ro/{ro_id}/request-approval")
+                self.assertIn("link=copy", asked.headers["location"])
+                shown = other.get(f"/ro/{ro_id}?link=copy").text
+                self.assertIn("Nothing was texted", shown)
+            with tenancy.use_shop(shop_id), self.Session() as db:
+                ro = db.get(RepairOrder, ro_id)
+                self.assertEqual([li.approval for li in ro.line_items], ["pending"])
+                self.assertIn(ro.public_token, shown)
+
     def test_new_records_belong_to_the_shop_that_made_them_even_with_the_same_phone(self):
         with self.on():
             owner = self.sign_in()
