@@ -22,7 +22,7 @@
       </div>
       {% if is_office %}
       <label class="flex items-center gap-2 text-sm text-stone-200" style="min-height:44px">
-        <input type="checkbox" name="visibility" value="customer" checked style="width:22px; height:22px;">
+        <input type="checkbox" name="visibility" value="customer" checked style="flex:none;">
         Show customer
       </label>
       {% endif %}
@@ -31,7 +31,7 @@
       <label for="ev-camera" class="btn-primary inline-flex items-center justify-center" style="min-height:48px; flex:1 1 160px; cursor:pointer;">Take photo</label>
       <input id="ev-camera" type="file" name="files" accept="image/*" capture="environment" data-photo-pick
              style="position:absolute; width:1px; height:1px; opacity:0; overflow:hidden;">
-      <label for="ev-files" class="btn-secondary inline-flex items-center justify-center" style="min-height:48px; flex:1 1 160px; cursor:pointer;">Add photos</label>
+      <label for="ev-files" class="btn-secondary inline-flex items-center justify-center" style="min-height:48px; flex:1 1 160px; cursor:pointer;">Add photos or PDF</label>
       <input id="ev-files" type="file" name="files" accept="image/*,application/pdf" multiple data-photo-pick
              style="position:absolute; width:1px; height:1px; opacity:0; overflow:hidden;">
       <noscript><button type="submit" class="btn-secondary" style="min-height:48px">Upload</button></noscript>
@@ -39,7 +39,7 @@
     <p class="text-sm text-stone-400" id="photo-sending" role="status" hidden>Uploading…</p>
   </form>
   <p class="text-stone-500 text-xs mt-1">
-    {% if is_office %}Photos marked Show customer appear on their link and approval page. Leave it unticked for shop-only photos.
+    {% if is_office %}Photos marked Show customer appear on their link and approval page. A PDF marked Show customer, like a findings and options sheet, shows there as its own card they can view or download. Leave it unticked for shop-only files.
     {% else %}Your photos stay shop only until the office marks them Show customer.{% endif %}
     Up to 12 at a time, 10 MB each. Uploading changes no prices and texts nobody.
   </p>
