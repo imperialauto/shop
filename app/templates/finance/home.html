@@ -149,6 +149,7 @@
       <p class="fin-sub">Shop money for the next {{ window }} days, through {{ end.strftime('%a %b %-d') }}.
         {% if last_updated %}Balances as of {{ last_updated.strftime('%b %-d') }}.{% else %}No balances entered yet.{% endif %}</p>
       <p class="fin-sub fin-updated"><strong>Updated {% if updated %}{{ updated.strftime('%b %-d, %-I:%M %p') }}{% else %}never{% endif %}</strong>{% if updated_what %} · {{ updated_what }}{% endif %}</p>
+      <p class="fin-sub"><a href="/finance/costs">See every recurring cost</a></p>
     </div>
     <nav class="fin-window" aria-label="How far ahead to look">
       {% for w in windows %}<a href="/finance/?window={{ w }}" class="{{ 'on' if w == window else '' }}">{{ w }} days</a>{% endfor %}
@@ -429,11 +430,6 @@
 </div>
 <script>
 (function () {
-  document.querySelectorAll('form[data-confirm]').forEach(function (form) {
-    form.addEventListener('submit', function (event) {
-      if (!window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();
-    });
-  });
   // The add form shows only the fields that fit what's being added.
   var form = document.getElementById('fin-add');
   if (!form) return;

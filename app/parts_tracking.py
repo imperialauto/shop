@@ -91,24 +91,48 @@ def parse_qty(value: str | int | None) -> int:
     return qty
 
 
+def parse_picture(value: str | None) -> tuple[str | None, str | None]:
+    """(link, picture) for a pasted picture or product link. Blank is (None, None). Raises on a bad link.
+    The link is kept even when the store's page gives no picture, so it can still be opened."""
+    from app import part_images
+    value = (value or "").strip()
+    if not value:
+        return None, None
+    link = part_images.clean_image_url(value)
+    if link is None:
+        raise ValueError("The picture link has to be a full link starting with https://.")
+    return link, part_images.image_from_link(link)
+
+
+def missing_picture(part: PartsOrder) -> bool:
+    """A link was pasted but no picture came from it (the store's page didn't share one)."""
+    return bool(part.part_link) and not part.image_url
+
+
 def add_part(db: Session, ro: RepairOrder, *, description: str, part_number: str = "", supplier: str = "",
-             quantity: str | int | None = 1, cost: str | None = "", eta: str | None = "") -> PartsOrder:
+             quantity: str | int | None = 1, cost: str | None = "", eta: str | None = "",
+             picture: str | None = "") -> PartsOrder:
     desc = _clean(description, 500)
     if not desc:
         raise ValueError("Say what the part is.")
     part = PartsOrder(repair_order_id=ro.id, description=desc, part_number=_clean(part_number, 64),
                       vendor=_clean(supplier, 128), quantity=parse_qty(quantity), cost=parse_cost(cost),
                       eta=parse_eta(eta), status="ordered", ordered_at=datetime.utcnow())
+    part.part_link, part.image_url = parse_picture(picture)
     db.add(part)
     db.flush()
     return part
 
 
 def edit_part(db: Session, part: PartsOrder, *, description: str, part_number: str = "", supplier: str = "",
-              quantity: str | int | None = 1, cost: str | None = None, eta: str | None = "") -> PartsOrder:
+              quantity: str | int | None = 1, cost: str | None = None, eta: str | None = "",
+              picture: str | None = None) -> PartsOrder:
+    """picture None leaves the picture as it is; blank takes it off."""
     desc = _clean(description, 500)
     if not desc:
         raise ValueError("Say what the part is.")
+    if picture is not None and picture.strip() != (part.part_link or part.image_url or ""):
+        part.part_link, part.image_url = parse_picture(picture)
     part.description = desc
     part.part_number = _clean(part_number, 64)
     part.vendor = _clean(supplier, 128)
@@ -185,7 +209,9 @@ def _day(value: datetime | None) -> str:
 
 def card(db: Session, ro: RepairOrder, role: str | None) -> dict:
     """Everything the job page's Parts card needs."""
+    from app import part_images
     parts = parts_for(db, ro.id)
+    pictures = part_images.for_parts(parts, ro, part_images.for_job(db, ro, parts))
     now = today()
     rows = []
     for p in parts:
@@ -197,7 +223,7 @@ def card(db: Session, ro: RepairOrder, role: str | None) -> dict:
             "ordered": _day(p.ordered_at) if p.status != "sourcing" else "",
             "arrived": _day(p.received_at) if p.status == "received" else "",
             "eta": p.eta.strftime("%-m/%-d") if p.eta else "", "eta_iso": p.eta.isoformat() if p.eta else "",
-            "late": late,
+            "late": late, "picture": pictures.get(p.id), "image_url": p.part_link or p.image_url or "",
         })
     waiting = outstanding(parts)
     return {

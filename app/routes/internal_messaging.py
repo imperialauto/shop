@@ -60,6 +60,21 @@ def _normalize_phone(phone: str) -> str:
     return digits[-10:] if len(digits) >= 10 else digits
 
 
+def _full_number(phone: str | None) -> str:
+    """The whole number with its country code: 10 US digits get a leading 1."""
+    digits = "".join(c for c in str(phone or "") if c.isdigit())
+    return "1" + digits if len(digits) == 10 else digits
+
+
+def is_owner_phone(phone: str | None, owner_phone: str | None = None) -> bool:
+    """The owner's own cell, matched on the whole number. A foreign number that only ends in
+    the same 10 digits is not the owner."""
+    from app.config import OWNER_PHONE
+
+    owner = _full_number(OWNER_PHONE if owner_phone is None else owner_phone)
+    return len(owner) >= 11 and _full_number(phone) == owner
+
+
 def _find_customer_by_phone(db: Session, phone: str) -> Customer | None:
     """Matches loosely on the last 10 digits since staff-entered phone
     numbers in this app aren't guaranteed to be strict E.164, unlike the
@@ -127,6 +142,8 @@ def get_messaging_context(
         ],
         "openRepairOrder": None,
         "openInvoice": None,
+        # Any job ever, open or closed: the missed-call text skips past customers.
+        "repairOrderCount": db.query(RepairOrder).filter(RepairOrder.customer_id == customer.id).count(),
     }
 
     if open_ro:
@@ -271,7 +288,9 @@ def log_communication(
         raise
 
     result = {"logged": True, "repairOrderId": open_ro.id if open_ro else None}
-    if direction == "inbound":
+    # The owner's own texts are commands, never a customer's yes, even when his number is on a
+    # customer record (a repeat delivery of his YES must not approve lines on that record).
+    if direction == "inbound" and not is_owner_phone(phone):
         try:
             from app import text_approval
             done = text_approval.handle_inbound(db, customer, comm)

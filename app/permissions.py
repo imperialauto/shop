@@ -9,11 +9,11 @@ from app.models import User
 
 ROLES = {"admin": "Admin", "office": "Office Coordinator", "tech": "Technician"}
 PUBLIC = ("/site", "/login", "/preview-signin", "/logout", "/status", "/sign", "/webhooks", "/internal", "/healthz", "/readyz", "/live/overlay", "/owner-setup", "/.well-known")
-OWNER_ONLY = ("/finance", "/changes", "/settings/users", "/settings/business", "/settings/security-privacy", "/alerts", "/mail")
+OWNER_ONLY = ("/finance", "/changes", "/settings/users", "/settings/phone-times", "/settings/business", "/settings/security-privacy", "/alerts", "/mail")
 ADMIN_ONLY = ("/live", "/dispatch/sending", "/dispatch/policies")
-OFFICE = ("/my-day", "/board", "/dashboard", "/customers", "/vehicles", "/ro", "/appointments", "/invoices", "/estimates", "/dispatch", "/ai", "/settings")
-TECH_READ = re.compile(r"^/(my-day|board(/panel|/manage)?|ro(/board|/|/\d+(/vehicles|/attachments/\d+|/ai-review/\d+(/status)?)?)?|vehicles/\d+|appointments/?|appointments/calendar|settings(/security)?)$")
-TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|inspection|receipts|parts/\d+/arrived|ai-review(/\d+/(approve|reject|retry|cancel))?)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable))$")
+OFFICE = ("/my-day", "/board", "/dashboard", "/customers", "/vehicles", "/ro", "/appointments", "/invoices", "/estimates", "/dispatch", "/ai", "/settings", "/uhaul", "/messages", "/notifications")
+TECH_READ = re.compile(r"^/(my-day|board(/panel|/manage)?|ro(/board|/|/\d+(/vehicles|/attachments/\d+|/ai-review/\d+(/status)?)?)?|vehicles/\d+|appointments/?|appointments/calendar|uhaul(/\d+)?|settings(/security)?)$")
+TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|inspection(/checklist)?|receipts|parts/\d+/arrived|trip/(step|where|times|arrived)|ai-review(/\d+/(approve|reject|retry|cancel))?)|uhaul/\d+/(step|where|arrived)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable))$")
 PASSWORD_CHANGE_PATHS = ("/settings", "/settings/change-password", "/logout")
 
 

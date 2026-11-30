@@ -10,6 +10,7 @@ from app.config import GROQ_API_KEY
 from app.pricing import rates
 from groq import Groq
 from app.groq_models import text_model
+from app import usage_meter
 
 router = APIRouter()
 
@@ -36,6 +37,7 @@ def call_claude(prompt: str) -> str:
     if not GROQ_API_KEY:
         return "AI assist not configured. Set GROQ_API_KEY in your environment."
     client = Groq(api_key=GROQ_API_KEY)
+    usage_meter.record("ai_calls")  # Costs page: counts paid AI calls; never raises
     response = client.chat.completions.create(
         model=text_model(),
         max_tokens=1024,

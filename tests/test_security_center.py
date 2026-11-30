@@ -168,16 +168,40 @@ class SecurityCenterTests(_Setup):
         self.save(self.sign_in(), website_login_button=None)
         self.assertNotIn("Staff login", TestClient(app).get("/site/").text)
 
-    def test_nvzn_and_rentals_hidden_until_turned_back_on(self):
+    def test_rentals_hidden_until_turned_back_on(self):
         client = TestClient(app)
-        self.assertEqual(client.get("/site/services/nvzn-customs").status_code, 404)
         self.assertEqual(client.get("/site/rentals").status_code, 404)
         home = client.get("/site/").text
-        self.assertNotIn("NVZN", home)
         self.assertNotIn('href="/site/rentals"', home)
         self.save(self.sign_in(), hidden_services="")
-        self.assertEqual(TestClient(app).get("/site/services/nvzn-customs").status_code, 200)
         self.assertEqual(TestClient(app).get("/site/rentals").status_code, 200)
+
+    def test_customs_pages_show_imperial_auto_customs_and_never_nvzn(self):
+        client = TestClient(app)
+        self.assertEqual(client.get("/site/services/nvzn-customs").status_code, 404)
+        for slug in ("window-tint-wraps", "detailing", "paint-correction-ceramic"):
+            page = client.get(f"/site/services/{slug}")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Imperial Auto Customs", page.text)
+            self.assertNotIn("NVZN", page.text)
+            self.assertIn(f"/site/estimate?service={slug}", page.text)
+        self.assertNotIn("NVZN", client.get("/site/").text)
+        self.assertNotIn("NVZN", client.get("/site/services").text)
+
+    def test_only_owner_approved_customs_prices_are_published(self):
+        client = TestClient(app)
+        ceramic = client.get("/site/services/paint-correction-ceramic").text
+        for price in ("$349", "$449", "$549", "$649", "$799", "$949", "$699", "$849", "$999", "$1,099", "$1,299", "$1,499"):
+            self.assertIn(price, ceramic)
+        self.assertNotIn("$1,100", ceramic)  # restoration price not approved for the website yet
+        for slug in ("window-tint-wraps", "detailing"):
+            self.assertNotIn("$", client.get(f"/site/services/{slug}").text.split("<main", 1)[-1].split("</main>", 1)[0])
+
+    def test_customs_pages_can_be_hidden_from_the_security_center(self):
+        self.save(self.sign_in(), hidden_services="window-tint-wraps")
+        client = TestClient(app)
+        self.assertEqual(client.get("/site/services/window-tint-wraps").status_code, 404)
+        self.assertEqual(client.get("/site/services/detailing").status_code, 200)
 
     def test_heavy_duty_roadside_and_suite_508_are_advertised(self):
         client = TestClient(app)
@@ -279,10 +303,11 @@ class LegalReviewTests(_Setup):
         self.assertIn("Waiting for your review", page)
         for item in controls.REVIEW_ITEMS:
             self.assertIn(item.title, page)
-        home = client.get("/dashboard").text
-        self.assertIn(f"{len(controls.REVIEW_ITEMS)} items waiting for your review", home)
-        self.assertIn("Privacy notice", home)  # the alert names the actual pending items
-        self.assertNotIn("waiting for your review", self.sign_in("office").get("/dashboard").text)
+        bell = client.get("/notifications").text  # review items sit behind the bell
+        for item in controls.REVIEW_ITEMS:
+            self.assertIn(item.title, bell)
+        self.assertIn("Waiting for your review. Nothing is blocked.", bell)
+        self.assertNotIn("Waiting for your review", self.sign_in("office").get("/notifications").text)
         for item in controls.REVIEW_ITEMS:  # every item has a Read / review action
             self.assertIn(f'href="/settings/security-privacy/review/{item.key}"', page)
         # The public site works while everything is still waiting

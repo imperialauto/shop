@@ -28,7 +28,7 @@ from app import quick_replies, reply_context, reply_drafts
 from app.dispatch_model import DispatchAudit, DispatchEvent, DispatchItem, DispatchOutbound, DispatchPolicy, DispatchSync, OPEN_STATUSES
 from app.models import Communication, Customer, LineItem, PartsOrder, RepairOrder, Vehicle
 from app.ro_status_policy import CLOSED_STATUSES
-from app.routes.internal_messaging import _find_customer_by_phone, _normalize_phone, require_internal_key
+from app.routes.internal_messaging import _find_customer_by_phone, _normalize_phone, is_owner_phone, require_internal_key
 
 router = APIRouter()
 internal_router = APIRouter()
@@ -226,7 +226,7 @@ def _auto_reply_for(db: Session, item: DispatchItem, message: IntakeMessage, res
 
 
 def _is_owner(phone: str) -> bool:
-    return bool(OWNER_PHONE) and _normalize_phone(phone) == _normalize_phone(OWNER_PHONE)
+    return is_owner_phone(phone, OWNER_PHONE)
 
 
 def _open_approvals(db: Session) -> list[DispatchItem]:
@@ -439,8 +439,9 @@ def _owner_command(db: Session, message: IntakeMessage) -> dict:
         note = f" {cancelled} waiting replies were cancelled." if cancelled else ""
         return {"ownerReply": f"Stopped. No customer texts or alerts will go out until you text RESUME.{note}"}
     if decision == "resume":
-        resume(db, "owner_sms")
-        return {"ownerReply": "Back on. Anything that came in while stopped will reach you now."}
+        held = resume(db, "owner_sms")
+        note = f" {held} customer texts queued while stopped were held for you to send again." if held else ""
+        return {"ownerReply": f"Back on. Anything that came in while stopped will reach you now.{note}"}
     if decision == "done":
         return {"ownerReply": _mark_done(db, item_id)}
     if decision == "later":
@@ -502,7 +503,8 @@ def intake(message: IntakeMessage, db: Session = Depends(get_db), _auth: bool = 
             if item:
                 item.contact_name = message.contactName
                 db.commit()
-        return {"recorded": False, "duplicate": True}
+        # A repeat delivery of the owner's own text is still his, never a customer's message.
+        return {"recorded": False, "duplicate": True, **({"owner": True} if _is_owner(message.phone) else {})}
     if _is_owner(message.phone):
         if message.recovery:
             return {"recorded": False, "duplicate": True, "owner": True}
@@ -743,9 +745,17 @@ def _name_sweep():
         print(f"name_sweep_failed {type(err).__name__}")
 
 
+@internal_router.get("/sending")
+def sending(db: Session = Depends(get_db), _auth: bool = Depends(require_internal_key)):
+    """Whether STOP ALL is on. Every send path in the texting service asks before it sends."""
+    return {"paused": is_paused(db)}
+
+
 @internal_router.post("/tick")
-def tick(request: Request, background: BackgroundTasks, owner_texts: bool = True, db: Session = Depends(get_db),
-         _auth: bool = Depends(require_internal_key)):
+def tick(request: Request, background: BackgroundTasks, owner_texts: bool = True, followups: bool = True,
+         confirmations: bool = True, db: Session = Depends(get_db), _auth: bool = Depends(require_internal_key)):
+    """followups / confirmations false: the texting service's own switch for those is off, so none
+    are reserved for it (and none are held up waiting on a send that will never happen)."""
     from app import customer_followups
 
     background.add_task(_name_sweep)
@@ -760,16 +770,22 @@ def tick(request: Request, background: BackgroundTasks, owner_texts: bool = True
         except (SQLAlchemyError, HTTPException, ValueError) as exc:
             db.rollback()
             print(f"review_requests_unavailable {type(exc).__name__}")
+        from app import service_checkins
+        try:  # owner's setting: the week-after-pickup check-in
+            service_checkins.due(db, now)
+        except (SQLAlchemyError, HTTPException, ValueError) as exc:
+            db.rollback()
+            print(f"service_checkins_unavailable {type(exc).__name__}")
     replies = queued_replies(db) if owner_texts else []
-    followups = []
-    if (not request.app.state.read_only and not replies and customer_followups.enabled()
+    due_followups = []
+    if (followups and not request.app.state.read_only and not replies and customer_followups.enabled()
             and not db.query(DispatchOutbound.id).filter_by(kind=DASHBOARD_REPLY, status="queued").first()):
         try:
-            followups = customer_followups.due(db, now)
+            due_followups = customer_followups.due(db, now)
         except (SQLAlchemyError, HTTPException, ValueError) as exc:
             db.rollback()
             print(f"customer_followups_unavailable {type(exc).__name__}")
-    if (not followups and not request.app.state.read_only and not replies
+    if (not due_followups and not request.app.state.read_only and not replies
             and not db.query(DispatchOutbound.id).filter_by(kind=DASHBOARD_REPLY, status="queued").first()):
         from app import oil_reminders
         try:
@@ -788,16 +804,16 @@ def tick(request: Request, background: BackgroundTasks, owner_texts: bool = True
         except (SQLAlchemyError, HTTPException, ValueError) as exc:
             db.rollback()
             print(f"declined_followup_unavailable {type(exc).__name__}")
-    confirmations = []
-    if not request.app.state.read_only:
+    booked = []
+    if confirmations and not request.app.state.read_only:
         from app import booking_confirmations
         try:  # website booking confirmations: off unless the owner turned them on
-            confirmations = booking_confirmations.due(db, now)
+            booked = booking_confirmations.due(db, now)
         except (SQLAlchemyError, HTTPException, ValueError) as exc:
             db.rollback()
             print(f"booking_confirmations_unavailable {type(exc).__name__}")
     return {"ownerPhone": OWNER_PHONE or None, "messages": messages,
-            "customerReplies": replies, "customerFollowups": followups, "bookingConfirmations": confirmations}
+            "customerReplies": replies, "customerFollowups": due_followups, "bookingConfirmations": booked}
 
 
 class FollowupCheck(BaseModel):
@@ -1795,15 +1811,20 @@ def queue_rows_context(db: Session, view: str = "open", limit: int = QUEUE_ROWS_
             "queue_back": back_to(back), "queue_stamp": sha256(stamp_source.encode()).hexdigest()[:16]}
 
 
+_ROWS_TEMPLATES = None
+
+
 @router.get("/queue-rows")
 def queue_rows(request: Request, view: str = "open", limit: int = QUEUE_ROWS_MAX, back: str = "/dashboard",
                layout: str = "", db: Session = Depends(get_db)):
     """The Needs-you rows as an HTML fragment, polled every ~25 s so new texts show without a reload."""
-    from fastapi.responses import HTMLResponse
-    from app.templating import Jinja2Templates
+    global _ROWS_TEMPLATES
     get_current_user(request, db)
     context = queue_rows_context(db, view, limit, back)
-    templates = Jinja2Templates(directory="app/templates")
+    if _ROWS_TEMPLATES is None:  # built once; a new one per poll threw away Jinja's compiled-template cache
+        from app.templating import Jinja2Templates
+        _ROWS_TEMPLATES = Jinja2Templates(directory="app/templates")
+    templates = _ROWS_TEMPLATES
     page = "_dispatch_rows_home.html" if layout == "home" else "_dispatch_rows.html"
     response = templates.TemplateResponse(request, page, {"request": request, **context})
     response.headers["X-Queue-Stamp"] = context["queue_stamp"]

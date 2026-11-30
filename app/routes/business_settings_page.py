@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import business_settings as store
+from app import shop_supplies
 from app.auth import get_current_user
 from app.database import get_db
 from app import oil_reminders, pricing, review_requests
@@ -62,6 +63,7 @@ def current() -> dict:
         "automatic_customer_followups": (store.raw("automatic_customer_followups") or "").strip().lower() == "true",
         "next_visit_offer": (store.raw("next_visit_offer") or "").strip().lower() == "true",
         "automatic_review_text": (store.raw("automatic_review_text") or "").strip().lower() == "true",
+        "automatic_service_checkin": (store.raw("automatic_service_checkin") or "").strip().lower() == "true",
         "google_review_link": (store.raw("google_review_link") or "").strip() or review_requests.DEFAULT_LINK,
         "automatic_deposit_text": (store.raw("automatic_deposit_text") or "").strip().lower() == "true",
         "automatic_pickup_text": (store.raw("automatic_pickup_text") or "").strip().lower() == "true",
@@ -71,6 +73,7 @@ def current() -> dict:
         "automatic_diag_credit_reminder": (store.raw("automatic_diag_credit_reminder") or "").strip().lower() == "true",
         "automatic_declined_reminder": (store.raw("automatic_declined_reminder") or "").strip().lower() == "true",
         "automatic_snap_link": (store.raw("automatic_snap_link") or "").strip().lower() == "true",
+        "shop_supplies": shop_supplies.rules(),
         "buffer": store.raw("shop_buffer_minutes") or "60",
         "lead": store.raw("booking_lead_minutes") or "120",
         "payment_methods": [{"key": k, "label": label, "on": k in enabled_methods()} for k, label in METHOD_LABELS.items()],
@@ -154,6 +157,8 @@ def parse(form) -> dict:
             raise Invalid("Google review link: paste the link from Ask for reviews on your Google Business Profile. It starts with https://g.page/r/")
         alerts["automatic_review_text"] = str(form.get("automatic_review_text") == "on").lower()
         alerts["google_review_link"] = link
+    if "automatic_service_checkin_shown" in form:
+        alerts["automatic_service_checkin"] = str(form.get("automatic_service_checkin") == "on").lower()
     if "automatic_deposit_text_shown" in form:
         alerts["automatic_deposit_text"] = str(form.get("automatic_deposit_text") == "on").lower()
     if "automatic_pickup_text_shown" in form:
@@ -170,6 +175,16 @@ def parse(form) -> dict:
         alerts["automatic_diag_credit_reminder"] = str(form.get("automatic_diag_credit_reminder") == "on").lower()
     if "automatic_snap_link_shown" in form:
         alerts["automatic_snap_link"] = str(form.get("automatic_snap_link") == "on").lower()
+    if "shop_supplies_shown" in form:
+        saved_rule = shop_supplies.rules()
+        alerts["shop_supplies_rules"] = {
+            "on": form.get("shop_supplies_on") == "on",
+            "rate": _number(form.get("shop_supplies_percent", "").strip().rstrip("%"), "Shop supplies percent",
+                            0.5, 50, whole=False) / 100,
+            "cap": _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
+                           0, 1000, whole=False),
+            "waived": saved_rule["waived"],
+        }
     if any(k.startswith("pay_") for k in form.keys()) or form.get("payment_methods_shown") == "1":
         methods = [k for k in METHOD_LABELS if form.get(f"pay_{k}") == "on"]
         if not methods:
