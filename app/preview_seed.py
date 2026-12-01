@@ -67,7 +67,7 @@ def seed() -> bool:
         password = ""  # an open test copy signs in with one tap; the owner gets a random password nobody sees
     elif not preview_mode() or len(password) < 12:
         return False
-    from app import business_settings, cost_model, lead_model, port_times  # noqa: F401  register every table for the preview
+    from app import business_settings, cost_model, lead_model, port_times, push_model  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
     add_missing_columns()
     seed_costs()

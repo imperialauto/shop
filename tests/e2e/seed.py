@@ -7,7 +7,7 @@ from app.auth import hash_password
 from app.database import Base, SessionLocal, engine
 from app.dispatch_model import DispatchItem
 from app.security import UserMfa  # noqa: F401
-from app.models import Customer, Invoice, LineItem, Payment, RepairOrder, User, Vehicle
+from app.models import Customer, Invoice, LineItem, Payment, RepairOrder, User, Vehicle, RoAttachment
 
 import app.business_settings  # noqa: F401  registers the settings tables
 from app.imperial_task_model import ImperialTask, ImperialTaskAudit
@@ -26,6 +26,12 @@ for n, status in enumerate(statuses, 1):
     db.add(RepairOrder(id=n, customer_id=customer, vehicle_id=customer, status=status, concern=f"Sample concern number {n} with a longer description to test wrapping on a phone screen", public_token=secrets.token_urlsafe(16)))
     db.add(LineItem(repair_order_id=n, description="Sample labor", item_type="labor", quantity=2, unit_price=150))
     db.add(LineItem(repair_order_id=n, description="Sample part", item_type="part", quantity=1, unit_price=89.99))
+db.flush()  # RoAttachment has no ORM relationship to RepairOrder, so write the jobs first or Postgres rejects the link
+# A made-up findings and options PDF the office shared on job 1, so the customer link's report card is checked
+# at phone and desktop size.
+db.add(RoAttachment(repair_order_id=1, filename="Sample_Findings_and_Options.pdf", content_type="application/pdf",
+                    data=b"%PDF-1.4\n% made-up sample report\n%%EOF\n", size=40, visibility="customer",
+                    uploaded_by="walkthrough"))
 db.add(Invoice(id=1, repair_order_id=6, subtotal=389.99, tax_amount=34.12, total=424.11, status="sent"))
 db.add(Invoice(id=2, repair_order_id=5, subtotal=389.99, tax_amount=34.12, total=424.11, status="paid"))
 db.add(Payment(invoice_id=2, amount=424.11, method="cash"))
