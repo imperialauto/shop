@@ -756,14 +756,15 @@ def flows(page, device):
         card.locator("[name^=supplies_]").check()
         card.locator("[name^=mobile_]").check()
         page.click("button:has-text('Save price book')")
-        page.wait_for_load_state("networkidle")
-        assert "Saved." in page.inner_text("body"), page.inner_text("body")[:400]
+        # Pages load in place, so wait for the result to show rather than reading the page straight after the tap.
+        expect(page.locator("body")).to_contain_text("Saved.", timeout=15000)
+        expect(page.locator("[name^=name_][value='Battery install (walkthrough)']")).to_have_count(1)
         measure(page, "instant-price-book-saved", device, 200, [])
         bad = page.locator("section.card", has_text="Add a job")
         bad.locator("[name^=name_]").fill("Broken job")
         bad.locator("[name^=hours_]").fill("lots")
         page.click("button:has-text('Save price book')")
-        assert "Nothing was saved" in page.inner_text("body"), "bad hours were saved"
+        expect(page.locator("body")).to_contain_text("Nothing was saved", timeout=15000)
         visitor = quote_visitor()
         visitor.goto(BASE + "/site/quote")
         key = visitor.eval_on_selector("#job", "s => [...s.options].find(o => o.text.startsWith('Battery install')).value")
@@ -781,7 +782,7 @@ def flows(page, device):
         page.once("dialog", lambda dialog: dialog.accept())
         page.click("button:has-text('Back to defaults')")
         page.wait_for_load_state("networkidle")
-        assert "Battery install (walkthrough)" not in page.content(), "Back to defaults kept the added job"
+        expect(page.locator("[name^=name_][value='Battery install (walkthrough)']")).to_have_count(0, timeout=15000)
 
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("instant price and hold", site_instant_price), ("held price on the dashboard", instant_price_on_dashboard), ("instant price errors", site_instant_price_problems), ("instant price book", instant_price_book), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
