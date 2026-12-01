@@ -156,11 +156,11 @@
   (function () {
     var box = document.getElementById("state");
     if (!box || ["queued", "processing", "retry_wait"].indexOf(box.dataset.status) < 0) return;
-    var timer = setInterval(function () {
+    var timer = (window.appInterval || setInterval)(function () {  // stops when the page is left in place
       fetch(box.dataset.url, { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (s) {
         document.getElementById("state-title").textContent = s.title;
         document.getElementById("state-detail").textContent = s.detail + (s.error ? " · " + s.error : "");
-        if (s.status !== box.dataset.status) { clearInterval(timer); location.reload(); }
+        if (s.status !== box.dataset.status) { clearInterval(timer); if (window.appGo) window.appGo(location.href, { replace: true }); else location.reload(); }
       }).catch(function () {});
     }, 5000);
   })();

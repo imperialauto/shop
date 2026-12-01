@@ -31,6 +31,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
          ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
          ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
+         ("ask", "/ask"), ("ask-job", "/ask?ro=1"), ("ask-request", "/ask/requests/1"),
          ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
 # Every customer service page, on phone and computer.
 PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (

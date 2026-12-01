@@ -49,6 +49,7 @@ jobs:
           PORT_TIMES_ENABLED: 'true'
           REFERRALS_ENABLED: 'true'
           SERVICE_LEADS_ENABLED: 'true'
+          ASK_IMPERIAL_ENABLED: 'true'
         run: |
           PYTHONPATH=. python tests/e2e/seed.py
           nohup python -m uvicorn app.main:app --port 8099 > server.log 2>&1 &
