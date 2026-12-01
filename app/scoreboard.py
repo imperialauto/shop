@@ -36,7 +36,7 @@ def _percent(part: float, whole: float) -> int:
 
 
 def scoreboard(db: Session, now: datetime | None = None) -> dict:
-    """Everything the scoreboard partial (_scoreboard.html) shows. Owner-only money: check the role before showing it."""
+    """The scoreboard figures Home's money strip shows. Owner-only money: check the role before showing it."""
     from app.routes import finance
 
     now = (now or shop_board.now_local()).astimezone(PHOENIX)

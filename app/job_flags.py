@@ -117,7 +117,8 @@ def _same_customer(a, b) -> bool:
 
 
 def _open_jobs(db: Session):
-    return (db.query(RepairOrder)
+    from app.open_jobs import EAGER  # lines, invoices, customer and vehicle in a few queries, not per job
+    return (db.query(RepairOrder).options(*EAGER)
             .filter((RepairOrder.status.is_(None)) | (RepairOrder.status.notin_(CLOSED_STATUSES)))
             .order_by(RepairOrder.id)
             .all())
@@ -261,9 +262,10 @@ def for_job(db: Session, ro: RepairOrder, *, now=None, _open_jobs_cache=None) ->
     return flags
 
 
-def open_jobs_with_flags(db: Session, limit: int = 20, *, now=None) -> list[tuple]:
-    """Open jobs that have at least one flag, as (ro, flags): most warnings first, then oldest job."""
-    jobs = _open_jobs(db)
+def open_jobs_with_flags(db: Session, limit: int = 20, *, now=None, jobs=None) -> list[tuple]:
+    """Open jobs that have at least one flag, as (ro, flags): most warnings first, then oldest job.
+    `jobs` is open_jobs.load(db) when the page already has it."""
+    jobs = _open_jobs(db) if jobs is None else sorted(jobs, key=lambda ro: ro.id)
     out = []
     for ro in jobs:
         flags = for_job(db, ro, now=now, _open_jobs_cache=jobs)
