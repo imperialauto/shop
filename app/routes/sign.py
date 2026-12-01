@@ -35,9 +35,16 @@ def _customer_photos(ro):
     for f in ro_evidence.attachments_for(db, ro.id, customer_only=True):
         if f.line_item_id in shown:
             by_line.setdefault(f.line_item_id, []).append(f)
-        else:
+        elif not ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
             gallery.append(f)
     return by_line, gallery
+
+
+def _customer_docs(ro):
+    from sqlalchemy.orm import object_session
+    from app.routes import ro_evidence
+    db = object_session(ro)
+    return ro_evidence.customer_documents(db, ro.id) if db is not None else []
 
 
 CLOSED_NOTE = ("This estimate is closed because the job was already billed or picked up. "
@@ -66,7 +73,7 @@ def _sign_page(request, ro, error=None, status=200):
     line_photos, job_photos = _customer_photos(ro)
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
-        "line_photos": line_photos, "job_photos": job_photos,
+        "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),

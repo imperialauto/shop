@@ -966,8 +966,8 @@ def _owner_part_cost(db: Session, request_: OwnerAction) -> dict:
         customer_id = item.customer_id
         if customer_id is None:
             phone = _normalize_phone(item.customer_phone)
-            matches = [c for c in db.query(Customer).filter(Customer.phone.isnot(None)).all()
-                       if _normalize_phone(c.phone) == phone]
+            from app import phone_lookup
+            matches = [c for c in phone_lookup.candidates(db, phone) if _normalize_phone(c.phone) == phone]
             if len(matches) != 1:
                 return {"ownerReply": "Cannot uniquely match the customer. Please provide the RO number; nothing changed."}
             customer_id = matches[0].id

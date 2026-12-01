@@ -392,6 +392,13 @@ def find_or_create_vehicle(db: Session, customer: Customer, matched: bool, detai
         existing = db.query(Vehicle).filter(Vehicle.customer_id == customer.id, Vehicle.vin == details["vin"]).first()
         if existing is not None:
             return existing
+    elif matched and details["make"] and details["model"]:
+        # No VIN typed: a returning customer's same year, make and model is the same car, unless they have two alike.
+        same = [v for v in db.query(Vehicle).filter(Vehicle.customer_id == customer.id).limit(50)
+                if v.year == details["year"] and (v.make or "").strip().lower() == details["make"].strip().lower()
+                and (v.model or "").strip().lower() == details["model"].strip().lower()]
+        if len(same) == 1:
+            return same[0]
     vehicle = Vehicle(customer_id=customer.id, year=details["year"], make=details["make"] or "Unknown",
                       model=details["model"] or "Unknown", vin=details["vin"] or None, mileage=details["mileage"],
                       notes="Entered by the customer on the public website.")
