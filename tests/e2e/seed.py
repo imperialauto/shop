@@ -7,7 +7,7 @@ from app.auth import hash_password
 from app.database import Base, SessionLocal, engine
 from app.dispatch_model import DispatchItem
 from app.security import UserMfa  # noqa: F401
-from app.models import Customer, Invoice, LineItem, Payment, RepairOrder, User, Vehicle
+from app.models import Customer, Invoice, LineItem, Payment, RepairOrder, User, Vehicle, RoAttachment
 
 import app.business_settings  # noqa: F401  registers the settings tables
 from app.imperial_task_model import ImperialTask, ImperialTaskAudit
@@ -26,6 +26,12 @@ for n, status in enumerate(statuses, 1):
     db.add(RepairOrder(id=n, customer_id=customer, vehicle_id=customer, status=status, concern=f"Sample concern number {n} with a longer description to test wrapping on a phone screen", public_token=secrets.token_urlsafe(16)))
     db.add(LineItem(repair_order_id=n, description="Sample labor", item_type="labor", quantity=2, unit_price=150))
     db.add(LineItem(repair_order_id=n, description="Sample part", item_type="part", quantity=1, unit_price=89.99))
+db.flush()  # RoAttachment has no ORM relationship to RepairOrder, so write the jobs first or Postgres rejects the link
+# A made-up findings and options PDF the office shared on job 1, so the customer link's report card is checked
+# at phone and desktop size.
+db.add(RoAttachment(repair_order_id=1, filename="Sample_Findings_and_Options.pdf", content_type="application/pdf",
+                    data=b"%PDF-1.4\n% made-up sample report\n%%EOF\n", size=40, visibility="customer",
+                    uploaded_by="walkthrough"))
 db.add(Invoice(id=1, repair_order_id=6, subtotal=389.99, tax_amount=34.12, total=424.11, status="sent"))
 db.add(Invoice(id=2, repair_order_id=5, subtotal=389.99, tax_amount=34.12, total=424.11, status="paid"))
 db.add(Payment(invoice_id=2, amount=424.11, method="cash"))
@@ -50,7 +56,17 @@ for offset in range(2, 12):
     for hour in (11, 13, 15):
         start = day.replace(hour=hour)
         db.add(BookingSlot(resource_id="bay-1", starts_at=start.astimezone(timezone.utc), ends_at=(start + timedelta(hours=1)).astimezone(timezone.utc)))
+# Publish the Terms and Privacy pages so the walkthrough checks them as customers see them.
+from app import security_controls
+security_controls.save(db, {"terms_published": True, "privacy_notice_published": True}, "walkthrough")
 db.commit()
+# Made-up assistant keys for the Settings key check: one in use, and one extra per screen size to revoke.
+from app import agent_keys, port_times  # noqa: F401  registers their tables
+import app.main  # noqa: F401  registers every other table (leads, mail, referrals, costs) so switched-on pages have them
+Base.metadata.create_all(engine)
+agent_keys.issue(db, 1, "Claude connector", ["customers:read", "estimates:read"], 90)
+for size in ("phone", "desktop"):
+    agent_keys.issue(db, 1, f"Extra {size}", ["customers:read"], 30)
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):

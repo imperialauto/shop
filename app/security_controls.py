@@ -66,17 +66,17 @@ Private links to your repair status, estimate or invoice are meant for you only.
 
 Questions: Imperial Auto Care LLC, 7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307."""
 
-DEFAULT_TERMS = """Estimates. Every repair starts with a written estimate. We do not start work you have not approved, and you approve or decline each line. If we find something else, we stop and ask before doing more. Estimates are good for 14 days.
+DEFAULT_TERMS = """Estimates. Every repair starts with a written estimate. We do not start work you have not approved, and you approve or decline each line. If we find something else, we stop and ask before doing more. Estimates are good for 14 days. Prices are subject to change at any time.
 
-Diagnostics. Diagnostic time is charged at the posted rate whether or not you go ahead with the repair. A basic screening is not a full diagnosis.
+Diagnostics. Diagnostic time is charged at the posted rate whether or not you go ahead with the repair. A basic screening is not a full diagnosis. If a part we installed fails and you come back with the same problem, we don't charge to diagnose it again; the part is covered under its warranty.
 
 Bookings and requests. An online booking reserves a time for the listed service. An estimate request, roadside request or towing request is not a booking or a dispatch until we confirm it with you.
 
-Deposits. Jobs over $1,000 need a 50% deposit before parts are ordered. Jobs from $500 to $1,000 may need a card on file.
+Deposits. Every job needs a 50% deposit before parts are ordered.
 
 Customer-supplied parts. We install customer-supplied parts at the customer-supplied-parts labor rate and do not warranty those parts or labor caused by their failure.
 
-Payment. Payment is due when the vehicle is picked up. We accept card through a QuickBooks payment link, Zelle, Apple Pay and cash. Financing may be available through Snap Finance.
+Payment. Payment is due when the vehicle is picked up. We accept card through a QuickBooks payment link, Zelle, Apple Pay and cash.
 
 Storage. Storage of $25 per day starts 3 days after we tell you the work is complete.
 

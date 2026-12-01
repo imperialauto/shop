@@ -52,6 +52,12 @@ jobs:
           IMPERIAL_TASKS_ENABLED: 'true'
           INTERNAL_API_KEY: walkthrough-task-fixture-key
           PUBLIC_FORMS_ENABLED: 'true'
+          AGENT_API_ENABLED: 'true'
+          APPOINTMENT_FEED_ENABLED: 'true'
+          MAIL_INBOX_ENABLED: 'true'
+          PORT_TIMES_ENABLED: 'true'
+          REFERRALS_ENABLED: 'true'
+          SERVICE_LEADS_ENABLED: 'true'
           PUBLIC_FORM_HOURLY_LIMIT: '100'
           PUBLIC_SERVICE_CATALOG: '{"diagnostic":{"price":10,"minutes":60},"oil-service":{"price":20,"minutes":60},"pre-purchase":{"price":30,"price_type":"starting","minutes":90},"battery-charging":{"price":40,"minutes":30,"mobile":true},"brake-pads-rotors":{"tiers":{"sedan":300,"suv":350,"pickup":400},"minutes":120}}'
           PUBLIC_AUTO_TIMES: '{"resources":["bay-2"],"step_minutes":60}'
