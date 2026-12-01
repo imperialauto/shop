@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:8099"
 OUT = Path("walkthrough-output")
@@ -19,7 +19,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"),
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"), ("offline", "/offline"),
          # Added Nov 30: every staff page and public page, on a phone and a computer.
          ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
@@ -80,12 +80,38 @@ def flows(page, device):
     page_options = DEVICE_OPTIONS[device]
     context = {}
 
+    def settle(p=None):
+        """An in-place (htmx) post returns from click() before the new page is in; wait for it."""
+        p = p or page
+        p.wait_for_function("() => !document.querySelector('.htmx-request')", timeout=15000)
+        p.wait_for_load_state("networkidle")
+
     def login():
         page.goto(BASE + "/login")
         page.fill("[name=username]", "walkthrough")
         page.fill("[name=password]", "walkthrough-only-pass")
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard")
+
+    def in_place():
+        # The app shell: a tap loads the next page in place (no full reload), the URL and title follow,
+        # and the Back button still works.
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(BASE + "/dashboard")
+        page.evaluate("window.__stayed = 1")
+        link = ".bottom-nav a[href='/ro/']" if device == "phone" else ".sidebar a.nav-item[href='/ro/']"
+        page.click(link)
+        page.wait_for_url("**/ro/")
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("window.__stayed") == 1, "the page reloaded instead of loading in place"
+        assert page.locator("#app-main[data-app-shell]").count() == 1
+        if device == "phone":
+            assert "active" in page.get_attribute(".bottom-nav a[href='/ro/']", "class")
+        page.go_back()
+        page.wait_for_url("**/dashboard")
+        page.wait_for_load_state("networkidle")
+        assert not errors, errors
 
     def master_tasks():
         title = "Synthetic SMS task for " + device + " " + ("long title " * 12).strip()
@@ -102,46 +128,54 @@ def flows(page, device):
         page.wait_for_url("**/dashboard/tasks")
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")  # SMS capture stays in Unsorted
         task = page.locator("article").filter(has_text=title)
-        assert task.count() == 1
-        assert "11:00 AM" in task.inner_text()
+        expect(task).to_have_count(1)
+        expect(task).to_contain_text("11:00 AM")
         task.get_by_text("Pick a time", exact=True).click()
         task.get_by_label("Remind me (Phoenix time)").fill("2027-01-08T14:00")
         task.get_by_role("button", name="Save").click()
-        assert "2:00 PM" in task.inner_text()
+        settle()
+        expect(task).to_contain_text("2:00 PM")
         measure(page, "master-tasks", device, 200, [])
         task.get_by_role("button", name="✓ Done").click()
-        assert task.count() == 0
+        settle()
+        expect(task).to_have_count(0)
         page.goto(BASE + "/dashboard/tasks?tab=done&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
         task.get_by_role("button", name="Reopen").click()
+        settle()
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
 
         created_title = "Dashboard task for " + device
         page.get_by_label("New task", exact=True).fill(created_title)
         page.get_by_role("form", name="Add a shop task").get_by_label("RO number", exact=True).fill("1")
         page.get_by_role("button", name="Add", exact=True).click()
-        assert page.locator("article").filter(has_text=created_title).is_visible()
+        settle()
+        expect(page.locator("article").filter(has_text=created_title)).to_be_visible()
         stored = page.request.get(
             BASE + f"/internal/imperial/tasks/{task_id}",
             headers={"X-Internal-Key": "walkthrough-task-fixture-key"},
         )
         assert stored.ok, stored.text()
-        assert stored.json()["status"] == "open"
-        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00"
+        assert stored.json()["status"] == "open", stored.json()
+        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00", stored.json()
 
         page.get_by_role("link", name="My To-do", exact=True).click()
-        assert not page.get_by_text(created_title, exact=True).count()
+        settle()
+        expect(page.get_by_text(created_title, exact=True)).to_have_count(0)
         todo_title = f"Call the fixture vendor on {device}"
         page.get_by_label("New to-do").fill(todo_title)
         page.get_by_role("form", name="Add a personal to-do").get_by_role("button", name="Add", exact=True).click()
+        settle()
         todo = page.locator("article").filter(has_text=todo_title)
-        assert todo.is_visible()
+        expect(todo).to_be_visible()
         todo.get_by_role("button", name="Backburner").click()
-        assert not todo.is_visible()
+        settle()
+        expect(todo).to_be_hidden()
         page.get_by_text("Backburner (", exact=False).click()
         todo.get_by_role("button", name="Do now").click()
-        assert todo.is_visible()
+        settle()
+        expect(todo).to_be_visible()
 
     def customer():
         page.goto(BASE + "/customers/new")
@@ -256,6 +290,13 @@ def flows(page, device):
         page.goto(link.first.get_attribute("href") if link.first.get_attribute("href").startswith("http") else BASE + link.first.get_attribute("href"))
         assert page.locator("nav.status-navigation a[href='/site/']").count() == 1, "no home link from status"
         assert page.locator("nav.status-navigation a[href='/site/status']").count() == 1, "no other-status lookup link"
+        # The shared findings PDF has its own card with View and Download, big enough to tap.
+        assert "Sample Findings and Options" in page.inner_text("#shop-documents"), "shared report missing"
+        for button in ("a.doc-open", "a.doc-download"):
+            box = page.locator(f"#shop-documents {button}").first.bounding_box()
+            assert box and box["height"] >= 44 and box["width"] >= 44, f"{button} too small to tap: {box}"
+        opened = page.request.get(BASE + page.locator("#shop-documents a.doc-open").first.get_attribute("href"))
+        assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
 
     def wrong_password():
@@ -319,6 +360,7 @@ def flows(page, device):
         page.fill("form[action='/settings/users/create'] [name=username]", name)
         page.fill("form[action='/settings/users/create'] [name=password]", temporary)
         page.click("form[action='/settings/users/create'] button[type=submit]")
+        settle()
         assert "Login created" in page.inner_text("body")
         hire = sign_in(name, temporary)
         assert "/settings" in hire.url, hire.url
@@ -327,12 +369,14 @@ def flows(page, device):
         hire.fill("[name=current_password]", temporary)
         hire.fill("[name=new_password]", chosen)
         hire.click("form[action='/settings/change-password'] button[type=submit]")
+        settle(hire)
         assert "Password updated" in hire.inner_text("body")
         assert hire.goto(BASE + "/ro/").status == 200
         hire.context.close()
         row = page.locator("tr", has_text=name)
         page.goto(BASE + "/settings")
         row.locator("button", has_text="Turn off").click()
+        settle()
         assert "turned off" in page.inner_text("body")
         off = sign_in(name, chosen)
         assert "/login" in off.url, off.url
@@ -653,7 +697,7 @@ def flows(page, device):
         assert "You said: Wednesday" in page.inner_text("#in-progress")
         measure(page, "questions-after", device, 200, [])
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("Questions for you", questions_for_you), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("Questions for you", questions_for_you), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
@@ -677,7 +721,12 @@ def flows(page, device):
         # Fix list #130: a report sent from a half-filled form must not wipe it.
         page.goto(BASE + "/customers/new")
         page.fill("input[name='first_name']", "Halfway")
-        page.click("#problem-fab")
+        if device == "phone":
+            # On a phone "Report a problem" lives in the menu, out of the way of the bottom bar.
+            page.click(".hamburger")
+            page.click(".sidebar [data-problem-open]")
+        else:
+            page.click("#problem-fab")
         page.fill("#problem-dialog textarea", "Walkthrough: report from the new customer form")
         page.click("#problem-dialog button:not([type='button'])")
         page.wait_for_selector("text=Saved to the Fix list as #")
