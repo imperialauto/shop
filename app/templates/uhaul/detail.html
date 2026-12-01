@@ -239,6 +239,8 @@
       .catch(function () { sent = false; });
   }, function () { el.textContent = 'Location is off for this page. Tap On site when you get there.'; },
   { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  // Stop following the phone's location once another page loads in its place.
+  if (window.appOnLeave) window.appOnLeave(function () { navigator.geolocation.clearWatch(watch); });
 })();
 document.querySelectorAll('.uh .copy').forEach(function (b) {
   b.addEventListener('click', function () {

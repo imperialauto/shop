@@ -50,11 +50,4 @@
     <p class="ml-muted" style="margin-top:10px;">Alerts land in Needs you on Home. Everything else sorts quietly into its tab. Move an email to another tab and it stays there.</p>
   </section>
 </div>
-<script>
-document.querySelectorAll('form[data-confirm]').forEach(function (form) {
-  form.addEventListener('submit', function (event) {
-    if (!window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();
-  });
-});
-</script>
 {% endblock %}

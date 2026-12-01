@@ -27,13 +27,15 @@
     </div>
     <div class="flex-1">
       <label class="form-label">Search customer or tag</label>
-      <input type="text" name="search" value="{{ search }}" placeholder="Name, fleet, tag, job # or PO…" class="form-input" />
+      <input type="text" name="search" value="{{ search }}" placeholder="Name, fleet, tag, job # or PO…" class="form-input" autocomplete="off"
+             hx-get="/ro/" hx-trigger="input changed delay:300ms, search" hx-include="closest form"
+             hx-target="#job-list" hx-select="#job-list" hx-swap="outerHTML" hx-push-url="true" />
     </div>
     <button type="submit" class="btn-secondary">Search</button>
   </form>
 </div>
 
-<div class="card">
+<div class="card" id="job-list">
   {% if ros %}
   <table>
     <thead>
@@ -47,7 +49,7 @@
         <th>Date</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody id="job-rows">
       {% for ro in ros %}
       <tr class="cursor-pointer" onclick="window.location='/ro/{{ ro.id }}'">
         <td class="text-gold-400 font-mono">#{{ ro.id }}</td>
@@ -78,8 +80,19 @@
         <td class="text-stone-500 text-xs">{{ (ro.created_at|shop_time).strftime('%m/%d/%y') }}</td>
       </tr>
       {% endfor %}
+      {% if next_page %}
+      {# Show more: the next page's rows (and its own Show more) take this row's place. A plain link without htmx. #}
+      <tr id="jobs-more">
+        <td colspan="7" class="text-center">
+          <a href="/ro/?{{ next_page }}" class="text-gold-400 hover:underline"
+             hx-get="/ro/?{{ next_page }}" hx-select="#job-rows > tr" hx-target="#jobs-more" hx-swap="outerHTML">Show more</a>
+        </td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
+  {% elif page > 1 %}
+  <p class="text-stone-500 text-sm">No more repair orders. <a href="/ro/?status={{ status_filter|urlencode }}" class="text-gold-400 hover:underline">Back to the start</a></p>
   {% else %}
   <p class="text-stone-500 text-sm">No repair orders found.</p>
   {% endif %}

@@ -39,7 +39,6 @@ class BoardLiveTests(unittest.TestCase):
         app.state.read_only = False
         business_settings.clear_cache()
         shop_board.register_alert_hooks()
-        shop_board._last_reconcile[0] = float("inf")  # tests call reconcile themselves
         old = (NOW - timedelta(days=3)).astimezone(timezone.utc).replace(tzinfo=None)
         with self.Session() as db:
             db.add(User(id=1, username="owner", password_hash=hash_password(PASSWORD), role="owner"))
@@ -80,7 +79,6 @@ class BoardLiveTests(unittest.TestCase):
         app.state.read_only = self.read_only
         self.env.stop()
         self.clock.stop()
-        shop_board._last_reconcile[0] = 0.0
         business_settings.clear_cache()
         self.engine.dispose()
 
