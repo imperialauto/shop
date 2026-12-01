@@ -550,9 +550,9 @@
       <input name="note_{{ loop.index0 }}" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ r.note if r and r.note else '' }}" aria-label="{{ area }} note">
     </div>
     {% set mfields = measure.fields_for(area) %}{% if mfields %}{% set mv = measure.load(r.measurements) if r else {} %}
-    <div class="flex flex-wrap gap-2 items-end pb-2" data-readings="{{ area }}" data-cond="cond-{{ loop.index0 }}" style="padding-left:2px;">
+    <div class="flex flex-wrap gap-2 items-end" data-readings="{{ area }}" data-cond="cond-{{ loop.index0 }}" style="padding-left:2px;padding-bottom:0.5rem;">
       {% for f in mfields %}
-      <label class="text-xs text-stone-400 flex flex-col gap-1">
+      <label class="text-xs text-stone-400 flex flex-col" style="gap:0.25rem;">
         <span>{{ f.label }}{% if f.unit == '32' %} /32{% elif f.unit == 'mm' %} mm{% elif f.unit == 'in' %} in{% endif %}</span>
         {% if f.choices %}
         <select name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-select" style="min-height:44px">
