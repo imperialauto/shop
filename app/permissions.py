@@ -66,9 +66,9 @@ def role_gate(request: Request, db: Session = Depends(get_db)):
         db.commit()
         request.session.clear()
         raise _redirect("/login")
-    staff_access.record_seen(db, user)
+    if staff_access.record_seen(db, user):
+        db.commit()
     staff_access.sweep_now_and_then(db)
-    db.commit()
     if user.must_change_password and not _under(path, PUBLIC) and path not in PASSWORD_CHANGE_PATHS:
         raise _redirect("/settings?change=1")
     if (not _under(path, PUBLIC) and path not in SECOND_STEP_SETUP_PATHS and passkeys.two_step_required()

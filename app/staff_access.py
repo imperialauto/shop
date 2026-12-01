@@ -96,6 +96,7 @@ def _row(db: Session, user_id: int, now: datetime) -> StaffAccess:
         row = StaffAccess(user_id=user_id, last_seen_at=now)
         db.add(row)
         db.flush()
+        db.info["staff_access_new"] = True  # tells the page gate there is something to save
     return row
 
 
@@ -108,8 +109,15 @@ def log_event(db: Session, user_id: int, action: str, actor_id: int | None = Non
     log.info("staff_access user=%s action=%s by=%s", user_id, action, actor_id if actor_id else "auto")
 
 
-def record_seen(db: Session, user, now: datetime | None = None, force: bool = False) -> None:
-    """Saves when someone last used their login, at most once an hour."""
+def _real(user) -> bool:
+    """A saved login (stand-ins in tests have no whole-number id)."""
+    return isinstance(getattr(user, "id", None), int)
+
+
+def record_seen(db: Session, user, now: datetime | None = None, force: bool = False) -> bool:
+    """Saves when someone last used their login, at most once an hour. True when it wrote."""
+    if not _real(user):
+        return False
     moment = now or utc_now()
 
     def work(session):
@@ -117,12 +125,18 @@ def record_seen(db: Session, user, now: datetime | None = None, force: bool = Fa
         seen = _aware(row.last_seen_at)
         if force or seen is None or moment - seen >= SEEN_EVERY:
             row.last_seen_at = moment
-        session.flush()
-    _guarded(db, work)
+            session.flush()
+            return True
+        return False
+    wrote = bool(_guarded(db, work, False))
+    return bool(db.info.pop("staff_access_new", False)) or wrote
 
 
 def session_ended(request, db: Session, user) -> bool:
     """True when this browser signed in before the login was turned off (or signed out everywhere)."""
+    if not _real(user):
+        return False
+
     def work(session):
         row = session.get(StaffAccess, user.id)
         ended = _aware(row.sessions_ended_at) if row else None
@@ -138,7 +152,7 @@ def session_ended(request, db: Session, user) -> bool:
 def is_idle(db: Session, user, now: datetime | None = None) -> bool:
     """A staff login unused for longer than the set days. The owner's login never counts."""
     days = idle_limit_days()
-    if days <= 0 or user.role == "owner" or user.is_active is False:
+    if days <= 0 or not _real(user) or user.role == "owner" or user.is_active is False:
         return False
     moment = now or utc_now()
 
@@ -224,11 +238,14 @@ def sweep(db: Session, now: datetime | None = None) -> list[int]:
         return []
     moment = now or utc_now()
     turned_off = []
-    for user in db.query(User).filter(User.is_active.is_(True), User.role != "owner").all():
+    users = [u for u in db.query(User).filter(User.is_active.is_(True), User.role != "owner").all() if _real(u)]
+    known = set(last_seen(db))
+    for user in users:
         if is_idle(db, user, moment):
             switch_off(db, user, None, f"Unused for more than {idle_limit_days()} days")
             turned_off.append(user.id)
-    db.commit()
+    if turned_off or any(u.id not in known for u in users):  # also saves the start of new clocks
+        db.commit()
     return turned_off
 
 

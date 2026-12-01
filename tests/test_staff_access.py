@@ -166,6 +166,14 @@ class StaffAccessTests(unittest.TestCase):
             self.assertIsNotNone(db.get(StaffAccess, 3).last_seen_at)
             self.assertTrue(db.get(User, 1).is_active)
 
+    def test_first_page_load_saves_the_start_of_the_clock(self):
+        self.login(self.tech, "sample-tech")
+        staff_access._last_sweep[0] = 1e12  # no sweep: the page gate alone must save it
+        with patch("app.staff_access.time.monotonic", return_value=1e12 + 1):
+            self.tech.get("/my-day")
+        with self.Session() as db:
+            self.assertIsNotNone(db.get(StaffAccess, 2))
+
     def test_page_loads_save_last_used(self):
         self.login(self.tech, "sample-tech")
         self.tech.get("/my-day")
