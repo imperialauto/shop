@@ -17,7 +17,8 @@
     {% if j %}<input type="hidden" name="key_{{ i }}" value="{{ j.key }}">{% else %}<h2 class="font-bold mb-1">Add a job</h2>{% endif %}
     <label class="form-label" for="name-{{ i }}">Job name</label>
     <input id="name-{{ i }}" name="name_{{ i }}" value="{{ j.name if j else '' }}" maxlength="80" class="form-input" style="min-height:44px" placeholder="e.g. Alternator replacement">
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2">
+    <style>@media (min-width: 768px) { .iq-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }</style>
+    <div class="grid grid-cols-2 iq-four gap-2 mt-2">
       <div><label class="form-label" for="hours-{{ i }}">Book hours</label><input id="hours-{{ i }}" name="hours_{{ i }}" inputmode="decimal" class="form-input" value="{{ '%g'|format(j.hours) if j and j.hours is not none else '' }}"></div>
       <div><label class="form-label" for="labor-{{ i }}">Package labor $</label><input id="labor-{{ i }}" name="labor_{{ i }}" inputmode="decimal" class="form-input" value="{{ '%.2f'|format(j.labor) if j and j.labor is not none else '' }}"></div>
       <div><label class="form-label" for="parts-{{ i }}">Parts $</label><input id="parts-{{ i }}" name="parts_{{ i }}" inputmode="decimal" class="form-input" value="{{ '%.2f'|format(j.parts) if j and j.parts is not none else '' }}"></div>
@@ -44,7 +45,7 @@
   <button class="btn-primary" type="submit" style="min-height:44px">Save price book</button>
 </form>
 {% set _own = other_shop is defined and other_shop(user) %}
-<form method="post" action="/settings/instant-quotes" class="max-w-3xl mt-4" onsubmit="return confirm('{{ 'Clear every job from the price book?' if _own else 'Put the price book back to the shop defaults?' }}')">
+<form method="post" action="/settings/instant-quotes" class="max-w-3xl mt-4" data-confirm="{{ 'Clear every job from the price book?' if _own else 'Put the price book back to the shop defaults?' }}">
   <input type="hidden" name="reset" value="1">
   <button class="btn-secondary" type="submit" style="min-height:44px">{{ 'Clear the price book' if _own else 'Back to defaults' }}</button>
 </form>

@@ -82,8 +82,8 @@ def _find_customer_by_phone(db: Session, phone: str) -> Customer | None:
     target = _normalize_phone(phone)
     if not target:
         return None
-    candidates = db.query(Customer).filter(Customer.phone.isnot(None)).all()
-    for c in candidates:
+    from app import phone_lookup
+    for c in phone_lookup.candidates(db, target):  # narrowed in the database, decided here as before
         if _normalize_phone(c.phone) == target:
             return c
     return None

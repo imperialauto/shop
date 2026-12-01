@@ -61,6 +61,8 @@ class Jinja2Templates(_Base):
         from app import permissions
         self.env.globals["other_shop"] = permissions.other_shop  # another shop's login: hide Imperial-only pages
         self.env.globals["shop_name"] = shop_name  # the signed-in shop's own name, for another shop
+        from app.static_assets import static_v
+        self.env.globals["static_v"] = static_v  # /static/x.css?v={{ static_v('x.css') }}: cached until x.css changes
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
         if args and isinstance(args[0], str):
