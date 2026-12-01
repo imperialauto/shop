@@ -23,13 +23,15 @@
     </div>
     <div class="flex-1">
       <label class="form-label">Search</label>
-      <input type="text" name="search" value="{{ search }}" placeholder="Name, fleet, or phone…" class="form-input" />
+      <input type="text" name="search" value="{{ search }}" placeholder="Name, fleet, or phone…" class="form-input" autocomplete="off"
+             hx-get="/customers/" hx-trigger="input changed delay:300ms, search" hx-include="closest form"
+             hx-target="#customer-list" hx-select="#customer-list" hx-swap="outerHTML" hx-push-url="true" />
     </div>
     <button type="submit" class="btn-secondary">Search</button>
   </form>
 </div>
 
-<div class="card">
+<div class="card" id="customer-list">
   {% if customers %}
   <table>
     <thead>
@@ -41,7 +43,7 @@
         <th>ROs</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody id="customer-rows">
       {% for c in customers %}
       <tr class="cursor-pointer" onclick="window.location='/customers/{{ c.id }}'">
         <td>
@@ -55,12 +57,23 @@
         </td>
         <td class="text-stone-400">{{ c.phone or '—' }}</td>
         <td class="text-stone-400">{{ c.email or '—' }}</td>
-        <td class="text-stone-400">{{ c.vehicles|length }}</td>
-        <td class="text-stone-400">{{ c.repair_orders|length }}</td>
+        <td class="text-stone-400">{{ counts.vehicles.get(c.id, 0) }}</td>
+        <td class="text-stone-400">{{ counts.jobs.get(c.id, 0) }}</td>
       </tr>
       {% endfor %}
+      {% if next_page %}
+      {# Show more: the next page's rows (and its own Show more) take this row's place. A plain link without htmx. #}
+      <tr id="customers-more">
+        <td colspan="5" class="text-center">
+          <a href="/customers/?{{ next_page }}" class="text-gold-400 hover:underline"
+             hx-get="/customers/?{{ next_page }}" hx-select="#customer-rows > tr" hx-target="#customers-more" hx-swap="outerHTML">Show more</a>
+        </td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
+  {% elif page > 1 %}
+  <p class="text-stone-500 text-sm">No more customers. <a href="/customers/" class="text-gold-400 hover:underline">Back to the start</a></p>
   {% else %}
   <p class="text-stone-500 text-sm">No customers found. <a href="/customers/new" class="text-gold-400 hover:underline">Add one →</a></p>
   {% endif %}

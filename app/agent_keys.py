@@ -27,7 +27,10 @@ SCOPES = {
     "customers:read": "Look up customers and their vehicles",
     "customers:write": "Add customers and vehicles",
     "estimates:read": "Look up jobs and estimate lines",
-    "estimates:write": "Start jobs and add estimate lines (drafts only, nothing sent to customers)",
+    "estimates:write": "Start jobs, add and edit estimate lines, move jobs on the board and add notes (nothing sent to customers)",
+    "jobs:close": "Record a customer's yes or no on estimate lines, mark jobs ready for pickup and close out finished jobs, when you say so (nothing sent to customers)",
+    "payments:write": "Record a deposit a customer already paid, when you say so (nothing sent to customers)",
+    "settings:prices": "Change your labor rates, shop supplies and website booking prices when you say so (nothing sent to customers)",
     "appointments:read": "See the appointment calendar",
     "appointments:write": "Book tentative appointments, and cancel or complete visits (nothing sent to customers)",
     "appointments:confirm": "Confirm an appointment when you say so (adds it to your calendar and reminders)",
@@ -35,6 +38,9 @@ SCOPES = {
     "estimates:send": "Text a customer their estimate approval link from the shop line (logged on the job)",
     "changes:read": "See which dashboard and website changes you approved or set aside on the Changes page",
 }
+# Scopes that change money or a job's outcome. Never ticked for you on the connect page or in Settings:
+# you tick them yourself.
+OFF_BY_DEFAULT = frozenset({"jobs:close", "payments:write", "settings:prices"})
 EXPIRY_DAYS = (30, 90, 180, 365)
 DEFAULT_EXPIRY_DAYS = 90
 MAX_ACTIVE_KEYS = 3
@@ -98,6 +104,12 @@ def clean_scopes(requested) -> list[str]:
     return [s for s in SCOPES if s in set(requested or ())]
 
 
+def default_checked(asked=None) -> list[str]:
+    """Scopes to pre-tick on a consent form: what was asked for, or everything, minus OFF_BY_DEFAULT."""
+    wanted = clean_scopes(asked) or list(SCOPES)
+    return [s for s in wanted if s not in OFF_BY_DEFAULT]
+
+
 def active_keys(db):
     now = utc_now()
     return [k for k in db.query(AgentKey).filter(AgentKey.revoked_at.is_(None)).all() if _aware(k.expires_at) > now]
@@ -140,6 +152,19 @@ def revoke(db, key_id: int, owner_id: int) -> bool:
     key.revoked_at, key.revoked_by_user_id = utc_now(), owner_id
     db.commit()
     return True
+
+
+def set_scopes(db, key_id: int, scopes) -> AgentKey | None:
+    """Owner changes what an active key may do, without a new key or reconnecting. Caller is the owner."""
+    key = db.get(AgentKey, key_id)
+    if key is None or key.status != "active":
+        return None
+    chosen = clean_scopes(scopes)
+    if not chosen:
+        raise ValueError("Leave at least one box ticked, or revoke the key.")
+    key.scopes = " ".join(chosen)
+    db.commit()
+    return key
 
 
 def record(db, key: AgentKey, action: str, target_type: str | None = None, target_id: int | None = None,

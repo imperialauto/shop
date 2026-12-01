@@ -215,7 +215,16 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
     problem = _check_request(params)
     if problem:
         return HTMLResponse(PAGE.format(body=f"<p>{html.escape(problem)}</p>"), status_code=400)
-    asked = [s for s in params["scope"].split() if s in agent_keys.SCOPES] or list(agent_keys.SCOPES)
+    asked = agent_keys.default_checked(params["scope"].split())
+    client = _client(params["client_id"]) or {}
+    who = html.escape(str(client.get("name") or "Claude")[:64])
+    current = [k for k in agent_keys.active_keys(db) if k.name == CONNECTOR_NAME]
+    replaces = (f'<p style="color:#fbbf24">Allowing this turns off the Claude connection you made on '
+                f'{html.escape(agent_keys._aware(current[0].created_at).strftime("%b %-d, %Y"))}. '
+                'That Claude stops working here until you connect it again.</p>') if current else ""
+    warning = (f'<p style="font-weight:600">Asked by: {who}</p>'
+               '<p style="color:#fbbf24">Only tap Allow if you just pressed Connect in your own Claude app. '
+               'If you got here from a link someone sent you, tap Deny.</p>' + replaces)
     hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v)}">' for k, v in params.items())
     boxes = "".join(
         f'<label style="display:block;margin:10px 0"><input type="checkbox" name="scopes" value="{s}"'
@@ -224,10 +233,10 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
                    for d in agent_keys.EXPIRY_DAYS)
     body = (
         '<p style="color:#a1a1aa">Claude will get its own key for this dashboard. It can only do what you tick here. '
-        'It can never invoice, take payments, see finances, or change logins or settings. It texts customers only '
+        'It can never invoice, charge a card, see finances, or change logins or settings. Recording a deposit a customer already paid, closing out jobs and changing your prices stay off unless you tick them. It texts customers only '
         'if you tick the approval link box, and then only a job\'s approval link, from the shop line. '
         'Every change it makes is listed in Settings, where you can turn it off any time.</p>'
-        f'<form method="post" action="/connect/authorize">{hidden}{boxes}'
+        f'{warning}<form method="post" action="/connect/authorize">{hidden}{boxes}'
         f'<p>Key lasts <select name="days">{days}</select></p>'
         '<button name="decision" value="allow" style="min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#d4a853;border:0;border-radius:10px">Allow</button> '
         '<button name="decision" value="deny" style="min-height:48px;padding:0 20px;font-size:16px;background:#27272a;color:#e4e4e7;border:0;border-radius:10px">Deny</button>'
@@ -347,6 +356,10 @@ class _Deposit(agent_api.DepositIn):
 
 
 class _Empty(BaseModel):
+    pass
+
+
+class _Prices(agent_api.PricesIn):
     pass
 
 
@@ -491,7 +504,7 @@ TOOLS = {
                              "removed until they next answer. Totals come back recalculated and the removal is logged "
                              "on the job. Nothing is sent to anyone.", _LineRemove,
                              lambda db, key, a: agent_api.remove_line(a.job_id, a.line_id, db, key), False),
-    "set_line_approval": ("estimates:write", "Only when the owner says so: record the customer's answer on estimate "
+    "set_line_approval": ("jobs:close", "Only when the owner says so: record the customer's answer on estimate "
                           "lines: approved, declined, or waiting (back to waiting on them). source is how the customer "
                           "told the owner (in_person or phone). Same limits as the job page: not on a finished, picked-up "
                           "or closed job, not while it has an invoice, and not on discount lines or lines marked done. "
@@ -499,7 +512,7 @@ TOOLS = {
                           "assistant on the owner's word. Nothing is sent to anyone.", _LineApproval,
                           lambda db, key, a: agent_api.set_line_approval(a.job_id, agent_api.LineApprovalIn(
                               line_ids=a.line_ids, decision=a.decision, source=a.source, note=a.note), db, key), False),
-    "close_out_job": ("estimates:write", "Only when the owner says a job is done: record the customer's in-person "
+    "close_out_job": ("jobs:close", "Only when the owner says a job is done: record the customer's in-person "
                       "or phone approval of the listed lines, mark the work done, and move the job to Complete, or "
                       "Picked up when picked_up is true. Unlisted lines that were never agreed are marked not agreed "
                       "and not billed. No text goes to the customer (no pickup text, no review request) and no "
@@ -510,7 +523,7 @@ TOOLS = {
     "get_estimate_pdf": ("estimates:read", "A job's estimate as a printable PDF (recommended repair, optional add-ons, "
                          "parts-only tax, 50% deposit, terms), returned as a file, plus the dashboard link that opens "
                          "it for printing. Read only; nothing is sent to anyone.", _Job, _call_estimate_pdf, True),
-    "record_deposit": ("estimates:write", "Record a deposit a customer already paid on a job (amount, how they paid, "
+    "record_deposit": ("payments:write", "Record a deposit a customer already paid on a job (amount, how they paid, "
                        "the day it came in). It shows on the job page and moves onto the invoice when the invoice is "
                        "made. Refuses more than is left on the job, and the same amount, method and day twice without a "
                        "reference. Nothing is sent to anyone.", _Deposit,
@@ -614,6 +627,17 @@ TOOLS = {
                               "he saw, when, and his note. Approved only means approved at that commit; a later "
                               "update needs his yes again. Read only.", _Empty,
                               lambda db, key, a: {"decisions": change_review.decision_list()}, True),
+    "get_shop_prices": ("estimates:read", "The shop's labor rates (shop, mobile, diesel, customer-supplied parts, "
+                        "mobile service call), the shop supplies rule (on, percent of labor, cap or no cap) and the "
+                        "website booking prices, including whether each service shows on the website. Read only.",
+                        _Empty, lambda db, key, a: agent_api.get_prices(key), True),
+    "update_shop_prices": ("settings:prices", "Change labor rates, the shop supplies rule or website booking prices, "
+                           "only when the owner has said exactly what to set. Send only what changes. Everything is "
+                           "checked before anything is saved, and each change is kept in Settings history with the old "
+                           "value. New labor rates apply to labor added from then on; lines already on estimates keep "
+                           "their price. Shop supplies follow the new rule on draft estimates only. The oil change "
+                           "special shows on the website once it has a price. Nothing is sent to anyone.", _Prices,
+                           lambda db, key, a: agent_api.update_prices(agent_api.PricesIn(**a.model_dump()), db, key), False),
     "confirm_appointment": ("appointments:confirm", "Confirm a tentative appointment, only after the owner has said yes. "
                             "It then shows on his calendar feed and adds his reminder task. Nothing is sent to the customer.",
                             _Appointment, lambda db, key, a: agent_api.confirm_appointment(a.appointment_id, db, key), False),
@@ -667,10 +691,11 @@ def _rpc(id_, result=None, error=None):
 async def mcp(request: Request, db: Session = Depends(get_db)):
     _require_enabled()
     throttle = "agent:" + client_key(request)
-    if limiter.locked(throttle):
-        return JSONResponse({"error": "Too many failed key attempts. Wait a few minutes."}, status_code=429)
+    # A valid connection always works; only bad tries are slowed (Claude's addresses are shared).
     key = agent_keys.find(db, agent_api._presented(request.headers.get("authorization"), None))
     if key is None:
+        if limiter.locked(throttle):
+            return JSONResponse({"error": "Too many failed key attempts. Wait a few minutes."}, status_code=429)
         limiter.record(throttle)
         return _unauthorized(request, "Missing, expired or revoked connection. Reconnect from Claude.")
     try:

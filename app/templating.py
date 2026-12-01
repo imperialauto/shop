@@ -26,6 +26,12 @@ def shop_time(value):
     return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(PHOENIX)
 
 
+def doc_title(filename) -> str:
+    """A shared file's name as a customer reads it: no extension, underscores as spaces."""
+    stem = str(filename or "Document").rsplit(".", 1)[0] if "." in str(filename or "") else str(filename or "Document")
+    return " ".join(stem.replace("_", " ").split()) or "Document"
+
+
 def _car_here(ro) -> bool:
     from app import shop_board
     return shop_board.car_here(ro)
@@ -39,6 +45,7 @@ class Jinja2Templates(_Base):
         from app import public_links
         self.env.globals["public_base"] = public_links.base_url  # customer links: imperialautophx.com
         self.env.filters["shop_time"] = shop_time
+        self.env.filters["doc_title"] = doc_title
         from app import discounts
         self.env.filters["money"] = discounts.money  # -$75.00 for a discount, never $-75.00
         self.env.globals["car_here"] = _car_here  # the job's car is at the shop, as the TV board counts it
@@ -48,6 +55,8 @@ class Jinja2Templates(_Base):
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist
+        from app.static_assets import static_v
+        self.env.globals["static_v"] = static_v  # /static/x.css?v={{ static_v('x.css') }}: cached until x.css changes
 
     def TemplateResponse(self, *args, **kwargs):  # noqa: N802 - Starlette's name
         if args and isinstance(args[0], str):

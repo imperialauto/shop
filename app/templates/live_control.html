@@ -106,7 +106,7 @@
     } catch (e) { error.textContent = e.message; }
   });
   load();
-  setInterval(load, 15000);
+  (window.appInterval || setInterval)(load, 15000);
 })();
 </script>
 {% endblock %}

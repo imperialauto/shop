@@ -38,6 +38,25 @@
     <strong>Two-step login</strong>
     <p class="text-stone-400 text-sm" style="margin:4px 0 0;">Add a code from your phone at sign-in.</p>
   </a>
+  <div class="card max-w-md" id="phone-alerts" data-push-card data-push-state="{{ push_state|default('off') }}">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Phone Alerts</h3>
+    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments and web bookings show up on this phone, so you don't need texts or calls for them.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
+    <p class="text-sm text-stone-400 mb-3">On iPhone it works after you add this app to your Home Screen (Share, then Add to Home Screen; iOS 16.4 or newer) and open it from there.</p>
+    {% if push_state == 'on' %}
+    <p class="text-sm mb-3">This device: <strong data-push-status>Checking…</strong></p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn-primary" data-push-on style="display:none">Turn On</button>
+      <button type="button" class="btn-secondary" data-push-test style="display:none">Send Test</button>
+      <button type="button" class="btn-danger" data-push-off style="display:none">Turn Off</button>
+    </div>
+    <p class="text-sm text-stone-400 mt-2" data-push-note role="status"></p>
+    <script src="/static/app-push.js"></script>
+    {% elif push_state == 'no_table' %}
+    <p class="text-sm">This device: <strong>Off</strong>. Phone alerts are waiting on a database update.</p>
+    {% else %}
+    <p class="text-sm">This device: <strong>Off</strong>. Phone alerts aren't switched on for the dashboard yet.</p>
+    {% endif %}
+  </div>
   <div class="card max-w-md">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-4">Change Password</h3>
 
@@ -145,10 +164,13 @@
   {% if agent_api_on %}
   <div class="card" id="assistant-keys">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Assistant Access (Claude)</h3>
-    <p class="text-sm text-stone-400 mb-4">A key lets your assistant add customers, vehicles, estimate lines and tentative appointments when you ask. It cannot see finance, invoices or logins, and it never texts customers. Every change it makes is listed below. Revoke a key any time.</p>
+    <p class="text-sm text-stone-400 mb-4">A key lets your assistant add customers, vehicles, estimate lines and tentative appointments when you ask. Recording deposits, closing out jobs and changing your prices stay off until you tick them. It cannot see finance, invoices or logins, and it never texts customers on its own. Every change it makes is listed below. Revoke a key any time.</p>
 
     {% if agent_error %}
     <div class="bg-red-900 border border-red-700 text-red-200 text-sm rounded px-3 py-2 mb-4">{{ agent_error }}</div>
+    {% endif %}
+    {% if agent_revoked %}
+    <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-4" role="status">Key revoked. It no longer works.</div>
     {% endif %}
     {% if agent_new_key %}
     <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-3 mb-4">
@@ -159,32 +181,38 @@
     {% endif %}
 
     {% if agent_keys %}
-    <div class="table-wrap mb-6">
-      <table>
-        <thead><tr><th>Name</th><th>Key</th><th>Can</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
-        <tbody>
-          {% for k in agent_keys %}
-          <tr>
-            <td>{{ k.name }}</td>
-            <td style="font-family: monospace;">{{ k.key_prefix }}…</td>
-            <td class="text-sm">{{ k.scope_list|join(', ') }}</td>
-            <td class="text-sm">{{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'Never' }}</td>
-            <td class="text-sm">{{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</td>
-            <td>
-              {% if k.status == 'active' %}
-              <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke" style="display:inline;">
-                <button type="submit" class="btn-danger">Revoke</button>
-              </form>
-              {% else %}<span class="text-stone-400 text-sm">{{ k.status|capitalize }}</span>{% endif %}
-            </td>
-          </tr>
+    <div class="space-y-3 mb-6" id="assistant-key-list">
+      {% for k in agent_keys if k.status == 'active' %}
+      <div class="rounded border border-stone-700 p-3" id="key-{{ k.id }}" style="max-width: 640px;">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <strong>{{ k.name }}</strong>
+            <span class="text-stone-400 text-sm" style="font-family: monospace;">{{ k.key_prefix }}…</span>
+            <div class="text-sm text-stone-400">Last used {{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'never' }} · expires {{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</div>
+          </div>
+          <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke">
+            <button type="submit" class="btn-danger" style="min-height: 44px;">Revoke</button>
+          </form>
+        </div>
+        {% if agent_saved == k.id %}<p class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-2" role="status">Saved. {{ k.name }} can now do what's ticked below.</p>{% endif %}
+        <p class="text-sm text-stone-300 mb-1">What it may do. Tick or untick, then press Save changes.</p>
+        <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes">
+          {% for scope, label in agent_scopes.items() %}
+          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="flex: none;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
           {% endfor %}
-        </tbody>
-      </table>
+          <button type="submit" class="btn-primary mt-1" style="min-height: 44px; width: 100%; max-width: 320px;">Save changes</button>
+        </form>
+      </div>
+      {% endfor %}
+      {% set old_keys = agent_keys|rejectattr('status', 'equalto', 'active')|list %}
+      {% if old_keys %}
+      <p class="text-sm text-stone-400">{{ old_keys|length }} older key{{ '' if old_keys|length == 1 else 's' }} no longer work{{ 's' if old_keys|length == 1 else '' }}.</p>
+      {% endif %}
     </div>
     {% endif %}
 
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">New Key</h4>
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">New Key</h4>
+    <p class="text-sm text-stone-400 mb-3">Only for connecting a new assistant. To change what an existing key may do, use its boxes above.</p>
     <form method="post" action="/settings/users/assistant-keys/create" class="space-y-4 max-w-md">
       <div>
         <label class="form-label">Name</label>
@@ -193,7 +221,7 @@
       <div>
         <label class="form-label">It may</label>
         {% for scope, label in agent_scopes.items() %}
-        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}" checked /> {{ label }}</label>
+        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope not in agent_scopes_off %} checked{% endif %} /> {{ label }}</label>
         {% endfor %}
       </div>
       <div>

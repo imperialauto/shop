@@ -37,8 +37,7 @@
         <td class="text-right">
           {% if can_text and r.can_text %}
           <form method="post" action="/invoices/{{ r.invoice_id }}/text-balance" class="inline"
-                data-confirm="Text {{ r.customer or 'the customer' }} the {{ r.balance|money }} balance from the shop line?"
-                onsubmit="return confirm(this.dataset.confirm);">
+                data-confirm="Text {{ r.customer or 'the customer' }} the {{ r.balance|money }} balance from the shop line?">
             <input type="hidden" name="confirm" value="send">
             <button type="submit" class="btn-primary text-xs">Text balance</button>
           </form>
