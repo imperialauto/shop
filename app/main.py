@@ -296,6 +296,11 @@ def startup():
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
+    try:  # load the dashboard's own phone-alert key now, so save hooks see it without a database read
+        from app import web_push
+        logging.getLogger("uvicorn.error").info("phone_alerts %s", web_push.state())
+    except Exception:  # noqa: BLE001
+        logging.getLogger("uvicorn.error").warning("phone_alerts state check failed")
     # The email check: it only reads Gmail into the inbox.
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
@@ -774,7 +779,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
 
 
 def _push_state() -> str:
-    """Phone alerts card: off (no keys on the server), no_table (migration not applied) or on."""
+    """Phone alerts card: off (no keys on the server), setup (owner can switch them on), no_table or on."""
     from app import web_push
     try:
         return web_push.state()
