@@ -308,3 +308,4 @@ from app import invoice_sync  # noqa: E402,F401  (registers the draft-invoice re
 
 # Registers the user_passkeys table wherever the core models are loaded (seeds, create_all).
 from app import passkeys as _passkeys  # noqa: E402,F401
+from app import staff_access as _staff_access  # noqa: E402,F401

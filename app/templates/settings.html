@@ -79,6 +79,7 @@
             <th>Name</th>
             <th>Username</th>
             <th>Role</th>
+            <th>Last used</th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -90,6 +91,7 @@
             <td>
               <span class="badge {% if u.role == 'admin' %}badge-fleet{% else %}badge-intake{% endif %}">{{ roles.get(u.role, u.role|capitalize) }}</span>{% if not u.is_active %} <span class="text-stone-400 text-sm">Off</span>{% endif %}
             </td>
+            <td class="text-sm text-stone-400">{{ (last_used or {}).get(u.id) or "Not yet" }}</td>
             <td>
               {% if u.role != 'owner' %}
               <details style="display:inline-block; margin-right: 8px;">
@@ -112,6 +114,30 @@
         </tbody>
       </table>
     </div>
+
+    <p class="text-sm text-stone-400 mb-4">Turning a login off signs that person out everywhere and clears their two-step login and passkeys.
+      {% if idle_days %}Staff logins unused for {{ idle_days }} days turn off on their own.{% else %}Unused logins stay on (set a number of days in Security &amp; Privacy).{% endif %}</p>
+
+    {% if access_log %}
+    <details class="mb-6">
+      <summary class="text-xs text-stone-400 uppercase tracking-wide" style="cursor:pointer;">Access changes</summary>
+      <div class="table-wrap mt-3">
+        <table>
+          <thead><tr><th>When</th><th>Login</th><th>What happened</th><th>By</th></tr></thead>
+          <tbody>
+            {% for row in access_log %}
+            <tr>
+              <td class="text-sm">{{ row.when }}</td>
+              <td>{{ row.who }}</td>
+              <td>{{ row.what }}{% if row.detail %} <span class="text-stone-400 text-sm">({{ row.detail }})</span>{% endif %}</td>
+              <td class="text-sm text-stone-400">{{ row.by }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% endif %}
 
     <div class="divider"></div>
 

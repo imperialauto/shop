@@ -417,6 +417,11 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
+    from app import staff_access
+    if staff_access.is_idle(db, user):
+        staff_access.switch_off(db, user, None, f"Unused for more than {staff_access.idle_limit_days()} days")
+        db.commit()
+        return templates.TemplateResponse("login.html", {"request": request, "error": "This login was turned off because it went unused. Ask the owner to turn it back on."})
     if passkeys.has_second_step(db, user.id):
         wanted = request.session.get("next")
         request.session.clear()
@@ -723,8 +728,23 @@ def _settings(request: Request, db: Session, user: User, **extra):
     return templates.TemplateResponse("settings.html", {
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
+        **_staff_access(db, user),
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
         "must_change": bool(user.must_change_password), **_assistant_keys(db, user, request), **_calendar_feed(user), **_phone_times(db, user), **extra})
+
+
+def _staff_access(db: Session, user: User) -> dict:
+    """Owner-only: when each login was last used, and the latest access changes."""
+    if user.role != "owner":
+        return {}
+    from app import staff_access
+    names = {u.id: (u.full_name or u.username) for u in db.query(User).all()}
+    rows = [{"when": staff_access.when_label(entry.at), "who": names.get(entry.user_id, "A removed login"),
+             "what": staff_access.ACTION_LABELS.get(entry.action, entry.action), "detail": entry.detail or "",
+             "by": names.get(entry.actor_user_id, "") if entry.actor_user_id else "Automatic"}
+            for entry in staff_access.recent_log(db)]
+    return {"last_used": {uid: staff_access.when_label(at) for uid, at in staff_access.last_seen(db).items()},
+            "access_log": rows, "idle_days": staff_access.idle_limit_days()}
 
 
 def _phone_times(db: Session, user: User) -> dict:

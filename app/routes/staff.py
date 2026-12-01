@@ -7,11 +7,10 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, hash_password
-from app import passkeys
+from app import staff_access
 from app.database import get_db
 from app.models import User
 from app.permissions import ROLES
-from app.security import UserMfa
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
@@ -21,8 +20,8 @@ USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,63}")
 MESSAGES = {
     "created": "Login created. Share the temporary password in person. They'll set their own at first sign-in.",
     "reset": "Password reset. Two-step login was cleared, and they'll set a new password at next sign-in.",
-    "off": "Login turned off.",
-    "on": "Login turned back on.",
+    "off": "Login turned off. They were signed out everywhere, and their two-step login and passkeys were cleared.",
+    "on": "Login turned back on. They'll sign in fresh and set up two-step login again.",
 }
 ERRORS = {
     "username": "Use 3 or more lowercase letters or numbers for the username.",
@@ -66,8 +65,12 @@ def create(request: Request, full_name: str = Form(default=""), username: str = 
         return _back("password", True)
     if db.query(User).filter(User.username == name).first():
         return _back("taken", True)
-    db.add(User(username=name, full_name=full_name.strip()[:128] or None, password_hash=hash_password(password),
-                role=role, is_active=True, must_change_password=True))
+    member = User(username=name, full_name=full_name.strip()[:128] or None, password_hash=hash_password(password),
+                  role=role, is_active=True, must_change_password=True)
+    db.add(member)
+    db.flush()
+    staff_access.record_seen(db, member, force=True)  # the unused-login clock starts today
+    staff_access.log_event(db, member.id, "created", owner.id, role)
     db.commit()
     log.info("staff_created by=%s role=%s", owner.id, role)
     return _back("created")
@@ -82,11 +85,10 @@ def reset_password(user_id: int, request: Request, new_password: str = Form(...)
     if not password_ok(new_password):
         return _back("password", True)
     target.password_hash, target.must_change_password = hash_password(new_password), True
-    mfa = db.get(UserMfa, target.id)
-    if mfa is not None:  # the usual reason for a reset is a lost phone
-        db.delete(mfa)
-    for passkey in passkeys.user_passkeys(db, target.id):  # a lost phone takes its passkey with it
-        db.delete(passkey)
+    staff_access.log_event(db, target.id, "password_reset", owner.id)
+    # The usual reason for a reset is a lost phone, which takes its code app and passkey with it.
+    if staff_access.clear_two_step(db, target.id):
+        staff_access.log_event(db, target.id, "two_step_cleared", owner.id)
     db.commit()
     log.info("staff_reset by=%s user=%s", owner.id, target.id)
     return _back("reset")
@@ -97,7 +99,10 @@ def _set_active(request: Request, db: Session, user_id: int, active: bool):
     target = _staff(db, user_id)
     if target is None:
         return _back("missing", True)
-    target.is_active = active
+    if active and target.is_active is False:
+        staff_access.switch_on(db, target, owner.id)
+    elif not active and target.is_active is not False:
+        staff_access.switch_off(db, target, owner.id)
     db.commit()
     log.info("staff_active by=%s user=%s active=%s", owner.id, target.id, active)
     return _back("on" if active else "off")
