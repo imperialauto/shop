@@ -153,8 +153,8 @@ def _attachment(db: Session, ro_id: int, att_id: int) -> RoAttachment:
     return att
 
 
-def _file_response(att: RoAttachment) -> Response:
-    disposition = "inline" if att.content_type != "image/heic" else "attachment"
+def _file_response(att: RoAttachment, download: bool = False) -> Response:
+    disposition = "attachment" if download or att.content_type == "image/heic" else "inline"
     return Response(att.data, media_type=att.content_type, headers={
         **PRIVATE, "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(att.filename)}"})
 
@@ -182,7 +182,7 @@ def set_visibility(request: Request, ro_id: int, att_id: int, db: Session = Depe
 
 
 @public_router.get("/status/{token}/files/{att_id}")
-def customer_file(token: str, att_id: int, db: Session = Depends(get_db)):
+def customer_file(token: str, att_id: int, download: int = 0, db: Session = Depends(get_db)):
     """A customer sees only files the office marked for them, only on their own job."""
     from app.main import _status_order
     ro = _status_order(db, token)
@@ -190,9 +190,18 @@ def customer_file(token: str, att_id: int, db: Session = Depends(get_db)):
                                         RoAttachment.visibility == "customer").first()
     if att is None:
         raise HTTPException(404, "Not found")
-    response = _file_response(att)
+    response = _file_response(att, download=bool(download))
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
+
+
+def is_document(f) -> bool:
+    return (f.content_type or "") == "application/pdf"
+
+
+def customer_documents(db: Session, ro_id: int) -> list:
+    """PDF reports the office shared with the customer (findings and options and the like), oldest first."""
+    return [f for f in attachments_for(db, ro_id, customer_only=True) if is_document(f)]
 
 
 def attachments_for(db: Session, ro_id: int, customer_only: bool = False):

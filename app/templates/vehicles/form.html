@@ -132,6 +132,7 @@
 </form>
 
 <script>
+(function () {  // own scope, so opening this page twice in place does not redeclare anything
 // ── Model suggestions per make ────────────────────────────────────────────
 const makeModels = {
   "Ford":          ["F-150", "F-250 Super Duty", "F-350 Super Duty", "F-450 Super Duty", "F-550 Super Duty", "Transit", "Ranger", "Explorer", "Expedition", "Escape", "Edge", "Bronco"],
@@ -229,6 +230,7 @@ vinInput.addEventListener('input', function() {
       vinStatus.style.color = '#fb923c';
     });
 });
+})();
 </script>
 
 {% endblock %}

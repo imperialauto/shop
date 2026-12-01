@@ -18,7 +18,7 @@ from app.sending_pause import DASHBOARD_REPLY, is_paused
 from app.routes import local_node
 from app import parts_tracking, po_numbers
 from app import inspection_measurements
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import os, secrets
 from datetime import datetime, timezone
 
@@ -107,18 +107,25 @@ def _job_number(search: str) -> int:
     return int(text) if text.isdigit() and len(text) <= 9 else 0
 
 
+PAGE_SIZE = 50  # jobs per page; "Show more" loads the next page under them
+
+
 @router.get("/", response_class=HTMLResponse)
-def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = ""):
+def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = "", page: int = 1):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
 
-    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed.
+    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed. While the search
+    # box is still being typed in (htmx), the job is listed instead, so "PO 2" doesn't jump before "PO 21" is done.
     po_job = po_numbers.parse(search)
-    if po_job and db.get(RepairOrder, po_job) is not None:
+    live = request.headers.get("HX-Request") == "true"
+    if po_job and not live and db.get(RepairOrder, po_job) is not None:
         return RedirectResponse(f"/ro/{po_job}?po_found={quote(po_numbers.for_job(po_job))}", status_code=303)
 
-    query = db.query(RepairOrder)
+    from sqlalchemy.orm import selectinload
+    query = db.query(RepairOrder).options(selectinload(RepairOrder.customer), selectinload(RepairOrder.vehicle),
+                                          selectinload(RepairOrder.assigned_tech))
     if status == "open":
         query = query.filter(RepairOrder.status.notin_(CLOSED_STATUSES))
     elif status in dict(RO_STATUSES):
@@ -127,18 +134,23 @@ def list_ros(request: Request, db: Session = Depends(get_db), status: str = "ope
         tagged = tags.matching(db, "job", search) | {
             ro_id for (ro_id,) in db.query(RepairOrder.id).filter(
                 RepairOrder.customer_id.in_(tags.matching(db, "customer", search) or [0]))}
-        query = query.join(Customer).filter(
-            (Customer.first_name.ilike(f"%{search}%")) |
-            (Customer.last_name.ilike(f"%{search}%")) |
-            (Customer.fleet_name.ilike(f"%{search}%")) |
-            (RepairOrder.id.in_(tagged or [0])) |
-            (RepairOrder.id == _job_number(search))
-        )
+        found = ((Customer.first_name.ilike(f"%{search}%")) |
+                 (Customer.last_name.ilike(f"%{search}%")) |
+                 (Customer.fleet_name.ilike(f"%{search}%")) |
+                 (RepairOrder.id.in_(tagged or [0])) |
+                 (RepairOrder.id == _job_number(search)))
+        if live and po_job:
+            found = found | (RepairOrder.id == po_job)
+        query = query.join(Customer).filter(found)
 
-    ros = query.order_by(RepairOrder.created_at.desc()).all()
+    page = max(1, page)
+    rows = query.order_by(RepairOrder.created_at.desc(), RepairOrder.id.desc()).offset(
+        (page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).all()
+    ros, more = rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+    next_page = urlencode({"status": status, "search": search, "page": page + 1}) if more else None
     return templates.TemplateResponse("repair_orders/list.html", {
         "request": request, "user": user, "ros": ros, "job_tags": tags.names_for(db, "job", [r.id for r in ros]),
-        "status_filter": status, "search": search, "statuses": RO_STATUSES,
+        "status_filter": status, "search": search, "statuses": RO_STATUSES, "page": page, "next_page": next_page,
     })
 
 
