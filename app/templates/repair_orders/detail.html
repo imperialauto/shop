@@ -74,8 +74,7 @@
       </select>
     </form>
     {% if deposit_override_ok %}
-    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit"
-          onsubmit="return confirm('No deposit is recorded on this job. Order parts anyway?')">
+    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit" data-confirm="No deposit is recorded on this job. Order parts anyway?">
       <input type="hidden" name="status" value="waiting_parts"><input type="hidden" name="deposit_override" value="1">
       <button type="submit" class="btn-secondary" title="Parts ordered is locked until a deposit is recorded">Parts ordered, no deposit</button>
     </form>
