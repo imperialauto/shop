@@ -21,6 +21,7 @@ NOT_A_SCREEN = {
     "/mail/t/{thread_id}", "/owner-setup", "/robots.txt", "/sitemap.xml", "/settings/security-privacy/review/{key}",
     "/sign/invoice/{invoice_id}", "/site/status/view", "/uhaul/{req_id}", "/site/privacy", "/site/terms", "/site/rentals",
     "/board/panel",  # the piece the shop TV swaps into /board every few seconds, not a page of its own
+    "/app/pulse", "/app/push/key", "/sw.js",  # app version: live-update stream, phone-alert key, offline worker script
 }
 SKIP_PREFIXES = ("/internal", "/static", "/docs", "/redoc", "/openapi", "/.well-known", "/oauth", "/healthz", "/readyz", "/api/")
 
