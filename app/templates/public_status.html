@@ -94,6 +94,8 @@
   </div>
   {% endif %}
 
+  {% if not view_only %}{% include "_customer_documents.html" %}{% endif %}
+
   {% if shared_files and not view_only %}
     <div class="card">
       <div class="label">Photos from the shop</div>

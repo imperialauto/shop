@@ -198,7 +198,7 @@
         <p class="text-sm text-stone-300 mb-1">What it may do. Tick or untick, then press Save changes.</p>
         <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes">
           {% for scope, label in agent_scopes.items() %}
-          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="width: 22px; height: 22px; flex: none; margin-top: 1px;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
+          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="flex: none;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
           {% endfor %}
           <button type="submit" class="btn-primary mt-1" style="min-height: 44px; width: 100%; max-width: 320px;">Save changes</button>
         </form>

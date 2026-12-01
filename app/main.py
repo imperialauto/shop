@@ -945,7 +945,9 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
-        "shared_files": ro_evidence.attachments_for(db, ro.id, customer_only=True),
+        "shared_files": [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True)
+                         if not ro_evidence.is_document(f)],
+        "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "inspection": ro_evidence.inspection_for(db, ro.id),
     }, headers=PRIVATE_PAGE)
 
