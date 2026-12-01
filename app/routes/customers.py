@@ -21,26 +21,66 @@ def require_user(request: Request, db: Session):
         return None
 
 
+PAGE_SIZE = 50  # customers per page; "Show more" loads the next page under them
+
+
 @router.get("/", response_class=HTMLResponse)
-def list_customers(request: Request, db: Session = Depends(get_db), search: str = "", type_filter: str = "all"):
+def list_customers(request: Request, db: Session = Depends(get_db), search: str = "", type_filter: str = "all",
+                   page: int = 1):
+    """The customer list, a page at a time. The search box updates it as you type (htmx); a search is narrowed in
+    the database and then checked by matches() exactly as before, so the same customers come up."""
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
 
+    from sqlalchemy import func, or_
     query = db.query(Customer)
     if type_filter == "fleet":
         query = query.filter(Customer.customer_type == "fleet")
     elif type_filter == "individual":
         query = query.filter(Customer.customer_type == "individual")
-    customers = query.order_by(Customer.last_name).all()
+    query = query.order_by(Customer.last_name, Customer.id)
+    page = max(1, page)
+    start = (page - 1) * PAGE_SIZE
     if search.strip():
         tagged = tags.matching(db, "customer", search)
-        customers = [c for c in customers if c.id in tagged or matches(c, search)]
+        narrowed = query.filter(or_(Customer.id.in_(tagged or [0]), _could_match(search)))
+        found = [c for c in narrowed.all() if c.id in tagged or matches(c, search)]
+        customers, more = found[start:start + PAGE_SIZE], len(found) > start + PAGE_SIZE
+    else:
+        rows = query.offset(start).limit(PAGE_SIZE + 1).all()
+        customers, more = rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+    ids = [c.id for c in customers]
+    counts = {"vehicles": {}, "jobs": {}}
+    if ids:  # two counts for the page instead of two queries per customer
+        counts["vehicles"] = dict(db.query(Vehicle.customer_id, func.count(Vehicle.id))
+                                  .filter(Vehicle.customer_id.in_(ids)).group_by(Vehicle.customer_id).all())
+        counts["jobs"] = dict(db.query(RepairOrder.customer_id, func.count(RepairOrder.id))
+                              .filter(RepairOrder.customer_id.in_(ids)).group_by(RepairOrder.customer_id).all())
+    from urllib.parse import urlencode
+    next_page = urlencode({"search": search, "type_filter": type_filter, "page": page + 1}) if more else None
     return templates.TemplateResponse("customers/list.html", {
-        "request": request, "user": user, "customers": customers,
-        "search": search, "type_filter": type_filter,
+        "request": request, "user": user, "customers": customers, "counts": counts,
+        "search": search, "type_filter": type_filter, "page": page, "next_page": next_page,
         "names": name_finder.progress(db) if user.role == "owner" else None,
     })
+
+
+def _could_match(search: str):
+    """SQL that keeps every customer matches() could accept (and maybe a few more, which matches() drops)."""
+    from sqlalchemy import and_, or_, true
+    from app import phone_lookup
+    digits = "".join(ch for ch in search if ch.isdigit())
+    if len(digits) >= 4:
+        return phone_lookup.phone_holds(digits[-10:])
+    fields = (Customer.first_name, Customer.last_name, Customer.fleet_name, Customer.email)
+    # A word with letters outside plain ASCII is left to matches(): databases fold their case differently.
+    return and_(true(), *(or_(*(field.ilike(f"%{_like_escape(word)}%", escape="\\") for field in fields))
+                          for word in search.lower().split() if word.isascii()))
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def matches(customer: Customer, search: str) -> bool:
@@ -120,7 +160,8 @@ def create_customer(
 
     digits = "".join(ch for ch in phone if ch.isdigit())[-10:]
     if len(digits) == 10:
-        for existing in db.query(Customer).filter(Customer.phone.isnot(None)).all():
+        from app import phone_lookup
+        for existing in phone_lookup.candidates(db, digits):
             if "".join(ch for ch in existing.phone if ch.isdigit())[-10:] == digits:
                 return RedirectResponse(f"/customers/{existing.id}?existing=1", status_code=303)
 
