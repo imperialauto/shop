@@ -47,7 +47,11 @@ def _pending_user(request: Request, db: Session) -> User | None:
     if not pending or time.time() - pending.get("at", 0) > PENDING_SECONDS:
         request.session.pop("pending_mfa", None)
         return None
-    return db.get(User, pending.get("user"))
+    user = db.get(User, pending.get("user"))
+    if user is None or user.is_active is False:  # turned off while they were typing the code
+        request.session.pop("pending_mfa", None)
+        return None
+    return user
 
 
 @router.get("/login/verify", response_class=HTMLResponse)

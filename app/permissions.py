@@ -56,6 +56,19 @@ def role_gate(request: Request, db: Session = Depends(get_db)):
     if user.is_active is False:
         request.session.clear()
         raise _redirect("/login")
+    from app import staff_access
+    if staff_access.session_ended(request, db, user):
+        request.session.clear()
+        raise _redirect("/login")
+    # Like the owner's login controls, access removal keeps working in read-only mode.
+    if staff_access.is_idle(db, user):
+        staff_access.switch_off(db, user, None, f"Unused for more than {staff_access.idle_limit_days()} days")
+        db.commit()
+        request.session.clear()
+        raise _redirect("/login")
+    if staff_access.record_seen(db, user):
+        db.commit()
+    staff_access.sweep_now_and_then(db)
     if user.must_change_password and not _under(path, PUBLIC) and path not in PASSWORD_CHANGE_PATHS:
         raise _redirect("/settings?change=1")
     if (not _under(path, PUBLIC) and path not in SECOND_STEP_SETUP_PATHS and passkeys.two_step_required()

@@ -85,7 +85,10 @@ class Counter:
 
     @property
     def writes(self):
-        return [s for s in self.statements if re.match(r"\s*(INSERT|UPDATE|DELETE)\b", s, re.I)]
+        # The sign-in "last used" stamp (staff_access, at most once an hour per login) is allowed: it keeps a
+        # login that only runs the TV from being switched off as unused.
+        return [s for s in self.statements if re.match(r"\s*(INSERT|UPDATE|DELETE)\b", s, re.I)
+                and not re.match(r"\s*(INSERT INTO|UPDATE)\s+staff_access\b", s, re.I)]
 
 
 class PageSpeedTests(unittest.TestCase):

@@ -102,6 +102,10 @@ CONTROLS: tuple[Control, ...] = (
             "bool", True, risky_off=True, env="PASSKEY_FOR_MONEY"),
     Control("money_passkey_minutes", "Staff sign-in", "Ask for the passkey again after",
             "How long the money pages stay open after a passkey check.", "number", 15, 5, 240, "minutes"),
+    Control("staff_idle_days", "Staff sign-in", "Turn off unused staff logins after",
+            "A staff login nobody has used for this many days turns itself off: they're signed out everywhere and their "
+            "two-step login is cleared. Turn it back on in Settings. 0 means never. Your owner login never turns off.",
+            "number", 30, 0, 365, "days", recommended=30, env="STAFF_IDLE_DAYS"),
     Control("website_login_button", "Staff sign-in", "Staff login button on the website",
             "Shows a small Staff login link in the website header and footer so you and staff can sign in from the site.",
             "bool", True),

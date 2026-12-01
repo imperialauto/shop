@@ -43,6 +43,13 @@ def get_current_user(request: Request, db: Session) -> User:
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if getattr(user, "is_active", True) is False:
+        request.session.clear()
+        raise HTTPException(status_code=401, detail="This login is turned off.")
+    from app import staff_access
+    if staff_access.session_ended(request, db, user):
+        request.session.clear()
+        raise HTTPException(status_code=401, detail="Signed out. Sign in again.")
     if session_too_old(request):
         request.session.clear()
         raise HTTPException(status_code=401, detail="Signed out after the time set in Security & Privacy.")
