@@ -100,6 +100,25 @@ def wait_for(what, check, timeout=90):
     log(what, ok=False, timeout=timeout)
 
 
+def submit(page, selector):
+    """Tap a form button and wait until the next page is on screen. The dashboard loads pages in place
+    (no full reload), so waiting for the network to go quiet can return before the post has landed."""
+    mark = page.evaluate("""() => {
+        const mark = String(Math.random());
+        window.__submitMark = mark;
+        window.__submitDone = false;
+        const done = () => { window.__submitDone = true; };
+        document.addEventListener("htmx:afterSettle", done, { once: true });
+        document.addEventListener("htmx:responseError", done, { once: true });
+        document.addEventListener("htmx:sendError", done, { once: true });
+        return mark;
+    }""")
+    page.click(selector)
+    # Done when the in-place load settled, or a full page load replaced this document.
+    page.wait_for_function("mark => window.__submitDone === true || window.__submitMark !== mark", arg=mark, timeout=45000)
+    page.wait_for_load_state("networkidle")
+
+
 class Worker:
     """The real local_node/worker.py, run as its own OS process."""
 
@@ -137,8 +156,7 @@ def login(page, username):
     page.goto(BASE + "/login")
     page.fill("input[name='username']", username)
     page.fill("input[name='password']", PASSWORD)
-    page.click("button[type='submit']")
-    page.wait_for_load_state("networkidle")
+    submit(page, "button[type='submit']")
 
 
 def shot(page, device, name):
@@ -179,8 +197,7 @@ def run_device(browser, device, options, ro_a, ro_b, phone, conversation):
     page.goto(f"{BASE}/ro/{ro_a}")
     page.fill("#li-description", "Brake fluid flush")
     page.fill("input[name='unit_price']", "99")
-    page.click("text=+ Add Line Item")
-    page.wait_for_load_state("networkidle")
+    submit(page, "text=+ Add Line Item")
     hold_msg = {"conversationId": conversation, "messageId": f"QA-HOLD-{device}", "phone": phone,
                 "body": "Please hold off on the brakes until Friday", "knownCustomer": True}
     reply = page.request.post(BASE + "/internal/dispatch/intake", data=json.dumps(hold_msg),
@@ -234,19 +251,16 @@ def run_device(browser, device, options, ro_a, ro_b, phone, conversation):
     log("exactly one actionable advisor item", ok=open_tasks == 1 and all_tasks == 1, device=device, open=open_tasks)
 
     # 7. Same screen: revise, enter ALLDATA labor and parts, apply
-    page.click("text=Revise draft")
-    page.wait_for_load_state("networkidle")
+    submit(page, "text=Revise draft")
     page.fill("input[name='vehicle_config']", "5.7L RWD, standard brake package")
     page.fill("input[name='guide_hours']", "1.6")
     page.check("input[name='verified']")
     page.fill("input[name='part_price_0']", "89.99")
     page.fill("input[name='part_availability_0']", "In stock")
     page.fill("input[name='shop_manager_ref']", f"SM-QA-{device}")
-    page.click("text=Save labor and price it")
-    page.wait_for_load_state("networkidle")
+    submit(page, "text=Save labor and price it")
     shot(page, device, "4-ready")
-    page.click("text=Apply to RO")
-    page.wait_for_load_state("networkidle")
+    submit(page, "text=Apply to RO")
     shot(page, device, "5-applied")
     row = request_row(request_id)
     lines = sql("SELECT item_type, quantity, unit_price, approval, description FROM line_items WHERE repair_order_id = :r "
@@ -276,10 +290,8 @@ def run_device(browser, device, options, ro_a, ro_b, phone, conversation):
     page.fill("input[name='operation']", "Clutch assembly, replace")
     page.fill("input[name='guide_hours']", "5.2")
     page.check("input[name='verified']")
-    page.click("text=Save labor and price it")
-    page.wait_for_load_state("networkidle")
-    page.click("text=Apply to RO")
-    page.wait_for_load_state("networkidle")
+    submit(page, "text=Save labor and price it")
+    submit(page, "text=Apply to RO")
     log("labor entered by hand and applied while offline", ok=request_row(offline_id)["status"] == "applied", device=device)
     context.close()
 
