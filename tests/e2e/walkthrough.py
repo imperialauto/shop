@@ -587,6 +587,63 @@ def flows(page, device):
         assert "Every job needs a 50% deposit before parts are ordered." in visitor.inner_text("body"), "deposit line missing"
         visitor.context.close()
 
+    def site_contact_map():
+        # The Contact page shows the shop on a Google map; only that page may load one.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/contact")
+        assert response and response.status == 200, "contact page did not open"
+        policy = response.headers.get("content-security-policy", "")
+        assert "frame-src https://www.google.com" in policy, "map blocked by the page's security header"
+        shop_map = visitor.locator("iframe#shop-map")
+        assert shop_map.is_visible(), "no map on the contact page"
+        src = shop_map.get_attribute("src") or ""
+        assert src.startswith("https://www.google.com/maps?q=") and "output=embed" in src, src
+        assert "Glen" in src or "Glendale" in src, "map does not point at the shop: " + src
+        box = shop_map.bounding_box()
+        width = visitor.viewport_size["width"]
+        assert box and box["width"] > 200 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, "map does not fit the screen"
+        home = visitor.request.get(BASE + "/site/")
+        assert "frame-src" not in home.headers.get("content-security-policy", ""), "other pages may load frames"
+        visitor.context.close()
+
+    def site_referral_question():
+        # One question: "How did you find us?". The friend's name only shows after "Friend or family",
+        # and both answers land on the repair order.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=diagnostic")
+        visitor.locator("label.choice", has=visitor.locator("input[name=slot_id]")).first.click()
+        body = visitor.inner_text("#booking-next-step")
+        assert body.count("How did you find us?") == 1, "the question shows more than once"
+        assert "Referred by a friend?" not in body, "old separate referral question still there"
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows before Friend or family is picked"
+        visitor.select_option("#found_us", "Google search")
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows for Google search"
+        visitor.select_option("#found_us", "Friend or family")
+        assert visitor.locator("#referred_by").is_visible(), "friend name box did not open"
+        visitor.fill("[name=referred_by]", "Pat Walkthrough")
+        visitor.fill("[name=year]", "2015")
+        visitor.fill("[name=make]", "Honda")
+        visitor.fill("[name=model]", "Civic")
+        visitor.fill("[name=first_name]", "Referral" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550129" if device == "phone" else "6025550130")
+        visitor.click("form[action='/site/book'] button[type=submit]")
+        visitor.wait_for_url("**/site/book/received")
+        visitor.context.close()
+        booked = page.request.get(BASE + "/appointments/").json()
+        orders = sorted({a["repair_order_id"] for a in booked if a.get("repair_order_id")})
+        found = False
+        for ro_id in reversed(orders[-6:]):
+            page.goto(BASE + f"/ro/{ro_id}")
+            text = page.inner_text("body")
+            if "Referral" + device in text:
+                assert "Found us: Friend or family." in text, "found-us answer not on the repair order"
+                assert "Referred by: Pat Walkthrough." in text, "friend's name not on the repair order"
+                found = True
+                break
+        assert found, "booking with a referral not found on a repair order"
+
     def site_taken_time():
         one = page.context.browser.new_context(**page_options).new_page()
         one.goto(BASE + "/site/book?service=pre-purchase")
@@ -700,7 +757,7 @@ def flows(page, device):
         page.goto(BASE + "/customers/")
         assert "Pat Sample" in page.inner_text("body"), "Imperial lost its own customers"
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),

@@ -128,7 +128,6 @@
           {% endif %}
           {% set require_make = true %}
           {% include "site/_person_vehicle.html" %}
-          {% if referral_box %}{% include "site/_referral_code.html" %}{% endif %}
           <fieldset>
             <legend>How did you find us?</legend>
             <label for="found_us">Optional</label>
@@ -136,10 +135,29 @@
               <option value="">Choose one</option>
               {% for option in found_us_options %}<option value="{{ option }}" {% if values.found_us == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
             </select>
-            <label for="referred_by">Who referred you? <span class="hint">Optional. Their name or phone number.</span></label>
-            <input id="referred_by" name="referred_by" type="text" maxlength="80" autocomplete="off" value="{{ values.referred_by or '' }}">
+            <div id="friend-referral" class="friend-referral">
+              <label for="referred_by">Who referred you? <span class="hint">Optional. Their name or phone number.</span></label>
+              <input id="referred_by" name="referred_by" type="text" maxlength="80" autocomplete="off" value="{{ values.referred_by or '' }}">
+              {% if referral_box %}
+              <label for="referral_code">Referral code <span class="hint">Optional. From a friend's Imperial Auto Care receipt.</span></label>
+              <input id="referral_code" name="referral_code" type="text" maxlength="16" autocomplete="off" value="{{ values.referral_code or '' }}">
+              {% endif %}
+            </div>
             {% if utm_source %}<input type="hidden" name="utm_source" value="{{ utm_source }}">{% endif %}
           </fieldset>
+          <script>
+          (function () {
+            // One question: the friend's name and code only show once "Friend or family" is picked.
+            // Without JavaScript, or if either box already has an answer, they stay open.
+            const pick = document.getElementById('found_us');
+            const friend = document.getElementById('friend-referral');
+            if (!pick || !friend) return;
+            function filled() { return Array.from(friend.querySelectorAll('input')).some(function (el) { return el.value.trim(); }); }
+            function sync() { friend.hidden = !(pick.value === 'Friend or family' || filled()); }
+            pick.addEventListener('change', sync);
+            sync();
+          })();
+          </script>
           <fieldset>
             <legend>Anything we should know?</legend>
             <label for="notes">Notes <span class="hint">Optional. Symptoms, warning lights or questions.</span></label>
@@ -162,6 +180,7 @@
   #booking-time-summary[hidden],
   #booking-next-step[hidden] { display: none !important; }
   #booking-show-later-dates[hidden] { display: none !important; }
+  #friend-referral[hidden] { display: none !important; }
   #booking-next-heading { margin: 14px 0 0; scroll-margin-top: 120px; }
   #booking-next-heading:focus { outline: none; }
   #booking-time-summary { padding: 14px 16px; background: var(--surface-2); border: 1px solid var(--gold-dark); border-radius: 10px; }

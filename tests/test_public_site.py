@@ -289,6 +289,37 @@ class PublicPages(unittest.TestCase):
             self.assertEqual(order.customer.phone, "(602) 555-0142")
             self.assertGreaterEqual(len(order.public_token), 32)
 
+    def test_contact_page_shows_the_shop_map_and_only_it_may_load_google_maps(self):
+        from app import security_controls
+        current = dict(security_controls.values(), content_security_policy=True)
+        with patch.object(security_controls, "values", lambda: current):
+            contact = self.client.get("/site/contact")
+            self.assertEqual(contact.status_code, 200)
+            self.assertIn('id="shop-map"', contact.text)
+            self.assertIn("https://www.google.com/maps?q=", contact.text)
+            self.assertIn("output=embed", contact.text)
+            self.assertIn("frame-src https://www.google.com", contact.headers["content-security-policy"])
+            self.assertIn("frame-ancestors 'none'", contact.headers["content-security-policy"])  # nobody can frame our page
+            for other in ("/site/", "/site/book", "/site/pricing", "/login"):
+                policy = self.client.get(other).headers.get("content-security-policy", "")
+                self.assertNotIn("frame-src", policy, other)
+
+    def test_booking_asks_how_they_found_us_once(self):
+        # The booking fields only render once a time is open, so check the template itself; the
+        # phone and desktop walkthrough checks the live behaviour.
+        from pathlib import Path
+        page = (Path(__file__).resolve().parents[1] / "app/templates/site/book.html").read_text()
+        self.assertEqual(page.count("How did you find us?"), 1)
+        self.assertNotIn("_referral_code.html", page)
+        found = page.index('id="found_us"')
+        friend = page.index('id="friend-referral"')
+        self.assertLess(found, friend)
+        # The friend's name and referral code sit inside the same question, under the choice.
+        self.assertLess(friend, page.index('id="referred_by"'))
+        self.assertLess(friend, page.index('id="referral_code"'))
+        self.assertIn("'Friend or family'", page)
+        self.assertIn("Friend or family", public_site.FOUND_US_OPTIONS)
+
     def test_referral_code_on_the_estimate_form(self):
         from app import referrals
         from app.referral_model import Referral, ReferralCode
