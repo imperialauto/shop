@@ -684,12 +684,14 @@ def flows(page, device):
         form.get_by_label("Username").fill(name)
         form.get_by_label("Temporary password").fill("temporary-pass-only")
         form.get_by_role("button", name="Add shop").click()
-        assert "Shop added" in page.inner_text("body"), page.inner_text("body")[:300]
+        # Pages load in place now, so wait for the result rather than reading the page straight after the tap.
+        expect(page.locator("body")).to_contain_text("Shop added", timeout=15000)
+        expect(page.locator("body")).to_contain_text("Walkthrough Mobile " + device)
         other = sign_in(name, "temporary-pass-only")
         other.fill("[name=current_password]", "temporary-pass-only")
         other.fill("[name=new_password]", "second-shop-password")
         other.click("form[action='/settings/change-password'] button[type=submit]")
-        assert "Password updated" in other.inner_text("body")
+        expect(other.locator("body")).to_contain_text("Password updated", timeout=15000)
         other.goto(BASE + "/customers/")
         assert "Pat Sample" not in other.inner_text("body") and "Testcase" not in other.inner_text("body"), "second shop sees Imperial customers"
         assert other.goto(BASE + "/ro/1").status == 404, "second shop opened Imperial's job"
