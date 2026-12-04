@@ -18,6 +18,8 @@ from app.routes import owner_questions_page
 from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import instant_quote as instant_quote_routes
+from app.routes import instant_quote_page
 from app.routes import uhaul as uhaul_routes
 from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
@@ -78,6 +80,7 @@ app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(instant_quote_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
@@ -102,6 +105,7 @@ app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
 app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(shop_board.router, tags=["shop_board"])
+app.include_router(instant_quote_routes.router, tags=["public_site"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
