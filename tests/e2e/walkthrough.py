@@ -807,6 +807,35 @@ def flows(page, device):
         assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
     step("email: new email form fits", device, email_compose_fields)
 
+    def uhaul_email_intake():
+        # Dec 4: a U-Haul email in the dashboard inbox lands on the U-Haul page by itself, and older ones come in
+        # with one tap. Made-up mailbox; nothing is sent or done at U-Haul.
+        page.goto(BASE + "/uhaul")
+        live = page.get_by_role("link", name=re.compile("Jordan Sample"))
+        assert live.count() >= 1, "the new U-Haul email is not on the U-Haul page"
+        button = page.get_by_role("button", name="Bring in U-Haul emails")
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        assert box["x"] + box["width"] <= page.viewport_size["width"], "Bring in U-Haul emails is off the screen"
+        assert box["height"] >= 40, "Bring in U-Haul emails is too small to tap"
+        button.click()
+        page.wait_for_selector("text=Checked 4 U-Haul emails from the last 30 days")
+        body = page.inner_text("body")
+        # the phone runs first and adds the two older requests; the computer finds them already there
+        assert ("2 new requests added, 1 already here." in body) or ("0 new requests added, 3 already here." in body), body[:600]
+        assert "Casey Example" in body and "478-00555CC" in body, "older U-Haul emails did not come in"
+        assert "Please upload COI" not in body, "a non-request email was filed"
+        measure(page, "uhaul-after-import", device, 200, [])
+        page.get_by_role("link", name=re.compile("Jordan Sample")).first.click()
+        page.wait_for_load_state("networkidle")
+        email = page.get_by_role("link", name="Open the email")
+        assert email.count() == 1, "the owner has no link to the email"
+        measure(page, "uhaul-emailed-request", device, 200, [])
+        email.click()
+        page.wait_for_url("**/mail/t/*")
+        assert "Jordan Sample" in page.inner_text("body"), "the email did not open"
+    step("U-Haul: emails land on the U-Haul page", device, uhaul_email_intake)
+
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
                   "desktop": {"viewport": {"width": 1440, "height": 900}}}

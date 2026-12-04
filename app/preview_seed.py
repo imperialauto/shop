@@ -156,34 +156,42 @@ def seed_uhaul_mail() -> int:
     """Preview only, with the inbox and U-Haul switched on and no mailbox yet: a made-up mailbox holding U-Haul
     emails. Two came in "before" (for the Bring in U-Haul emails button) and one arrives as new mail, so it lands
     on the U-Haul page by itself. The mailbox has no Gmail sign-in, so nothing is ever sent."""
-    from app import mail_sync, uhaul
+    from app import uhaul
     from app.mail_model import MailAccount
     if not preview_mode() or not uhaul.enabled() or os.getenv("MAIL_INBOX_ENABLED", "").strip().lower() != "true":
         return 0
-    now = datetime.now(PHOENIX)
     with SessionLocal() as db:
         if db.query(MailAccount).count() or not uhaul.ready(db):
             return 0
-        acct = MailAccount(address=PREVIEW_MAILBOX, status="connected", history_id="preview")
-        db.add(acct)
-        db.flush()
-        older = [
-            ("pv-rpo", "Repair Dispatch <721_rdm@uhaul.com>", "U-Haul Down Equipment RPO 478-00555CC",
-             "RPO: 478-00555CC\nEstimated amount: $ 225\n\nNotes:\n\nMade-up preview: liftgate won't close\n\n"
-             "Equipment Info\nEquipment #: 5108 DC 1111X\nYear/Make/Model: 2019 / Ford / E350\n", now - timedelta(days=3)),
-            ("pv-old-roadside", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Casey Example needs roadside assistance!",
-             "Can you help? Made-up preview offer from two days ago, no link.", now - timedelta(days=2)),
-            ("pv-coi", "Vendor Portal <vendors@uhaul.com>", "Please upload COI to Vendor Portal",
-             "Made-up preview: your certificate has expired.", now - timedelta(days=1)),
-        ]
-        for mid, sender, subject, text, when in older:
-            mail_sync.store_message(db, acct, _raw_mail(mid, sender, subject, text, when), alert=False)
-        mail_sync.store_message(db, acct, _raw_mail(
-            "pv-live", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Jordan Sample needs roadside assistance!",
-            "Can you help? Made-up preview offer that just came in, no link.", now - timedelta(minutes=2),
-            labels=("INBOX", "UNREAD")), alert=True)
+        fill_uhaul_mailbox(db)
         db.commit()
     return 4
+
+
+def fill_uhaul_mailbox(db) -> None:
+    """Adds the made-up U-Haul mailbox to db (the caller commits). Shared by the preview and the phone and
+    computer walkthrough."""
+    from app import mail_sync
+    from app.mail_model import MailAccount
+    now = datetime.now(PHOENIX)
+    acct = MailAccount(address=PREVIEW_MAILBOX, status="connected", history_id="preview")
+    db.add(acct)
+    db.flush()
+    older = [
+        ("pv-rpo", "Repair Dispatch <721_rdm@uhaul.com>", "U-Haul Down Equipment RPO 478-00555CC",
+         "RPO: 478-00555CC\nEstimated amount: $ 225\n\nNotes:\n\nMade-up preview: liftgate won't close\n\n"
+         "Equipment Info\nEquipment #: 5108 DC 1111X\nYear/Make/Model: 2019 / Ford / E350\n", now - timedelta(days=3)),
+        ("pv-old-roadside", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Casey Example needs roadside assistance!",
+         "Can you help? Made-up preview offer from two days ago, no link.", now - timedelta(days=2)),
+        ("pv-coi", "Vendor Portal <vendors@uhaul.com>", "Please upload COI to Vendor Portal",
+         "Made-up preview: your certificate has expired.", now - timedelta(days=1)),
+    ]
+    for mid, sender, subject, text, when in older:
+        mail_sync.store_message(db, acct, _raw_mail(mid, sender, subject, text, when), alert=False)
+    mail_sync.store_message(db, acct, _raw_mail(
+        "pv-live", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Jordan Sample needs roadside assistance!",
+        "Can you help? Made-up preview offer that just came in, no link.", now - timedelta(minutes=2),
+        labels=("INBOX", "UNREAD")), alert=True)
 
 
 def seed_mobile() -> int:
