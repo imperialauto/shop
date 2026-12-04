@@ -100,6 +100,14 @@ def find_conflict(db: Session, candidate: AppointmentWindow, exclude_id: int | N
     return next((item for item in query.all() if overlaps(candidate, as_window(item))), None)
 
 
+def job_visit_at(db: Session, repair_order_id: int, candidate: AppointmentWindow):
+    """The job's own active visit that overlaps the candidate's time (any bay or tech), or None."""
+    visits = db.query(Appointment).filter(Appointment.repair_order_id == repair_order_id,
+                                          Appointment.status.in_(ACTIVE_STATUSES)).all()
+    return next((a for a in visits if _utc(a.starts_at) < candidate.ends_at and candidate.starts_at < _utc(a.ends_at)),
+                None)
+
+
 class AppointmentInput(BaseModel):
     repair_order_id: int = Field(gt=0)
     resource_id: str = Field(min_length=1, max_length=80)
@@ -188,6 +196,19 @@ def create_appointment(db: Session, payload: AppointmentInput, before_commit=Non
         if db.bind.dialect.name != "postgresql":
             raise HTTPException(503, "Concurrent booking requires PostgreSQL.")
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource_key(payload.resource_id)})
+        # One job, one visit at a time. Later visits for a multi-day job are fine (the calendar says
+        # "Picking a time adds another visit"), but not a second one over the same time.
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:job))"), {"job": f"job:{payload.repair_order_id}"})
+        same_job = job_visit_at(db, payload.repair_order_id, candidate)
+        if same_job is not None:
+            if (resource_key(same_job.resource_id) == resource_key(candidate.resource_id) and _utc(same_job.starts_at) == candidate.starts_at
+                    and _utc(same_job.ends_at) == candidate.ends_at):
+                # The same booking sent twice (a double tap or a retry): the visit already made stands.
+                db.rollback()
+                return {"id": same_job.id, "status": same_job.status, "repair_order_id": same_job.repair_order_id,
+                        "already_booked": True}
+            raise HTTPException(409, f"Job #{payload.repair_order_id} already has a visit at that time. "
+                                     "Cancel or finish that one first, or pick a time that doesn't overlap it.")
         conflicting = find_conflict(db, candidate)
         if conflicting:
             raise HTTPException(409, "Resource is already booked for this time.")

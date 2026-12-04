@@ -514,6 +514,13 @@ def add_lines(ro_id: int, lines: list[LineIn], db: Session = Depends(get_db),
     return job_json(ro)
 
 
+def _stop_clock(db: Session, ro: RepairOrder, key: AgentKey) -> None:
+    """A job the assistant finished or closed stops its running work clock, as on the job page."""
+    from app import shop_board  # late import, as below: the board module is large
+
+    shop_board.stop_clock_when_finished(db, ro, f"assistant:{key.key_prefix}")
+
+
 def _next_step(db: Session, ro: RepairOrder) -> dict | None:
     step = next_action.for_job(db, ro, "owner")
     return {"who": step["who"], "title": step["title"], "detail": step.get("detail")} if step else None
@@ -547,6 +554,7 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
             website_alerts.close_for_job(db, ro, f"assistant:{key.key_prefix}", f"job moved to {target}")
         summary = f"{before} -> {target}" + (f"; {payload.note}" if payload.note else "")
         agent_keys.record(db, key, "job.status", "repair_order", ro.id, summary)
+        _stop_clock(db, ro, key)
         db.commit()
         db.refresh(ro)
     data = job_json(ro)
@@ -656,6 +664,7 @@ def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
         raise HTTPException(exc.status, exc.message) from None
     agent_keys.record(db, key, "job.close_out", "repair_order", ro.id,
                       f"{result['previous']} -> {result['status']}; approved {result['approved']}, not agreed {result['declined']}"[:500])
+    _stop_clock(db, ro, key)
     db.commit()
     db.refresh(ro)
     data = job_json(ro)
