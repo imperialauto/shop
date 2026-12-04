@@ -19,7 +19,7 @@ from app.models import Customer, LineItem, RepairOrder, User, Vehicle
 from app.routes import dispatch
 
 PASSWORD = "fixture-password-1"
-UNDER_WAY = ("approval_received", "in_progress", "waiting_parts", "complete")
+UNDER_WAY = ("in_progress", "waiting_parts", "complete")
 
 
 def thread(path, phone):
@@ -121,7 +121,7 @@ class AskForApprovalStageTests(unittest.TestCase):
 
     def test_new_estimate_still_moves_to_waiting_approval(self):
         for who in ("owner", "office"):
-            for status in ("intake", "diagnosing"):
+            for status in ("intake", "diagnosing", "approval_received"):
                 with self.subTest(who=who, status=status):
                     ro_id = self.job(status, approved=False)
                     state, pending, _ = self.ask(who, ro_id)
