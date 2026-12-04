@@ -1,4 +1,6 @@
 fastapi==0.162.7
+# opentelemetry-api 1.46.0 broke every request under fastapi 0.162 (get_logger signature); 1.46.1 fixed it (Dec 4)
+opentelemetry-api!=1.46.0
 uvicorn[standard]==0.54.0
 sqlalchemy==2.0.30
 jinja2==3.1.6
