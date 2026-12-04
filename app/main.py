@@ -11,6 +11,8 @@ from app.database import get_db, init_db
 from app.models import User
 from app.auth import hash_password, verify_password, login_user, logout_user, get_current_user, after_login, REMEMBER_DAYS, wants_remember
 from app.routes import customers, vehicles, repair_orders, invoices, ai_assist, webhooks, estimate_gen, sign, internal_messaging, alert_center, appointments, my_day, business_settings_page, dispatch, imperial_tasks, dev_work, live, finance, owner_estimates, owner_setup, public_site, staff, messages_page, notifications_page
+from app import passkeys
+from app.routes import passkeys as passkey_routes
 from app.routes import account_security, local_node, security_center, ro_evidence, agent_api, shop_board
 from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
@@ -91,6 +93,7 @@ app.include_router(finance.router, prefix="/finance", tags=["finance"])
 app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
+app.include_router(passkey_routes.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
 app.include_router(business_settings_page.router, tags=["settings"])
 app.include_router(appointment_feed.public_router, tags=["calendar_feed"])
@@ -182,6 +185,8 @@ def read_only_exempt(request: Request) -> bool:
     """
     if request.url.path in ACCOUNT_WRITES or request.url.path == "/dispatch/sending":
         return True  # the stop switch must work even while read-only
+    if request.method == "POST" and request.url.path.startswith(("/login/passkey", "/settings/passkeys/")):
+        return True  # passkeys protect your own login and never touch shop records
     if request.url.path == "/site/status":
         return True  # looks up a status link and writes nothing
     if request.url.path in ("/settings/business", "/settings/canned-jobs", "/alerts", "/settings/security-privacy"):
@@ -462,7 +467,7 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
-    if account_security.confirmed_mfa(db, user.id):
+    if passkeys.has_second_step(db, user.id):
         wanted = request.session.get("next")
         request.session.clear()
         request.session["pending_mfa"] = {"user": user.id, "at": time.time(), "remember": wants_remember(remember)}
@@ -470,6 +475,8 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
             request.session["next"] = wanted  # still go there after the code
         return RedirectResponse("/login/verify", status_code=303)
     login_user(request, user, remember=wants_remember(remember))
+    if passkeys.two_step_required():  # no authenticator or passkey yet: set one up before anything else
+        return RedirectResponse("/settings/security?setup=1", status_code=302)
     return RedirectResponse(after_login(request, "/my-day" if user.role == "tech" else "/dashboard"), status_code=302)
 
 

@@ -52,9 +52,16 @@ def _pending_user(request: Request, db: Session) -> User | None:
 
 @router.get("/login/verify", response_class=HTMLResponse)
 def verify_page(request: Request, db: Session = Depends(get_db)):
-    if _pending_user(request, db) is None:
+    user = _pending_user(request, db)
+    if user is None:
         return RedirectResponse(signed_in_home(request, db) or "/login", status_code=303)
-    return templates.TemplateResponse("login_verify.html", {"request": request})
+    return templates.TemplateResponse("login_verify.html", _verify_context(request, db, user))
+
+
+def _verify_context(request: Request, db: Session, user: User, **extra) -> dict:
+    from app import passkeys
+    return {"request": request, "has_code": confirmed_mfa(db, user.id) is not None,
+            "has_passkey": passkeys.has_passkey(db, user.id), **extra}
 
 
 @router.post("/login/verify")
@@ -63,7 +70,7 @@ def verify_submit(request: Request, code: str = Form(...), db: Session = Depends
     if user is None:
         return RedirectResponse(signed_in_home(request, db) or "/login", status_code=303)
     keys = (f"mfa:{user.id}", client_key(request))
-    wrong = {"request": request, "error": "That code didn't work. Check your authenticator and try again."}
+    wrong = _verify_context(request, db, user, error="That code didn't work. Check your authenticator and try again.")
     if limiter.locked(*keys):
         wrong["error"] = "Too many tries. Wait a few minutes, then try again."
         return templates.TemplateResponse("login_verify.html", wrong, status_code=429)
@@ -82,9 +89,19 @@ def verify_submit(request: Request, code: str = Form(...), db: Session = Depends
     return RedirectResponse(after_login(request, "/my-day" if user.role == "tech" else "/dashboard"), status_code=303)
 
 
+PAGE_NOTES = {"added": "Passkey added.", "removed": "Passkey removed."}
+PAGE_ERRORS = {"last": "That's your only second step. Add another passkey or an authenticator app before removing it."}
+
+
 def _page(request: Request, user: User, db: Session, **extra):
+    from app import passkeys
     mfa = db.get(UserMfa, user.id)
-    context = {"request": request, "user": user, "mfa": mfa, "enrolled": bool(mfa and mfa.confirmed_at), **extra}
+    query = request.query_params
+    context = {"request": request, "user": user, "mfa": mfa, "enrolled": bool(mfa and mfa.confirmed_at),
+               "passkeys": passkeys.user_passkeys(db, user.id), "required": passkeys.two_step_required(),
+               "setup_needed": passkeys.two_step_required() and not passkeys.has_second_step(db, user.id),
+               "note": next((text for key, text in PAGE_NOTES.items() if query.get(key)), None),
+               "error": PAGE_ERRORS.get(query.get("error", "")), **extra}
     if mfa and not mfa.confirmed_at:
         secret = decrypt_secret(mfa.secret_encrypted)
         context.update(secret=secret, link=setup_link(secret, user.username))
@@ -138,6 +155,9 @@ def security_disable(request: Request, password: str = Form(...), code: str = Fo
     counter = check_code(decrypt_secret(mfa.secret_encrypted) or "", code, mfa.last_counter)
     if counter is None or not verify_password(password, user.password_hash):
         return _page(request, user, db, error="Password or code was wrong. Two-step login stays on.")
+    from app import passkeys
+    if passkeys.two_step_required() and not passkeys.has_passkey(db, user.id):
+        return _page(request, user, db, error="Two-step login is required. Add a passkey first, then you can turn off the app codes.")
     db.delete(mfa)
     db.commit()
     log.info("mfa_disabled user=%s", user.id)

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Confirm it's you — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="max-w-md">
+  <h1 class="text-2xl font-bold text-yellow-400 mb-1">Confirm it's you</h1>
+  {% if has_passkey %}
+  <p class="text-stone-400 text-sm mb-6">The money pages need your passkey. Use Face ID, Touch ID or your security key.</p>
+  <div class="card space-y-3">
+    <button class="btn-primary" type="button" data-passkey="confirm" data-next="{{ next }}" id="passkey-confirm">Use passkey</button>
+    <p id="passkey-status" class="text-stone-400 text-sm" role="status"></p>
+  </div>
+  <script src="/static/passkeys.js" defer></script>
+  {% else %}
+  <p class="text-stone-400 text-sm mb-6">The money pages need a passkey, and this login doesn't have one yet.</p>
+  <a class="btn-primary" href="/settings/security#passkeys" id="add-passkey-first">Add a passkey</a>
+  {% endif %}
+</div>
+{% endblock %}

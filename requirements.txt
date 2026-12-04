@@ -14,3 +14,4 @@ google-api-python-client==2.136.0
 google-auth==2.30.0
 apscheduler==3.10.4
 cryptography==50.0.2
+webauthn==3.0.1

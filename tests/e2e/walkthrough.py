@@ -28,7 +28,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
          ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
          ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
-         ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
+         ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"), ("passkey-confirm", "/settings/passkeys/confirm"),
          ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
          ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
          ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]

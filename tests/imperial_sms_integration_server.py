@@ -13,6 +13,9 @@ db_file = Path(workspace.name) / "qa.sqlite"
 os.environ["DATABASE_URL"] = f"sqlite:///{db_file}"
 os.environ["SECRET_KEY"] = "synthetic-sms-session-key-never-use-in-production"
 os.environ["APP_READ_ONLY"] = "false"
+# Password-only fixture; passkey sign-in is covered by tests/test_passkeys.py.
+os.environ.setdefault("REQUIRE_TWO_STEP", "false")
+os.environ.setdefault("PASSKEY_FOR_MONEY", "false")
 os.environ["IMPERIAL_TASKS_ENABLED"] = "true"
 os.environ["INTERNAL_API_KEY"] = "local-integration-fixture-key"
 os.environ["OWNER_TEXTS_ENABLED"] = "false"
