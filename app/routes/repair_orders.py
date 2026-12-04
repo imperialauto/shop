@@ -257,6 +257,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
+        "earlier_inspection": _inspection_followup().for_job(db, ro),
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
@@ -277,6 +278,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "job_timer": _job_timer().for_job(db, ro, user),
         "recommended": _recommended().for_job(db, ro) if ro.status not in ("delivered", "cancelled") else [],
     })
+
+
+def _inspection_followup():
+    from app import inspection_followup
+
+    return inspection_followup
 
 
 def _recommended():

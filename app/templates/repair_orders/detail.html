@@ -524,6 +524,8 @@
   {% include "repair_orders/_canned.html" %}
 </div>
 
+{% include "repair_orders/_earlier_inspection.html" %}
+
 <div class="card mb-4" id="inspection">
   <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Inspection · customer sees this</h3>
   {% if request.query_params.get('inspection') %}<p class="text-sm text-green-400 mb-2">Inspection saved with {{ request.query_params.get('inspection') }} item{{ 's' if request.query_params.get('inspection') != '1' }}. It shows on their link. Nothing was texted.</p>{% endif %}

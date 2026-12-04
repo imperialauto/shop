@@ -8,6 +8,7 @@
       <span class="appt-who">{{ r.customer }}</span>
       <span class="appt-car">{{ r.vehicle }}</span>
       <span class="appt-what">{{ r.what }}</span>
+      {% if r.earlier_items %}<span class="appt-what" style="color:#f59e0b">{{ r.earlier_items }} item{{ 's' if r.earlier_items != 1 }} from an earlier visit to re-check</span>{% endif %}
     </span>
     <span class="pill pill-{{ r.status }}">{{ r.status_text }}</span>
   </summary>
