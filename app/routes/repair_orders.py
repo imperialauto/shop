@@ -373,6 +373,8 @@ def update_status(
                              detail=f"job {ro.id} {ro.status} -> waiting_parts with no deposit on file (owner override)"[:255]))
     prev_status = ro.status
     ro.status = status
+    if status == "cancelled" and prev_status != "cancelled":
+        job_closeout.not_going_ahead(db, ro, user.username)
     if status != "intake":
         website_alerts.close_for_job(db, ro, user.username, f"job moved to {status}")
     _stop_clock(db, ro, user.username)  # finished or closed: the work clock stops with it
@@ -423,7 +425,9 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
     for li in fresh:
         li.approval = "pending"
     if fresh:
-        ro.status = "waiting_approval"
+        # Work already under way keeps its column; only a job still before approval moves.
+        if ro.status in line_changes.REASK_FROM:
+            ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, user.username, "approval requested")
     db.commit()
     link = "none"

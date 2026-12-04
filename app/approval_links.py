@@ -251,7 +251,9 @@ def send_now(db: Session, ro: RepairOrder, actor: str, actor_user_id: int, offer
             ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, actor, "estimate changes texted")
     elif fresh:
-        ro.status = "waiting_approval"
+        # Asking about added lines never moves work already under way back to the approval column.
+        if ro.status in line_changes.REASK_FROM:
+            ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, actor, "approval link texted")
     if not any(li.approval == "pending" for li in ro.line_items):
         db.commit()

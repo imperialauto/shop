@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app import line_changes, agent_keys, estimate_pdf, next_action, ro_status_policy, website_alerts
+from app import line_changes, agent_keys, estimate_pdf, job_closeout, next_action, ro_status_policy, website_alerts
 from app.agent_keys import AgentKey
 from app.appointment_model import Appointment
 from app.database import get_db
@@ -550,6 +550,8 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
     before = ro.status
     if target != before:
         ro.status = target
+        if target == "cancelled":
+            job_closeout.not_going_ahead(db, ro, f"assistant:{key.key_prefix}")
         if target != "intake":
             website_alerts.close_for_job(db, ro, f"assistant:{key.key_prefix}", f"job moved to {target}")
         summary = f"{before} -> {target}" + (f"; {payload.note}" if payload.note else "")
