@@ -31,9 +31,15 @@
   <h2 class="font-bold mb-2">Messaging activity</h2>
   <p class="text-sm text-stone-400 mb-3">A sent result means Quo accepted the request; it does not confirm delivery to a customer's phone.</p>
   {% for h in history %}
-  <div class="py-2 border-b border-stone-800 text-sm">
-    <div><strong>To {{ h.recipient|lower }} · {{ h.what }}</strong>{% if h.item %} #{{ h.item }}{% endif %} · <span class="{{ 'text-red-400' if h.failed else 'text-stone-400' }}">{{ h.status }}</span></div>
+  <div class="py-2 border-b border-stone-800 text-sm" id="send-{{ h.id }}">
+    <div><strong>To {{ h.recipient|lower }} · {{ h.what }}</strong>{% if h.item %} #{{ h.item }}{% endif %} · <span class="{{ 'text-red-400' if h.failed else 'text-stone-400' }}">{{ h.status }}</span>{% if h.handled %} · <span class="text-stone-400">Handled</span>{% endif %}</div>
     <div class="text-stone-400">{{ h.when.strftime('%a %b %-d, %-I:%M %p') }}{% if h.about %} · {{ h.about }}{% endif %}</div>
+    {% if h.can_handle and not h.handled %}
+    <form method="post" action="/alerts/handled/{{ h.id }}" style="margin-top:6px;">
+      <button class="btn-secondary" style="min-height:40px;" aria-label="Mark handled: {{ h.what }}{% if h.about %}, {{ h.about }}{% endif %}">Mark handled</button>
+      <span class="text-stone-400" style="font-size:12px;">Takes it off Questions for you. Sends nothing.</span>
+    </form>
+    {% endif %}
   </div>
   {% else %}<p class="text-sm text-stone-400">No outbound messages recorded yet.</p>{% endfor %}
 </div>

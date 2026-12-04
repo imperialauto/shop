@@ -5,18 +5,53 @@
 <div class="page-header">
   <h1 class="page-title">Questions for you</h1>
 </div>
-<div class="page-body" style="max-width:720px; display:grid; gap:14px;">
+<div class="page-body" style="max-width:760px; display:grid; gap:14px;">
   <p style="margin:0; color:var(--imp-muted); font-size:13px;">
-    Everything Claude is waiting on you to answer, oldest first. Tap an answer or type your own; it goes straight back to Claude and the task moves.
-    Answering here doesn't send anything to a customer.
+    Everything waiting on you, in one place: Claude's questions, ideas, changes, wording to review and texts that didn't go out.
+    Tap an answer and it goes straight back. Nothing here texts a customer.
   </p>
 
   {% if saved %}<p class="card-sm" style="margin:0;" role="status">Got it. Claude picks your answer up from here.</p>{% endif %}
+  {% if done %}<p class="card-sm" style="margin:0;" role="status">{{ done }}</p>{% endif %}
 
-  <section class="card-sm" aria-label="Waiting on you">
-    <h2 style="margin:0 0 6px; font-size:16px;">Waiting on you <span class="pill">{{ waiting|length }}</span></h2>
-    {% for q in waiting %}{% set back = "/questions" %}{% include "_question.html" %}
-    {% else %}<p style="margin:0; color:var(--imp-muted);">Nothing waiting on you. Nice.</p>{% endfor %}
+  <section class="card-sm" aria-label="Waiting on you" id="waiting">
+    <h2 style="margin:0 0 6px; font-size:16px;">Waiting on you <span class="pill">{{ waiting_total }}</span></h2>
+    {% if waiting %}
+    {% if groups %}<h3 class="q-sub">Claude's questions</h3>{% endif %}
+    {% for q in waiting %}{% set back = "/questions" %}{% include "_question.html" %}{% endfor %}
+    {% endif %}
+    {% for g in groups %}
+    <h3 class="q-sub">{{ g.title }} · {{ g["items"]|length }}</h3>
+    {% for i in g["items"][:5] %}{% include "_inbox_item.html" %}{% endfor %}
+    {% if g["items"]|length > 5 %}
+    <details class="q-more"><summary>Show {{ g["items"]|length - 5 }} more</summary>
+      {% for i in g["items"][5:] %}{% include "_inbox_item.html" %}{% endfor %}
+    </details>
+    {% endif %}
+    {% endfor %}
+    {% if not waiting and not groups %}<p style="margin:0; color:var(--imp-muted);">Nothing waiting on you. Nice.</p>{% endif %}
+    {% if changes_error %}<p style="margin:10px 0 0; color:var(--imp-muted); font-size:12.5px;">Changes didn't load: {{ changes_error }}</p>{% endif %}
+  </section>
+
+  <section class="card-sm" aria-label="In progress" id="in-progress">
+    <h2 style="margin:0 0 6px; font-size:16px;">In progress <span class="pill">{{ in_progress|length }}</span></h2>
+    <p style="margin:0 0 4px; color:var(--imp-muted); font-size:12.5px;">Moving without you. Nothing to do here.</p>
+    {% for i in in_progress %}
+    <div class="q-row" id="moving-{{ i.key|replace(':', '-') }}">
+      <span><span class="q-kind">{{ i.kind }}</span> {% if i.link_label %}<a href="{{ i.link }}">{{ i.title }}</a>{% else %}{{ i.title }}{% endif %}</span>
+      <span style="color:var(--imp-muted); font-size:12.5px;">{{ i.detail }}{% if i.age %} · {{ i.age }}{% endif %}</span>
+    </div>
+    {% else %}<p style="margin:0; color:var(--imp-muted);">Nothing in progress right now.</p>{% endfor %}
+  </section>
+
+  <section class="card-sm" aria-label="Pending until a set time" id="pending">
+    <h2 style="margin:0 0 6px; font-size:16px;">Pending until a set time <span class="pill">{{ pending|length }}</span></h2>
+    {% for i in pending %}
+    <div class="q-row">
+      <span><a href="{{ i.link }}">{{ i.title }}</a></span>
+      <span style="color:var(--imp-gold); font-size:12.5px; font-weight:600;">Until {{ i.until }}</span>
+    </div>
+    {% else %}<p style="margin:0; color:var(--imp-muted);">Nothing set for later in the next two weeks.</p>{% endfor %}
   </section>
 
   {% if answered %}
@@ -26,7 +61,7 @@
     <div class="q-done" id="answered-{{ q.question_id }}">
       <span>{{ q.question }}</span>
       <span class="q-ans">{{ q.answer }}</span>
-      <span style="color:var(--imp-muted); font-size:12px;">{% if q.about %}{{ q.about }} · {% endif %}{{ q.answered_label or '' }} · {{ 'Claude has it' if q.status == 'picked_up' else 'Claude hasn’t picked it up yet' }}</span>
+      <span style="color:var(--imp-muted); font-size:12px;">{% if q.about %}{{ q.about }} · {% endif %}{{ q.answered_label or '' }} · Claude has it</span>
     </div>
     {% endfor %}
   </section>

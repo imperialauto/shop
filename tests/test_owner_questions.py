@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from test_agent_connector import _Flow
 
-from app import owner_questions
+from app import change_review, owner_questions
 from app.agent_keys import AgentAction
 from app.imperial_task_model import QUESTION_CATEGORY, ImperialTask
 from app import task_board
@@ -21,9 +21,13 @@ class OwnerQuestionTests(_Flow):
         super().setUp()
         self.tasks_env = patch.dict(os.environ, {"IMPERIAL_TASKS_ENABLED": "true"})
         self.tasks_env.start()
+        self.no_github = patch.object(change_review, "fetch", return_value={"changes": [], "merged": [], "error": None,
+                                                                         "fetched_at": None, "repo": "example/shop"})
+        self.no_github.start()
         self.headers, _ = self.connect()
 
     def tearDown(self):
+        self.no_github.stop()
         self.tasks_env.stop()
         super().tearDown()
 
@@ -66,7 +70,7 @@ class OwnerQuestionTests(_Flow):
         self.assertEqual(out["answers_to_pick_up"][0]["task_key"], "task-explorer")
 
         page = owner.get("/questions").text
-        self.assertIn("hasn’t picked it up yet", page)
+        self.assertIn("Claude is picking it up", page)
         done, _ = self.tool("mark_answer_picked_up", task_key="task-explorer")
         self.assertTrue(done["changed"])
         self.assertEqual(self.tool("list_owner_questions")[0]["answers_to_pick_up"], [])

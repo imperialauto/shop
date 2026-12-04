@@ -74,6 +74,8 @@ KEYS = {
     # Inspection checklists by vehicle (app/inspection_checklists.py): the lists, and each job's switched list.
     "inspection_checklists": "INSPECTION_CHECKLISTS_JSON",
     "inspection_checklist_picks": "INSPECTION_CHECKLIST_PICKS_JSON",
+    # Failed or unsent customer texts the owner marked handled (app/owner_inbox.py), by send id.
+    "alerts_handled": "ALERTS_HANDLED_JSON",
 }
 CACHE_SECONDS = 15
 _cache: dict = {"at": 0.0, "values": None}
