@@ -823,8 +823,10 @@ def flows(page, device):
         body = page.inner_text("body")
         # the phone runs first and adds the two older requests; the computer finds them already there
         assert ("2 new requests added, 1 already here." in body) or ("0 new requests added, 3 already here." in body), body[:600]
-        assert "Casey Example" in body and "478-00555CC" in body, "older U-Haul emails did not come in"
-        assert "Please upload COI" not in body, "a non-request email was filed"
+        assert "478-00555CC" in body, "the older repair PO email did not come in"
+        html = page.content()  # the two-day-old roadside offer reads as missed, under the closed Missed list
+        assert "Casey Example" in html, "the older roadside email did not come in"
+        assert "Please upload COI" not in html, "a non-request email was filed"
         measure(page, "uhaul-after-import", device, 200, [])
         page.get_by_role("link", name=re.compile("Jordan Sample")).first.click()
         page.wait_for_load_state("networkidle")
