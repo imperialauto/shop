@@ -828,9 +828,11 @@ def flows(page, device):
         assert "Casey Example" in html, "the older roadside email did not come in"
         assert "Please upload COI" not in html, "a non-request email was filed"
         measure(page, "uhaul-after-import", device, 200, [])
-        page.get_by_role("link", name=re.compile("Jordan Sample")).first.click()
-        page.wait_for_load_state("networkidle")
+        page.locator("a[href^='/uhaul/']", has_text="Jordan Sample").first.click()
+        page.wait_for_url(re.compile(r"/uhaul/\d+"))
+        settle()  # the app shell loads the request in place
         email = page.get_by_role("link", name="Open the email")
+        email.wait_for(timeout=15000)
         assert email.count() == 1, "the owner has no link to the email"
         measure(page, "uhaul-emailed-request", device, 200, [])
         email.click()
