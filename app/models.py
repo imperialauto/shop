@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Text, Float, Boolean, Date, DateTime, ForeignKey, Enum, LargeBinary
 from sqlalchemy.orm import relationship
 from app.database import Base
+from app.shop_model import Shop  # noqa: F401  (the shops table, for shop_id)
+from app.tenancy import ShopScoped
 import enum
 
 
@@ -21,7 +23,7 @@ class ROStatus(str, enum.Enum):
     delivered = "delivered"
 
 
-class User(Base):
+class User(ShopScoped, Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True)
     username = Column(String(64), unique=True, nullable=False)
@@ -33,7 +35,7 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
-class Customer(Base):
+class Customer(ShopScoped, Base):
     __tablename__ = "customers"
     id = Column(Integer, primary_key=True)
     customer_type = Column(String(16), default="individual")
@@ -52,7 +54,7 @@ class Customer(Base):
     repair_orders = relationship("RepairOrder", back_populates="customer")
 
 
-class Vehicle(Base):
+class Vehicle(ShopScoped, Base):
     __tablename__ = "vehicles"
     id = Column(Integer, primary_key=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
@@ -79,7 +81,7 @@ class Vehicle(Base):
         return " ".join(parts) or "Vehicle details not given yet"
 
 
-class RepairOrder(Base):
+class RepairOrder(ShopScoped, Base):
     __tablename__ = "repair_orders"
     id = Column(Integer, primary_key=True)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
@@ -117,7 +119,7 @@ class RepairOrder(Base):
         return po_numbers.for_job(self.id)
 
 
-class LineItem(Base):
+class LineItem(ShopScoped, Base):
     __tablename__ = "line_items"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), nullable=False)
@@ -196,7 +198,7 @@ class RoInspectionItem(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
-class PartsOrder(Base):
+class PartsOrder(ShopScoped, Base):
     __tablename__ = "parts_orders"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"))
@@ -213,7 +215,7 @@ class PartsOrder(Base):
     part_link = Column(Text)  # the product page or picture link the office pasted (kept even with no picture)
 
 
-class Communication(Base):
+class Communication(ShopScoped, Base):
     __tablename__ = "communications"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"))
@@ -227,7 +229,7 @@ class Communication(Base):
     repair_order = relationship("RepairOrder", back_populates="communications")
 
 
-class Invoice(Base):
+class Invoice(ShopScoped, Base):
     __tablename__ = "invoices"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), nullable=False)
@@ -261,7 +263,7 @@ class Invoice(Base):
         return round((self.total or 0) - self.paid_total - (self.waived_amount or 0), 2)
 
 
-class Payment(Base):
+class Payment(ShopScoped, Base):
     __tablename__ = "payments"
     id = Column(Integer, primary_key=True)
     invoice_id = Column(Integer, ForeignKey("invoices.id"), nullable=False)
@@ -273,7 +275,7 @@ class Payment(Base):
     invoice = relationship("Invoice", back_populates="payments")
 
 
-class JobDeposit(Base):
+class JobDeposit(ShopScoped, Base):
     """Money a customer paid on a job before it has an invoice (the 50% deposit).
     When the job's invoice is made, each deposit becomes a payment on it (payment_id) so the balance is right."""
     __tablename__ = "job_deposits"
