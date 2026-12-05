@@ -40,7 +40,42 @@ def tax_rate() -> float:
 
 
 def is_optional(line) -> bool:
-    return (line.description or "").lstrip().upper().startswith("OPTIONAL")
+    """An add-on the customer hasn't said yes to yet. Once they approve it, it is part of the job
+    (found Dec 4: an approved add-on stayed under "Recommended next" and out of the total)."""
+    return (line.description or "").lstrip().upper().startswith("OPTIONAL") and line.approval != "approved"
+
+
+class _Share:
+    """The part of the automatic shop supplies line that belongs to some of the job's labor."""
+
+    def __init__(self, line, amount: float):
+        self._line, self.quantity, self.unit_price, self.total = line, 1.0, amount, amount
+
+    def __getattr__(self, name):
+        return getattr(self._line, name)
+
+
+def _labor(lines) -> float:
+    return sum((li.quantity or 0) * (li.unit_price or 0) for li in lines if li.item_type == "labor")
+
+
+def supplies_share(lines, counted, amount: float | None = None) -> list:
+    """These lines with the automatic shop supplies line priced at 8% of their own labor only.
+
+    The supplies line follows all the labor on the job, add-ons included, so before this the
+    recommended total charged supplies on add-ons the customer hadn't taken (found Dec 4: $56.40
+    of supplies on a $225 job with a $480 add-on). The line's amount is split by labor dollars, so
+    the parts always add back up to the line. amount sets the share outright (the rest of a split)."""
+    from app import shop_supplies
+    autos = [li for li in counted if shop_supplies.is_auto(li)]
+    everything = _labor(counted)
+    if not autos or everything <= 0:
+        return list(lines)
+    rest = [li for li in lines if not shop_supplies.is_auto(li)]
+    line = autos[0]
+    if amount is None:
+        amount = round((line.total or 0) * _labor(rest) / everything, 2)
+    return rest + ([_Share(line, amount)] if amount else [])
 
 
 def _sums(lines) -> dict:
@@ -63,14 +98,14 @@ def totals(ro: RepairOrder) -> dict:
     total and the deposit: the approved one, or the cheapest before they choose. "options" gives
     each option's own total and deposit."""
     from app import approval_options, money_rules
-    counted = [li for li in ro.line_items if li.approval != "declined"]
-    main_lines = [li for li in counted if li.item_type == "discount" or not is_optional(li)]
-    main = _sums(money_rules.one_option(main_lines))
-    optional = _sums([li for li in counted if li.item_type != "discount" and is_optional(li)])
+    split = lines(ro)
+    counted, main_lines = split["counted"], split["main_all"]
+    main = _sums(split["main"] + split["notes"])
+    optional = _sums(split["optional"])
     options = []
     for g in approval_options.groups(main_lines):
         mine = [li for li in main_lines if approval_options.group_of(li.description) in (None, g["number"])]
-        total = _sums(mine)["total"]
+        total = _sums(supplies_share(mine, counted))["total"]
         options.append({"number": g["number"], "name": g["name"], "total": total,
                         "deposit": round(total * DEPOSIT_SHARE, 2)})
     return {"tax_rate": tax_rate(), "recommended": main, "optional": optional,
@@ -78,6 +113,39 @@ def totals(ro: RepairOrder) -> dict:
             "deposit": round(main["total"] * DEPOSIT_SHARE, 2), "options": options,
             "counted_option": money_rules.option_choice(main_lines),
             "declined": sum(1 for li in ro.line_items if li.approval == "declined")}
+
+
+def lines(ro: RepairOrder) -> dict:
+    """The job's lines as the customer sees them: notes ($0 misc), the recommended repair (one option),
+    add-ons not yet approved, and declined lines, with shop supplies split between repair and add-ons."""
+    from app import money_rules
+    counted = [li for li in ro.line_items if li.approval != "declined"]
+    main_all = [li for li in counted if li.item_type == "discount" or not is_optional(li)]
+    notes = [li for li in main_all if li.item_type == "misc" and not li.unit_price]
+    main = supplies_share([li for li in money_rules.one_option(main_all) if li not in notes], counted)
+    optional = [li for li in counted if li.item_type != "discount" and is_optional(li)]
+    from app import shop_supplies
+    auto = next((li for li in counted if shop_supplies.is_auto(li)), None)
+    if auto is not None and optional and _labor(counted) > 0:
+        # The add-ons carry the rest of the line when the job has no options, so the two add up exactly.
+        if money_rules.option_choice(main_all) is None:
+            used = sum(li.total for li in main if isinstance(li, _Share))
+            optional = supplies_share(optional, counted, round((auto.total or 0) - used, 2))
+        else:
+            optional = supplies_share(optional, counted)
+    share = next((li for li in main if isinstance(li, _Share)), None)
+    listed = []
+    for li in main_all:
+        if li in notes:
+            continue
+        if shop_supplies.is_auto(li) and _labor(counted) > 0:
+            if share is not None:
+                listed.append(share)
+            continue
+        listed.append(li)
+    return {"counted": counted, "main_all": main_all, "notes": notes, "main": main, "listed": listed,
+            "optional": optional,
+            "declined": [li for li in ro.line_items if li.approval == "declined"]}
 
 
 def filename(ro: RepairOrder) -> str:
@@ -165,11 +233,8 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
         story += [para("CUSTOMER CONCERN", "label"), para(ro.concern), Spacer(1, 8)]
 
     sums = totals(ro)
-    counted = [li for li in ro.line_items if li.approval != "declined"]
-    notes = [li for li in counted if not is_optional(li) and li.item_type == "misc" and not li.unit_price]
-    main = [li for li in counted if (li.item_type == "discount" or not is_optional(li)) and li not in notes]
-    optional = [li for li in counted if is_optional(li) and li.item_type != "discount"]
-    declined = [li for li in ro.line_items if li.approval == "declined"]
+    split = lines(ro)
+    notes, main, optional, declined = split["notes"], split["listed"], split["optional"], split["declined"]
 
     for li in notes:  # $0 note lines: findings, diagnostic credit
         story += [para(li.description), Spacer(1, 4)]

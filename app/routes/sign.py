@@ -71,13 +71,23 @@ def _sign_page(request, ro, error=None, status=200):
     if security_controls.value("terms_on_approval_page"):
         terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
     line_photos, job_photos = _customer_photos(ro)
+    from app import shop_supplies
+    # The automatic shop supplies line is 8% of the labor done: when the customer turns labor down, the
+    # running total takes its supplies off too, the same way the job's line is lowered once they submit.
+    supplies = next((li for li in pending if shop_supplies.is_auto(li)), None)
+    asked = [li for li in ro.line_items if li.approval in ("approved", "pending") and li.item_type == "labor"]
+    supplies_info = None
+    if supplies is not None and sum(li.total for li in asked) > 0:
+        supplies_info = {"id": supplies.id, "full": round(supplies.total, 2),
+                         "labor_all": round(sum(li.total for li in asked), 2),
+                         "labor_fixed": round(sum(li.total for li in fixed if li.item_type == "labor"), 2)}
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
-        "fixed_taxable": money_rules.taxed_amount(fixed),
+        "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
     }, status_code=status, headers=PRIVATE_PAGE)
 
 

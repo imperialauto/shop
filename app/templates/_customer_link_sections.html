@@ -45,7 +45,7 @@
   {% for n in b.notes %}<p style="font-size:13.5px; color:var(--imp-muted); margin-bottom:6px;">{{ n.description }}</p>{% endfor %}
   <table class="money-rows">
     {% for li in b.lines %}
-    <tr data-line="{{ li.id }}"><td>{{ li.description }}{% if li.quantity and li.quantity != 1 %} <span style="color:var(--imp-muted);">× {{ '%g'|format(li.quantity) }}</span>{% endif %}
+    <tr data-line="{{ li.id }}"><td>{{ display_name(li) }}{% if li.quantity and li.quantity != 1 %} <span style="color:var(--imp-muted);">× {{ '%g'|format(li.quantity) }}</span>{% endif %}
       {% if li.approval == 'pending' %}<div style="font-size:12px; color:#facc15;">Waiting on your okay</div>{% endif %}
       {{ thumbs(ph.by_line.get(li.id)) }}</td>
       <td class="amt">{{ money(li.total) }}</td></tr>
@@ -109,6 +109,7 @@
     {% for li in cl.recommended.lines %}
     <tr data-line="{{ li.id }}"><td>{{ display_name(li) }}{{ thumbs(ph.by_line.get(li.id)) }}</td><td class="amt">{{ money(li.total) }}</td></tr>
     {% endfor %}
+    {% if cl.recommended.supplies %}<tr class="sum"><td>Shop supplies</td><td class="amt">{{ money(cl.recommended.supplies) }}</td></tr>{% endif %}
     {% if cl.recommended.tax %}<tr class="sum"><td>Tax (parts only)</td><td class="amt">{{ money(cl.recommended.tax) }}</td></tr>{% endif %}
     <tr class="total"><td>All recommended work</td><td class="amt" data-recommended="{{ '%.2f'|format(cl.recommended.total) }}">{{ money(cl.recommended.total) }}</td></tr>
   </table>

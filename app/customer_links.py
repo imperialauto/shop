@@ -225,13 +225,13 @@ def bill(ro) -> dict:
     from app import estimate_pdf, job_deposits
     sums = estimate_pdf.totals(ro)
     rec = sums["recommended"]
-    counted = [li for li in ro.line_items if li.approval != "declined"]
-    main = [li for li in counted if li.item_type == "discount" or not estimate_pdf.is_optional(li)]
-    notes = [li for li in main if li.item_type == "misc" and not li.unit_price]
-    lines = [li for li in main if li not in notes]
+    split = estimate_pdf.lines(ro)
+    main, notes, lines = split["main_all"], split["notes"], split["listed"]
     invoice = _open_invoice(ro)
     if invoice is not None:
-        lines = [li for li in lines if li.billable]
+        # What was billed, at the amounts billed, so the rows add up to the invoice total.
+        lines = [li for li in ro.line_items if li.billable and li not in notes]
+        rec = estimate_pdf._sums(lines)
         total = round(invoice.total or 0, 2)
         paid = round(invoice.paid_total + job_deposits.unapplied_total(ro), 2)
         waived = round(invoice.waived_amount or 0, 2)
@@ -255,10 +255,11 @@ def bill(ro) -> dict:
 def recommended(ro) -> dict:
     """Optional work (lines starting OPTIONAL), each priced, with the add-on total including tax."""
     from app import estimate_pdf
+    from app import shop_supplies
     sums = estimate_pdf.totals(ro)
-    lines = [li for li in ro.line_items if li.approval != "declined" and li.item_type != "discount"
-             and estimate_pdf.is_optional(li)]
-    return {"lines": lines, "total": sums["optional"]["total"], "tax": sums["optional"]["tax"]}
+    lines = [li for li in estimate_pdf.lines(ro)["optional"] if not shop_supplies.is_auto(li)]
+    return {"lines": lines, "total": sums["optional"]["total"], "tax": sums["optional"]["tax"],
+            "supplies": sums["optional"]["other"]}
 
 
 def display_name(line) -> str:
