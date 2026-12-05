@@ -241,8 +241,11 @@ def revision_key(ro: RepairOrder) -> str:
 
 def message(ro: RepairOrder, offer_snap: bool = False) -> str:
     from app import approval_links, snap_offer
+    from app import money_rules
     s = summary(ro)
-    count = len(s["changed"]) + len(s["new"])
+    # The same count the customer sees on the page: every line still waiting on them, $0 lines left out.
+    count = sum(1 for li in ro.line_items if li.item_type != "discount" and li.approval in (None, "pending")
+                and not money_rules.no_charge(li))
     v = ro.vehicle
     car = " ".join(str(x) for x in (v.year, v.make, v.model) if x) if v else "vehicle"
     kept = (" Items you already approved stay approved." if s["kept"] else "")
