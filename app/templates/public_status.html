@@ -202,6 +202,18 @@
   </div>
 
 </div>
+{% if cl %}
+{# At the end of the page: an inline script waits for the stylesheets, and anything after it would wait too. #}
+<script>
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy');
+      var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 2000); };
+      if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, function () {}); }
+    });
+  });
+</script>
+{% endif %}
 </body>
 </html>
 

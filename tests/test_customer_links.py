@@ -194,6 +194,13 @@ class PhotosLandInTheRightPlace(_Job):
             self.assertNotIn(f"/files/{hidden}", page)
             self.assertEqual(self.public.get(f"/status/{TOKEN}/files/{hidden}").status_code, 404)
 
+    def test_the_only_script_comes_after_everything_the_customer_reads(self):
+        # An inline script waits for the stylesheets, and the browser shows nothing after it until then
+        # (found Dec 5: the website booking check saw the page stop at the status pill).
+        html = self.public.get(f"/status/{TOKEN}").text
+        self.assertGreater(html.index("<script"), html.index("Reference"))
+        self.assertGreater(html.index("<script"), html.index("Questions? Text or call us"))
+
     def test_switches_hide_sections(self):
         self.photo(25, "leak.png")
         r = self.owner.post("/ro/25/customer-link", data={"show_bill": "on", "show_pay": "on"})

@@ -962,7 +962,9 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "inspection": ro_evidence.inspection_for(db, ro.id),
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
         "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
-        "status_words": customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title()),
+        # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
+        "status_words": ("Booked" if visit and ro.status == "intake"
+                         else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
         "staff_preview": staff,
     }, headers=PRIVATE_PAGE)
 
