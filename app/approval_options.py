@@ -1,8 +1,9 @@
 """Option groups on an estimate: lines whose description starts "OPTION 1", "OPTION 2", ... are alternatives.
+"OPTIONAL, Option 2: ..." counts as option 2 too (how optional repair choices are written on estimates).
 The customer takes one option; lines without a number ("OPTIONAL ...", labor, supplies) go with any option."""
 import re
 
-OPTION = re.compile(r"^\s*option\s*#?\s*(\d+)\b\s*(?:\(([^)]{1,60})\))?", re.I)
+OPTION = re.compile(r"^\s*(?:optional\s*[,:\-]?\s*)?option\s*#?\s*(\d+)\b\s*(?:\(([^)]{1,60})\))?", re.I)
 
 
 def group_of(description: str | None) -> str | None:

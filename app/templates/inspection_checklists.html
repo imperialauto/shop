@@ -35,7 +35,7 @@
   {% endif %}
   <button class="btn-primary" type="submit" style="min-height:44px">Save checklists</button>
 </form>
-<form method="post" action="/settings/inspection-checklists" class="max-w-3xl mt-4" onsubmit="return confirm('Put every checklist back to the starting lists?')">
+<form method="post" action="/settings/inspection-checklists" class="max-w-3xl mt-4" data-confirm="Put every checklist back to the starting lists?">
   <input type="hidden" name="reset" value="1">
   <button class="btn-secondary" type="submit" style="min-height:44px">Back to starting lists</button>
 </form>

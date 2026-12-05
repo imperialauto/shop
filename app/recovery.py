@@ -50,6 +50,10 @@ def database_audit(include_counts=True):
                     continue  # U-Haul tables are uncreated until separately approved migration
                 if not port_times_enabled and name in ("job_trips", "phone_links"):
                     continue  # Port-to-port tables are uncreated until separately approved migration
+                if name == "push_subscriptions" and not os.getenv("VAPID_PRIVATE_KEY", "").strip():
+                    continue  # Phone alert table is uncreated until its approved migration; keys go on after
+                if name == "push_keys":
+                    continue  # Optional: only needed for the server-made phone alert key (its own approved migration)
                 if not mail_model.enabled() and name in mail_model.TABLES:
                     continue  # Email inbox tables are uncreated until separately approved migration
                 if name not in existing:
