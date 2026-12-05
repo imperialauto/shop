@@ -194,6 +194,35 @@ class MultiShopTests(unittest.TestCase):
             made = db.query(Customer).filter(Customer.first_name == "Secondshop").one()
             self.assertNotEqual(made.shop_id, 1)
 
+    def test_another_shop_cannot_text_a_tech_a_job_link_from_imperials_line(self):
+        from app import tech_links
+        from app.dispatch_model import DispatchOutbound
+        tech_links._ready.clear()
+        with self.on():
+            self.add_test_shop(self.sign_in())
+            with tenancy.all_shops(), self.Session() as db:
+                shop_id = db.query(User).filter(User.username == "testshop").one().shop_id
+            with tenancy.use_shop(shop_id), self.Session() as db:
+                tech = tech_links.add_tech(db, "Sam Wrench", "(602) 555-0177", "", "testshop")
+                buyer = Customer(first_name="Otherjob", last_name="Customer", phone="(602) 555-0124")
+                db.add(buyer)
+                db.flush()
+                car = Vehicle(customer_id=buyer.id, year=2015, make="Chevy", model="Silverado")
+                db.add(car)
+                db.flush()
+                ro = RepairOrder(customer_id=buyer.id, vehicle_id=car.id, concern="No start", assigned_tech_id=tech.id)
+                db.add(ro)
+                db.commit()
+                self.assertNotEqual(ro.shop_id, 1)
+                self.assertTrue(tech.username.startswith("tech-sam-wrench-"))
+                self.assertIn("text line", tech_links.why_not(db, ro, tech))
+                with self.assertRaises(ValueError):
+                    tech_links.queue_text(db, ro, tech, "testshop")
+                db.rollback()
+            with tenancy.all_shops(), self.Session() as db:
+                self.assertEqual(db.query(DispatchOutbound).count(), 0, "a text was queued on Imperial's line")
+                self.assertEqual(db.query(tech_links.TechJobLink).count(), 0)
+
     def test_user_names_are_unique_across_shops(self):
         with self.on():
             self.add_test_shop(self.sign_in())
