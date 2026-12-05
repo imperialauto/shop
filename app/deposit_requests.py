@@ -72,6 +72,9 @@ def queue(db: Session, ro: RepairOrder, approved_lines, fetch=None) -> DispatchI
     """Queues the deposit text for the lines the customer just approved. Returns the item, or None."""
     if not enabled() or not approved_lines:
         return None
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:  # texts go from Imperial's line, signed Jae: never for another shop
+        return None
     phone = approval_links.mobile(ro.customer.phone if ro.customer else None)
     if phone is None or phone == approval_links.mobile(OWNER_PHONE):
         return None

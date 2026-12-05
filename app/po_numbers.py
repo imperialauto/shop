@@ -18,11 +18,20 @@ _PO = re.compile(r"(?<![A-Z0-9])(?:IAC[\s\-_]*)?(?:P\.?\s?O\.?|PURCHASE\s+ORDER)
 _STRICT = re.compile(r"IAC[\s\-_]*PO[\s\-_]*(\d{1,7})(?!\d)", re.IGNORECASE)
 
 
+OTHER_SHOP_PREFIX = "PO-"  # another shop's POs carry no Imperial letters
+_STRICT_OTHER = re.compile(r"(?<![A-Z0-9])PO[\s\-_]+(\d{1,7})(?!\d)", re.IGNORECASE)
+
+
+def _other_shop() -> bool:
+    from app import tenancy
+    return tenancy.enabled() and tenancy.current_shop_id() != tenancy.DEFAULT_SHOP_ID
+
+
 def for_job(job_id: int | None) -> str:
     """The PO to give a parts store for this job."""
     if not job_id:
         return ""
-    return f"{PREFIX}{int(job_id):0{WIDTH}d}"
+    return f"{OTHER_SHOP_PREFIX if _other_shop() else PREFIX}{int(job_id):0{WIDTH}d}"
 
 
 def parse(text: str | None) -> int | None:
@@ -43,7 +52,7 @@ def find_in_text(text: str | None) -> list[int]:
     Only the shop's own prefix counts here: a receipt also carries the store's invoice and order
     numbers, and a loose "PO 1234" there could point at the wrong job."""
     seen = []
-    for match in _STRICT.finditer(text or ""):
+    for match in (_STRICT_OTHER if _other_shop() else _STRICT).finditer(text or ""):
         number = int(match.group(1))
         if number and number not in seen:
             seen.append(number)

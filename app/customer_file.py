@@ -38,6 +38,9 @@ def _utc(value):
 
 def _bridge(path: str, phone: str):
     """GET one read-only bridge lookup. Returns (data, problem)."""
+    from app import tenancy
+    if tenancy.other_shop():  # the bridge is Imperial's shop line: another shop never reads its threads
+        return None, "not_connected"
     base = os.environ.get("MESSAGING_BRIDGE_URL", "").rstrip("/")
     token = os.environ.get("OPERATIONS_BRIDGE_TOKEN", "")
     if not base or not token:

@@ -2,6 +2,7 @@
 from datetime import datetime
 from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 from app.database import Base
+from app.tenancy import ShopScoped
 
 OPEN_STATUSES = ("routine", "needs_owner")
 
@@ -10,7 +11,7 @@ def _now():
     return datetime.now().astimezone()
 
 
-class DispatchItem(Base):
+class DispatchItem(ShopScoped, Base):
     """One open item per Quo conversation; later messages update it."""
     __tablename__ = "dispatch_items"
     id = Column(Integer, primary_key=True)

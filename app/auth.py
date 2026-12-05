@@ -84,6 +84,7 @@ def login_user(request: Request, user: User, remember: bool = False):
     request.session["remember"] = bool(remember)
     request.session["user_id"] = user.id
     request.session["username"] = user.username
+    request.session["shop_id"] = getattr(user, "shop_id", None) or 1
     # Every login is bound to its current password, so resetting a staff password signs out a
     # stolen or old session at once instead of letting it run out its 30 days.
     request.session["owner_session_tag"] = _owner_session_tag(user)

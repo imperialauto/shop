@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vehicle Status — Imperial Auto Care</title>
+  <title>Vehicle Status — {{ business.name }}</title>
   {# Text apps (Google Messages, iMessage) build a preview card from these. Without them some show "null". No prices or names here. #}
-  <meta name="description" content="Your vehicle's status and estimate from Imperial Auto Care. Private to you.">
+  <meta name="description" content="Your vehicle's status and estimate from {{ business.name }}. Private to you.">
   <meta property="og:title" content="Your vehicle status and estimate">
-  <meta property="og:description" content="Imperial Auto Care, Glendale AZ. Tap to see your estimate and approve work.">
-  <meta property="og:site_name" content="Imperial Auto Care">
+  <meta property="og:description" content="{{ business.name }}{% if business.imperial %}, Glendale AZ{% elif business.area %}, {{ business.area }}{% endif %}. Tap to see your estimate and approve work.">
+  <meta property="og:site_name" content="{{ business.name }}">
   <meta property="og:type" content="website">
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
@@ -48,16 +48,20 @@
 <body>
 
 <div class="top-bar">
-  <div class="logo" aria-hidden="true">I</div>
+  <div class="logo" aria-hidden="true">{{ business.name[:1] }}</div>
   <div>
-    <div class="shop">Imperial Auto Care</div>
-    <div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>
+    <div class="shop">{{ business.name }}</div>
+    {% if business.imperial %}<div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>{% elif business.area %}<div class="sub">{{ business.area }}</div>{% endif %}
   </div>
 </div>
 
-<nav class="status-navigation" aria-label="Return to Imperial website">
+<nav class="status-navigation" aria-label="Return to {{ business.name }} website">
+  {% if business.imperial %}
   <a href="/site/">← Imperial website home</a>
   <a href="/site/status">Look up another vehicle</a>
+  {% else %}
+  <a href="{{ business.site_home }}">← {{ business.name }} website home</a>
+  {% endif %}
 </nav>
 <div class="container">
 
@@ -79,7 +83,7 @@
     <div style="margin-top:14px;">
       {% if visit and ro.status != "delivered" %}
       <div class="label">Booked</div>
-      <div style="font-size:15px; color:var(--imp-ink);">{{ visit_label }} (Arizona time){% if visit.location == 'mobile' %}, at your location{% else %}, at the shop{% endif %}</div>
+      <div style="font-size:15px; color:var(--imp-ink);">{{ visit_label }} ({{ business.time_label }}){% if visit.location == 'mobile' %}, at your location{% else %}, at the shop{% endif %}</div>
       {% if not view_only %}<a href="/status/{{ ro.public_token }}/visit.ics" style="display:inline-flex; align-items:center; min-height:44px; margin-top:4px; font-size:14px; color:var(--imp-link);">Add to my calendar</a>{% endif %}
       {% elif ro.status == 'intake' %}
       <div class="label">Next step</div>
@@ -94,7 +98,7 @@
   {% if view_only %}
   <div class="card">
     <div class="label">View only</div>
-    <div style="font-size:13px; color:var(--imp-muted);">This quick look shows where your vehicle stands. To see photos, approve work or sign, open the link we texted you, or text or call us at (480) 914-4144.</div>
+    <div style="font-size:13px; color:var(--imp-muted);">This quick look shows where your vehicle stands. To see photos, approve work or sign, open the link we texted you{% if business.phone_display %}, or text or call us at {{ business.phone_display }}{% endif %}.</div>
   </div>
   {% else %}
   <div class="card">
@@ -138,7 +142,7 @@
     </div>
   {% endif %}
 
-  <p class="contact-note">Questions? Text or call us at (480) 914-4144</p>
+  {% if business.phone_display %}<p class="contact-note">Questions? Text or call us at {{ business.phone_display }}</p>{% endif %}
 
 </div>
 </body>

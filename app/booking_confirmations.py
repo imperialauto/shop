@@ -39,6 +39,9 @@ def queue(db: Session, appointment: Appointment, item: DispatchItem, contact: st
     Returns True when a confirmation text is waiting to go out."""
     if not enabled() or contact != "text":
         return False
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:  # texts go from Imperial's line: never for another shop
+        return False
     phone = approval_links.mobile(item.customer_phone)
     if phone is None or phone == approval_links.mobile(OWNER_PHONE):
         return False
