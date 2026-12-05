@@ -807,6 +807,39 @@ def flows(page, device):
         assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
     step("email: new email form fits", device, email_compose_fields)
 
+    def uhaul_email_intake():
+        # Dec 4: a U-Haul email in the dashboard inbox lands on the U-Haul page by itself, and older ones come in
+        # with one tap. Made-up mailbox; nothing is sent or done at U-Haul.
+        page.goto(BASE + "/uhaul")
+        live = page.get_by_role("link", name=re.compile("Jordan Sample"))
+        assert live.count() >= 1, "the new U-Haul email is not on the U-Haul page"
+        button = page.get_by_role("button", name="Bring in U-Haul emails")
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        assert box["x"] + box["width"] <= page.viewport_size["width"], "Bring in U-Haul emails is off the screen"
+        assert box["height"] >= 40, "Bring in U-Haul emails is too small to tap"
+        button.click()
+        page.wait_for_selector("text=Checked 4 U-Haul emails from the last 30 days")
+        body = page.inner_text("body")
+        # the phone runs first and adds the two older requests; the computer finds them already there
+        assert ("2 new requests added, 1 already here." in body) or ("0 new requests added, 3 already here." in body), body[:600]
+        assert "478-00555CC" in body, "the older repair PO email did not come in"
+        html = page.content()  # the two-day-old roadside offer reads as missed, under the closed Missed list
+        assert "Casey Example" in html, "the older roadside email did not come in"
+        assert "Please upload COI" not in html, "a non-request email was filed"
+        measure(page, "uhaul-after-import", device, 200, [])
+        page.locator("a[href^='/uhaul/']", has_text="Jordan Sample").first.click()
+        page.wait_for_url(re.compile(r"/uhaul/\d+"))
+        settle()  # the app shell loads the request in place
+        email = page.get_by_role("link", name="Open the email")
+        email.wait_for(timeout=15000)
+        assert email.count() == 1, "the owner has no link to the email"
+        measure(page, "uhaul-emailed-request", device, 200, [])
+        email.click()
+        page.wait_for_url("**/mail/t/*")
+        assert "Jordan Sample" in page.inner_text("body"), "the email did not open"
+    step("U-Haul: emails land on the U-Haul page", device, uhaul_email_intake)
+
     def customer_link_shows_work():
         """The customer's own link, opened with no dashboard sign-in: items, prices, totals, the approve button
         before the photos, never "(null)"; then invoice 1030 for $1,100.00 signed on the website; then a receipt."""
