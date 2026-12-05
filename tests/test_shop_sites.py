@@ -293,6 +293,58 @@ class ShopSiteTests(unittest.TestCase):
             self.assertEqual({i.shop_id for i in db.query(DispatchItem).all()} - {2}, set())  # no deposit text, nothing on Imperial's list
             self.assertEqual(db.query(Communication).count(), 0)
 
+    def test_invoice_signoff_page_and_pdfs_name_the_jobs_own_shop(self):
+        """Another shop's customer signs its invoice and keeps its PDFs: that shop's name, phone and clock,
+        never Imperial's, and the signature and total are kept as signed."""
+        from app.invoice_signoff import InvoiceSignoff
+        from app.models import Invoice, Payment
+        self.move_shop_east()
+        order_id = self.add_shop_job()
+        with self.Session() as db, tenancy.all_shops():
+            line = db.query(LineItem).one()
+            line.approval = "approved"
+            inv = Invoice(repair_order_id=order_id, subtotal=100.0, tax_rate=0.0, tax_amount=0.0, total=100.0,
+                          status="sent", shop_id=2)
+            db.add(inv)
+            db.flush()
+            db.add(InvoiceSignoff(invoice_id=inv.id, reference="D-7", created_by="desertfix",
+                                  statements="The work listed was done.\nI owe the balance shown."))
+            db.commit()
+            iid = inv.id
+        url = f"/sign/invoice/{iid}?token=desert-private-link-0001"
+        signature = "data:image/png;base64," + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        with self.env(), patch.object(socket.socket, "connect", no_network):
+            client = TestClient(app, follow_redirects=False)
+            page = client.get(url)
+            self.assertEqual(page.status_code, 200, page.text[:300])
+            self.assertIn("Invoice D-7 · Desert Mobile Fix", page.text)
+            self.assertIn("(602) 555-0199", page.text)
+            for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale"):
+                self.assertNotIn(imperial, page.text)
+            done = client.post(url, data={"signature_data": signature, "approved_by": "Testy Sampleton", "agree": "yes"})
+            self.assertEqual(done.status_code, 303, done.text[:300])
+            pdf = client.get(f"/sign/invoice/{iid}/signed.pdf?token=desert-private-link-0001")
+            self.assertEqual(pdf.status_code, 200)
+            self.assertIn("Desert_Mobile_Fix_Signed_", pdf.headers["content-disposition"])
+            self.assertIn(b"Desert Mobile Fix", pdf.content)
+            self.assertIn(b"Eastern time", pdf.content)
+            self.assertNotIn(b"Imperial", pdf.content)
+            self.assertNotIn(b"Arizona", pdf.content)
+            with self.Session() as db, tenancy.all_shops():
+                db.add(Payment(invoice_id=iid, amount=100.0, method="zelle", reference="made-up", shop_id=2))
+                db.get(Invoice, iid).status = "paid"
+                db.commit()
+            receipt = client.get(f"/sign/invoice/{iid}/receipt.pdf?token=desert-private-link-0001")
+            self.assertEqual(receipt.status_code, 200)
+            self.assertIn("Desert_Mobile_Fix_Receipt_", receipt.headers["content-disposition"])
+            self.assertIn(b"PAID IN FULL", receipt.content)
+            self.assertNotIn(b"Imperial", receipt.content)
+        with self.Session() as db, tenancy.all_shops():
+            signed = db.query(InvoiceSignoff).one()
+            self.assertEqual(signed.signed_name, "Testy Sampleton")
+            self.assertEqual(signed.signed_total, 100.0)
+            self.assertEqual(db.query(Communication).count(), 0)
+
     def test_imperials_own_status_link_is_unchanged(self):
         self.add_shop_job(shop_id=1, token="imperial-private-link-0001")
         with self.env():
