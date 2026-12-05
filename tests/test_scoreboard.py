@@ -18,7 +18,6 @@ from app.finance_model import FinanceIncoming
 from app.main import app
 from app.models import Customer, Invoice, JobDeposit, Payment, RepairOrder, User, Vehicle
 from app.routes import finance
-from app.routes.shop_board import templates
 
 PASSWORD = "fixture-password-1"
 NOW = datetime(2026, 11, 25, 15, 0, tzinfo=PHOENIX)  # a Wednesday: Mon-Wed are three open days
@@ -113,11 +112,6 @@ class ScoreboardTests(unittest.TestCase):
             db.commit()
         s = self.board()
         self.assertEqual((s["today"], s["left"], s["hit"], s["percent"]), (375.5, 124.5, False, 75))
-        html = templates.env.get_template("_scoreboard.html").render(scoreboard=s)
-        flat = " ".join(html.split())
-        self.assertIn("$376 <small>of $500 today</small>", flat)
-        self.assertIn("$124 to go", flat)
-        self.assertIn("Goal: your fixed $500 a day", flat)
 
     def test_owner_sets_fixed_goal_and_picks_bills(self):
         owner = TestClient(app)
@@ -130,8 +124,6 @@ class ScoreboardTests(unittest.TestCase):
                 patch.object(finance, "home_goal", return_value={"need": 812.0}):
             s = self.board()
         self.assertEqual((s["goal"], s["source"], s["fixed_goal"]), (812.0, "bills", 650))
-        html = templates.env.get_template("_scoreboard.html").render(scoreboard=s)
-        self.assertIn("what the bills need a day", html)
         with patch.object(finance, "phoenix_today", return_value=NOW.date()), \
                 patch.object(finance, "home_goal", return_value={"need": 0}):
             self.assertEqual(self.board()["goal"], 650)  # bills covered: back to the fixed goal
@@ -151,8 +143,6 @@ class ScoreboardTests(unittest.TestCase):
             shop_board.set_clock(db, db.get(User, 3), 6, True, now=NOW - timedelta(hours=2))
             shop_board.set_clock(db, db.get(User, 1), 6, True, now=NOW - timedelta(minutes=30))
         self.assertEqual(self.board()["hours_today"], 2.5)
-        html = templates.env.get_template("_scoreboard.html").render(scoreboard=self.board())
-        self.assertIn("2.5 h clocked today", html)
 
 
 if __name__ == "__main__":

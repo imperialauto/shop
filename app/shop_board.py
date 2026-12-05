@@ -16,7 +16,6 @@ Done items stay on the board under "Completed today".
 import json
 import logging
 import os
-import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -186,15 +185,16 @@ def _arrived(order, marks) -> datetime | None:
     return _local(order.created_at) if order.created_at else None
 
 
-def open_orders(db: Session) -> list:
+def open_orders(db: Session, jobs: list | None = None) -> list:
     """Open jobs, one per vehicle, so a duplicate job doesn't show a car twice.
 
     A car keeps its approved work on the board: a repair order or invoice is never hidden by a newer quote
     for the same car (Richard's lifter estimate hid his unpaid injector job, Nov 28). The quote still shows
     alongside it, since it is its own thing to chase. Among jobs of the same kind the newest wins.
+    `jobs` is open_jobs.load(db) when the page already has it.
     """
-    from app import job_stage
-    orders = db.query(RepairOrder).filter(RepairOrder.status.notin_(CLOSED_STATUSES)).order_by(RepairOrder.id.desc()).all()
+    from app import job_stage, open_jobs
+    orders = open_jobs.with_status(open_jobs.load(db) if jobs is None else jobs)
     out, seen = [], set()
     for order in orders:
         key = (order.vehicle_id, job_stage.is_work(order))
@@ -206,22 +206,23 @@ def open_orders(db: Session) -> list:
     return out
 
 
-def jobs_today(db: Session, now: datetime) -> list[dict]:
+def jobs_today(db: Session, now: datetime, orders: list | None = None) -> list[dict]:
     """Cars that are physically at the shop, by stage, with how many days each has been here.
 
     A job counts as here when it was marked here on the phone page, or work on it has started
-    (unless it was marked gone). Booked visits for cars not here yet show under Coming in."""
+    (unless it was marked gone). Booked visits for cars not here yet show under Coming in.
+    `orders` is open_orders(db) when the caller already has it."""
     marks = lot_marks(db)
     clocks = job_clocks(db)
     today = now.date()
+    here = [order for order in (open_orders(db) if orders is None else orders) if _is_here(order, marks)]
+    books = book_hours_for(db, [order.id for order in here])
     out = []
-    for order in open_orders(db):
-        if not _is_here(order, marks):
-            continue
+    for order in here:
         job = _job(order)
         arrived = _arrived(order, marks)
         job["days"] = max(0, (today - arrived.astimezone(PHOENIX).date()).days) if arrived else None
-        job.update(_time_vs_book(db, order, clocks.get(order.id), now))
+        job.update(_time_vs_book(db, order, clocks.get(order.id), now, books.get(order.id, 0)))
         out.append(job)
     out.sort(key=lambda job: (job["rank"], -(job["days"] or 0), -job["id"]))
     return out[:MAX_JOBS]
@@ -231,8 +232,18 @@ def jobs_today(db: Session, now: datetime) -> list[dict]:
 
 def book_hours(db: Session, ro_id: int) -> float:
     """Book labor hours on the job: labor lines not declined (quantity is hours)."""
-    lines = db.query(LineItem).filter(LineItem.repair_order_id == ro_id, LineItem.item_type == "labor").all()
-    return round(sum(max(0.0, line.quantity or 0.0) for line in lines if line.approval != "declined"), 1)
+    return book_hours_for(db, [ro_id]).get(ro_id, 0)
+
+
+def book_hours_for(db: Session, ro_ids: list) -> dict:
+    """book_hours for several jobs in one query: {ro_id: hours}. A job with no labor lines is left out (0)."""
+    if not ro_ids:
+        return {}
+    totals = {}
+    for line in db.query(LineItem).filter(LineItem.repair_order_id.in_(list(ro_ids)), LineItem.item_type == "labor"):
+        if line.approval != "declined":
+            totals[line.repair_order_id] = totals.get(line.repair_order_id, 0.0) + max(0.0, line.quantity or 0.0)
+    return {ro_id: round(hours, 1) for ro_id, hours in totals.items()}
 
 
 # Each job's clock is kept per worker, so two people on one car each count, and the hours compare with book
@@ -331,8 +342,9 @@ def worker_key(user) -> str:
     return SHOP_CLOCK if isinstance(user, str) else f"u{user.id}"
 
 
-def _time_vs_book(db: Session, order, clock: dict | None, now: datetime) -> dict:
-    book = book_hours(db, order.id)
+def _time_vs_book(db: Session, order, clock: dict | None, now: datetime, book: float | None = None) -> dict:
+    if book is None:
+        book = book_hours(db, order.id)
     worked = worked_seconds(clock, now) / 3600
     return {"book": book, "worked": round(worked, 1), "clock_on": bool(clock and clock["on"]),
             "over_book": bool(book and worked > book)}
@@ -409,21 +421,27 @@ def _start_work(db: Session, order, actor: str) -> bool:
 
 # ---------------------------------------------------------------- pickup and waiting on the customer
 
-def ready_for_pickup(db: Session) -> list[dict]:
+def ready_for_pickup(db: Session, orders: list | None = None) -> list[dict]:
     """Finished cars still here: first name and vehicle, for a banner across the TV."""
     marks = lot_marks(db)
     return [{"id": o.id, "who": _who(o.customer), "vehicle": o.vehicle.label if o.vehicle else ""}
-            for o in open_orders(db) if o.status == "complete" and _is_here(o, marks)]
+            for o in (open_orders(db) if orders is None else orders) if o.status == "complete" and _is_here(o, marks)]
 
 
-def waiting_on_customer(db: Session, now: datetime) -> list[dict]:
+def waiting_on_customer(db: Session, now: datetime, orders: list | None = None) -> list[dict]:
     """Open jobs with lines still waiting on the customer's yes, longest wait first.
 
     The wait counts from when the approval was last sent to them (approval_sent_at), not from when
     the lines were written. A job with nothing pending isn't waiting on anyone, whatever its status says."""
     out = []
-    for order in open_orders(db):
-        pending = [line for line in order_lines(db, order.id) if line.approval == "pending"]
+    orders = open_orders(db) if orders is None else orders
+    pending_by_job = {}
+    if orders:
+        for line in db.query(LineItem).filter(LineItem.repair_order_id.in_([o.id for o in orders]),
+                                              LineItem.approval == "pending"):
+            pending_by_job.setdefault(line.repair_order_id, []).append(line)
+    for order in orders:
+        pending = pending_by_job.get(order.id, [])
         if not pending:
             continue
         since = approval_sent_at(db, order, pending)
@@ -493,10 +511,12 @@ def lot_list(db: Session) -> list[dict]:
     rows = []
     clocks = job_clocks(db)
     now = now_local()
-    for order in open_orders(db):
+    orders = open_orders(db)
+    books = book_hours_for(db, [order.id for order in orders])
+    for order in orders:
         job = _job(order)
         job["here"] = _is_here(order, marks)
-        job.update(_time_vs_book(db, order, clocks.get(order.id), now))
+        job.update(_time_vs_book(db, order, clocks.get(order.id), now, books.get(order.id, 0)))
         job["marked"] = order.id in marks["here"] or order.id in marks["away"]
         rows.append(job)
     rows.sort(key=lambda job: (not job["here"], job["rank"], -job["id"]))
@@ -712,22 +732,29 @@ def todos(db: Session, now: datetime) -> dict:
             "done": [todo_json(t) for t in done], "done_count": done_count}
 
 
-def snapshot(db: Session, user: User, now: datetime | None = None) -> dict:
-    """Everything the board shows. Each part fails on its own, so one problem doesn't blank the TV."""
+def snapshot(db: Session, user: User, now: datetime | None = None, jobs: list | None = None) -> dict:
+    """Everything the board shows. Each part fails on its own, so one problem doesn't blank the TV.
+
+    Reads only: the catch-up pass for customer alerts runs in the background (app/scheduler.py), not here,
+    so the TV's refresh never writes. `jobs` is open_jobs.load(db) when the page already has it."""
     from app.routes.imperial_tasks import enabled
 
     now = (now or now_local()).astimezone(PHOENIX)
     data = {"now": now, "jobs": None, "sales": None, "todos": None, "todos_on": enabled(),
             "show_money": user.role == "owner", "coming": None, "waiting": None, "parts": None, "timers": None,
             "pickup": None, "on_customer": None}
-    for key, read in (("jobs", jobs_today), ("coming", coming_in), ("timers", timers), ("on_customer", waiting_on_customer)):
+    try:  # the open jobs, once, for the three parts that list them
+        orders = open_orders(db, jobs)
+    except SQLAlchemyError:
+        db.rollback()
+        orders = None
+    by_job = (("jobs", lambda: jobs_today(db, now, orders)), ("on_customer", lambda: waiting_on_customer(db, now, orders)),
+              ("pickup", lambda: ready_for_pickup(db, orders)))
+    for key, read in (("coming", lambda: coming_in(db, now)), ("timers", lambda: timers(db, now)),
+                      ("waiting", lambda: waiting_on_you(db)), ("parts", lambda: parts_coming(db))) + (
+                          by_job if orders is not None else ()):
         try:
-            data[key] = read(db, now)
-        except SQLAlchemyError:
-            db.rollback()
-    for key, read in (("waiting", waiting_on_you), ("parts", parts_coming), ("pickup", ready_for_pickup)):
-        try:
-            data[key] = read(db)
+            data[key] = read()
         except SQLAlchemyError:
             db.rollback()
     if data["show_money"]:
@@ -736,7 +763,6 @@ def snapshot(db: Session, user: User, now: datetime | None = None) -> dict:
         except SQLAlchemyError:
             db.rollback()
     if data["todos_on"]:
-        maybe_reconcile(db)
         try:
             data["todos"] = todos(db, now)
         except SQLAlchemyError:
@@ -991,18 +1017,21 @@ def reconcile_alerts(db: Session) -> dict:
     return counts
 
 
-_last_reconcile = [0.0]
-
-
-def maybe_reconcile(db: Session) -> None:
-    if not alerts_enabled() or time.monotonic() - _last_reconcile[0] < RECONCILE_EVERY:
+def reconcile_in_background(bind=None) -> None:
+    """The catch-up pass in its own session, run every RECONCILE_EVERY seconds by app/scheduler.py while
+    SHOP_BOARD_ALERTS is on. It used to run inside the TV's refresh, which made a page view write."""
+    if not alerts_enabled():
         return
-    _last_reconcile[0] = time.monotonic()
+    if bind is None:
+        from app.database import engine as bind
+    db = Session(bind=bind)
     try:
         reconcile_alerts(db)
     except SQLAlchemyError:
         db.rollback()
         log.exception("shop_board_alert_reconcile_failed")
+    finally:
+        db.close()
 
 
 _PENDING = "shop_board_alert_ids"

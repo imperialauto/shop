@@ -167,11 +167,14 @@ class LineItem(Base):
 
 
 class RoAttachment(Base):
-    """A photo or file on a repair order, optionally tied to one line. Internal unless marked for the customer."""
+    """A photo or file on a repair order, optionally tied to one line or one inspection area. Internal unless marked for the customer."""
     __tablename__ = "ro_attachments"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), nullable=False, index=True)
     line_item_id = Column(Integer, ForeignKey("line_items.id", ondelete="SET NULL"))
+    # The inspection area it shows ("Brakes"), so it sits next to that item. Kept by name because saving the
+    # checklist replaces its rows; a photo whose area isn't on the checklist shows with the job's other photos.
+    inspection_area = Column(String(80))
     filename = Column(String(200), nullable=False)
     content_type = Column(String(64), nullable=False)
     size = Column(Integer, nullable=False)

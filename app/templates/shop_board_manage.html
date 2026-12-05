@@ -176,7 +176,7 @@
         el.classList.toggle('up', left <= 0);
       });
     }
-    tick(); setInterval(tick, 1000);
+    tick(); (window.appInterval || setInterval)(tick, 1000);
   })();
 </script>
 {% endblock %}

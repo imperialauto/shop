@@ -70,8 +70,8 @@ def _context(db, conversation_id, phone, cache, activity_id=None):
             customer = None
     if customer is None and phone:
         tail = _digits(phone)
-        customer = next((c for c in db.query(Customer).filter(Customer.phone.isnot(None)).all()
-                         if _digits(c.phone) == tail), None)
+        from app import phone_lookup
+        customer = next((c for c in phone_lookup.candidates(db, tail) if _digits(c.phone) == tail), None)
     open_item = None
     if item is not None:
         open_item = db.query(DispatchItem).filter(

@@ -22,5 +22,13 @@
       <p class="hint" style="margin-top:12px">Drop-offs by appointment. Book online and pick a time.</p>
     </div>
   </div>
+  <div class="wrap">
+    {% set map_query = (business.street ~ ', ' ~ business.city ~ ', ' ~ business.region ~ ' ' ~ business.postal)|urlencode %}
+    <iframe id="shop-map" class="shop-map" title="Map to {{ business.name }}" src="https://www.google.com/maps?q={{ map_query }}&amp;output=embed" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+  </div>
 </section>
+<style>
+  .shop-map { display: block; width: 100%; max-width: 100%; height: 340px; margin-top: 24px; border: 1px solid var(--line); border-radius: 12px; }
+  @media (max-width: 640px) { .shop-map { height: 260px; } }
+</style>
 {% endblock %}

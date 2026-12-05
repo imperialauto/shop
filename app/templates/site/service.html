@@ -9,7 +9,7 @@
     <p class="lead">{{ line.intro }}</p>
     <div class="actions">
       {% for label, href in actions %}<a class="btn {{ 'btn-gold' if loop.first else 'btn-outline' }}" href="{{ href }}">{{ label }}</a>{% endfor %}
-      {% if roadside %}<a class="btn btn-outline" href="tel:{{ business.phone_tel }}">Emergency? Call {{ business.phone_display }}</a>{% endif %}
+      {% if roadside %}<a class="btn btn-outline" href="tel:{{ business.phone_tel }}">24/7 emergency? Call {{ business.phone_display }}</a>{% endif %}
     </div>
   </div>
 </section>
@@ -30,6 +30,7 @@
         </div>
         {% endfor %}
       </div>
+      <p class="hint">Prices are subject to change at any time.</p>
       {% endif %}
     </div>
     <div class="panel">
