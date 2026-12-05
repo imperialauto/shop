@@ -10,6 +10,8 @@ BASE = "http://127.0.0.1:8099"
 OUT = Path("walkthrough-output")
 OUT.mkdir(exist_ok=True)
 results = []
+# A real 1x1 PNG for photo uploads.
+ITEM_PNG = __import__("base64").b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urgent"), ("repair-orders", "/ro/"), ("board", "/ro/board"),
          ("ro-new", "/ro/new"), ("ro-detail", "/ro/1"), ("estimates", "/estimates/"), ("invoices", "/invoices/"), ("invoice-detail", "/invoices/1"),
          ("finance", "/finance/"), ("customers", "/customers/"), ("fleet", "/customers/?type_filter=fleet"), ("missing-page", "/ro/99999"), ("customer-new", "/customers/new"),
@@ -765,6 +767,35 @@ def flows(page, device):
         assert page.url.endswith("/customers/new"), page.url
         assert page.input_value("input[name='first_name']") == "Halfway"
     step("report keeps the form", device, report_keeps_form)
+
+    def item_photo_shows_in_photos_card():
+        # Dec 5 live check: a photo added with + Photo on an inspection item didn't show in
+        # Photos & files until the page was reloaded. It should show there at once, with its controls.
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/{context['ro']}", wait_until="networkidle")
+        page.evaluate("window.__stayed = 1")
+        button = page.locator("[data-area-photo]").first
+        area = button.get_attribute("data-area-photo")
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        assert box and box["x"] + box["width"] <= page.viewport_size["width"], "+ Photo is off the screen"
+        shown = page.locator("#evidence li[id^='file-']", has_text=area)
+        before = shown.count()
+        with page.expect_file_chooser() as chooser:
+            button.click()
+        chooser.value.set_files({"name": "walkthrough-item.png", "mimeType": "image/png", "buffer": ITEM_PNG})
+        expect(shown).to_have_count(before + 1, timeout=15000)
+        assert page.evaluate("window.__stayed") == 1, "the page reloaded instead of updating in place"
+        assert "No photos on this job yet" not in page.inner_text("#evidence")
+        latest = shown.last
+        assert latest.locator("select[name=place]").count() == 1, "new photo has no Move control"
+        assert "Hide from customer" in latest.inner_text(), "new photo has no Hide from customer button"
+        assert page.locator(f"[data-area-photos='{area}'] img").count() >= 1, "photo missing from its item row"
+        # The redrawn card's own upload script runs again: picking a file there still submits.
+        assert page.evaluate("document.getElementById('photo-form') !== null")
+        assert not errors, errors
+    step("item photo shows in Photos & files at once", device, item_photo_shows_in_photos_card)
 
     def assistant_key_boxes():
         # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.

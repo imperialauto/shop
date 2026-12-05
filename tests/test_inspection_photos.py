@@ -115,6 +115,20 @@ class InspectionPhotoTests(unittest.TestCase):
         self.assertIn('data-area-photo="Brakes"', page)
         self.assertIn('value="area:Brakes"', page)  # also pickable from Photos & files
 
+    def test_photos_card_redraws_after_an_item_upload(self):
+        # Dec 5: Photos & files kept saying "No photos on this job yet" after + Photo until a reload.
+        page = self.owner.get("/ro/8").text
+        self.assertIn("refreshPhotosCard()", page)
+        self.assertEqual(page.count('id="evidence"'), 1)  # the card the page swaps in place
+        self.area_upload(self.owner, "Brakes", visibility="customer")
+        fresh = self.owner.get("/ro/8").text  # what the redraw fetches
+        card = fresh[fresh.index('id="evidence"'):]
+        self.assertIn('id="file-1"', card)
+        self.assertIn("Brakes · owner", card)
+        self.assertIn("/ro/8/attachments/1/place", card)
+        self.assertIn("Hide from customer", card)
+        self.assertNotIn("No photos on this job yet", card)
+
     def test_photos_follow_the_item_when_the_checklist_is_saved_again(self):
         self.save_inspection(cond_1="now")
         self.area_upload(self.owner, "Brakes", visibility="customer")

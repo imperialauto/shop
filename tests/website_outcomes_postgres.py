@@ -25,12 +25,12 @@ weekday_at = base.weekday_at
 
 
 def the_weekday_after(start: datetime) -> datetime:
-    """The next weekday after start, same time. weekday_at(11, days=8) lands on the same Monday as weekday_at(11)
-    when the tests run on a Saturday or Sunday, so the second booking would clash with the first."""
-    start += timedelta(days=1)
-    while start.weekday() > 4:
-        start += timedelta(days=1)
-    return start
+    """The next weekday after start, same hour. weekday_at(11, days=8) landed on the same Monday as
+    weekday_at(11) whenever the tests ran on a Saturday or Sunday, so the second booking was refused."""
+    later = start + timedelta(days=1)
+    while later.weekday() > 4:
+        later += timedelta(days=1)
+    return later
 BATTERY, ZONE_FEE = 40, 5  # from the made-up price list in public_booking_postgres
 EVERYTHING = (Customer, Vehicle, RepairOrder, Appointment, ServiceLead, DispatchItem)
 
