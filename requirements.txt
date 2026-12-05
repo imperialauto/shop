@@ -16,3 +16,5 @@ google-api-python-client==2.136.0
 google-auth==2.30.0
 apscheduler==3.10.4
 cryptography==50.0.2
+# fastapi 0.162.7 telemetry breaks on opentelemetry-api 1.46.0 (get_logger TypeError: every request 500s)
+opentelemetry-api==1.45.2

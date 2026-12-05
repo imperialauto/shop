@@ -81,6 +81,34 @@
 </div>
 {% endif %}
 
+<!-- Customer sign-off: the customer reads these and signs on the website, from their invoice link -->
+<div class="card mt-4" id="customer-signoff">
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Customer sign-off on the website</h3>
+  {% if signoff_note == 'saved' %}<p class="text-green-400 text-sm mb-2">Saved. The customer sees it on their invoice link.</p>
+  {% elif signoff_note == 'already-signed' %}<p class="text-yellow-400 text-sm mb-2">Already signed, so it can't change.</p>
+  {% elif signoff_note == 'empty' %}<p class="text-yellow-400 text-sm mb-2">Write at least one statement.</p>{% endif %}
+  {% if signoff and signoff.signed_at %}
+    <p class="text-sm">Signed by <b>{{ signoff.signed_name }}</b>, {{ (signoff.signed_at|shop_time).strftime('%b %d, %Y %I:%M %p') }}, ${{ "%.2f"|format(signoff.signed_total or 0) }}, IP {{ signoff.signed_ip }}.</p>
+    <p class="text-stone-500 text-xs mt-1">{{ signoff.signed_user_agent }}</p>
+    {% if invoice.repair_order.public_token %}<a class="text-gold-400 underline text-sm" href="/sign/invoice/{{ invoice.id }}/signed.pdf?token={{ invoice.repair_order.public_token }}" target="_blank">Signed copy (PDF)</a>{% endif %}
+  {% elif can_waive %}
+    <p class="text-stone-500 text-xs mb-2">One statement per line. The customer ticks that they agree and signs. Nothing is sent: they see it when they open their invoice link.</p>
+    <form method="post" action="/invoices/{{ invoice.id }}/signoff" class="flex flex-col gap-2">
+      <label class="form-label">Invoice number they know (optional, e.g. QuickBooks number)</label>
+      <input type="text" name="reference" maxlength="40" class="form-input w-40" value="{{ signoff.reference if signoff and signoff.reference else '' }}" />
+      <label class="form-label">Statements</label>
+      <textarea name="statements" rows="7" class="form-input" required>{{ signoff.statements if signoff else '' }}</textarea>
+      <label class="form-label">Note on the receipt (optional)</label>
+      <input type="text" name="receipt_note" maxlength="500" class="form-input" value="{{ signoff.receipt_note if signoff and signoff.receipt_note else '' }}" />
+      <button type="submit" class="btn-secondary" style="min-height:44px">Save sign-off</button>
+    </form>
+  {% elif signoff %}
+    <p class="text-sm">Waiting for the customer to sign.</p>
+  {% else %}
+    <p class="text-stone-500 text-sm">None.</p>
+  {% endif %}
+</div>
+
 <!-- Add Payment -->
 {% if payment_error %}<p role="alert" style="color:var(--imp-danger); margin:8px 0;">{{ payment_error }}</p>{% endif %}
 {% if balance > 0 %}
