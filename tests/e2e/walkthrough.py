@@ -337,9 +337,9 @@ def flows(page, device):
         assert "Ford Fusion" in body and f"Sample concern number {job}" in body, "vehicle or concern missing"
         assert "$" not in body and "Sample part" not in body, "prices or lines shown to the tech"
         measure(tech, "tech-link", device, 200, errors)
-        with tech.expect_navigation():
-            tech.locator("form[action$='/step'] button", has_text="On the way").click()
-        tech.wait_for_load_state("networkidle")
+        # A shop job (not a mobile visit) shows the shop address and no trip buttons.
+        assert "at the shop" in body.lower() and "Glen Harbor" in body, "shop address missing on a shop job"
+        assert tech.locator("form[action$='/step']").count() == 0, "trip buttons on a shop job"
         tech.fill("#note", "Sample reading 12.4V")
         with tech.expect_navigation():
             tech.locator("#found button[type=submit]").click()
