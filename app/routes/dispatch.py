@@ -24,7 +24,7 @@ from app.dispatch import AUTO_POLICIES, LOCKED_POLICIES, MAKES, POLICIES, PROMIS
 from app.appointment_model import Appointment
 from app import alert_rules, business_settings, approval_links, dispatch_anchor, name_finder, next_action, quo_import, snap_offer, website_alerts
 from app.sending_pause import is_paused, pause, resume
-from app import quick_replies, reply_context, reply_drafts
+from app import line_changes, quick_replies, reply_context, reply_drafts
 from app.dispatch_model import DispatchAudit, DispatchEvent, DispatchItem, DispatchOutbound, DispatchPolicy, DispatchSync, OPEN_STATUSES
 from app.models import Communication, Customer, LineItem, PartsOrder, RepairOrder, Vehicle
 from app.ro_status_policy import CLOSED_STATUSES
@@ -1219,7 +1219,9 @@ def _owner_prepare_link(db: Session, request_: OwnerAction) -> dict:
         task = approval_links.queue(db, ro, request_.customerMessageId, "owner_sms")
     except ValueError:
         return {"ownerReply": "Couldn't prepare the approval link safely; review the RO in the dashboard."}
-    ro.status = "waiting_approval"
+    if ro.status in line_changes.REASK_FROM:
+        # Work already under way keeps its column while the customer answers the added lines.
+        ro.status = "waiting_approval"
     # The pricing task is superseded by one actionable customer-approval item.
     old = db.query(DispatchItem).filter(
         DispatchItem.quo_conversation_id == f"PARTPRICE{ro.id}",

@@ -20,7 +20,7 @@ from app.database import get_db
 from app.models import RepairOrder
 from app.dispatch_model import DispatchAudit
 from app.appointment_model import Appointment
-from app.appointments import AppointmentWindow, AppointmentValidationError, overlaps, validate_slot
+from app.appointments import AppointmentWindow, AppointmentValidationError, canonical_resource, overlaps, resource_key, validate_slot
 
 router = APIRouter()
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), '..', 'templates'))
@@ -87,10 +87,10 @@ def as_window(item: Appointment) -> AppointmentWindow:
 
 
 def find_conflict(db: Session, candidate: AppointmentWindow, exclude_id: int | None = None):
-    """Run inside the advisory lock. Widened query, then exact blocked-time check."""
+    """Run inside the advisory lock. Widened query, then exact blocked-time check. The bay is compared in
+    Python (overlaps), so a row saved as "Bay 1" or " BAY 1 " still clashes with "bay 1"."""
     margin = timedelta(minutes=2 * MAX_TRAVEL_MINUTES)
     query = db.query(Appointment).filter(
-        Appointment.resource_id == candidate.resource_id,
         Appointment.status.in_(ACTIVE_STATUSES),
         Appointment.starts_at < candidate.blocked_until + margin,
         Appointment.ends_at > candidate.blocked_from - margin,
@@ -98,6 +98,14 @@ def find_conflict(db: Session, candidate: AppointmentWindow, exclude_id: int | N
     if exclude_id is not None:
         query = query.filter(Appointment.id != exclude_id)
     return next((item for item in query.all() if overlaps(candidate, as_window(item))), None)
+
+
+def job_visit_at(db: Session, repair_order_id: int, candidate: AppointmentWindow):
+    """The job's own active visit that overlaps the candidate's time (any bay or tech), or None."""
+    visits = db.query(Appointment).filter(Appointment.repair_order_id == repair_order_id,
+                                          Appointment.status.in_(ACTIVE_STATUSES)).all()
+    return next((a for a in visits if _utc(a.starts_at) < candidate.ends_at and candidate.starts_at < _utc(a.ends_at)),
+                None)
 
 
 class AppointmentInput(BaseModel):
@@ -120,7 +128,7 @@ class AppointmentInput(BaseModel):
     @field_validator("resource_id")
     @classmethod
     def normalize_resource(cls, value):
-        value = value.strip().casefold()
+        value = canonical_resource(value)
         if not value:
             raise ValueError("A technician or bay is required.")
         return value
@@ -187,7 +195,20 @@ def create_appointment(db: Session, payload: AppointmentInput, before_commit=Non
         # Never enable this endpoint on unsupported database backends.
         if db.bind.dialect.name != "postgresql":
             raise HTTPException(503, "Concurrent booking requires PostgreSQL.")
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": payload.resource_id})
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource_key(payload.resource_id)})
+        # One job, one visit at a time. Later visits for a multi-day job are fine (the calendar says
+        # "Picking a time adds another visit"), but not a second one over the same time.
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:job))"), {"job": f"job:{payload.repair_order_id}"})
+        same_job = job_visit_at(db, payload.repair_order_id, candidate)
+        if same_job is not None:
+            if (resource_key(same_job.resource_id) == resource_key(candidate.resource_id) and _utc(same_job.starts_at) == candidate.starts_at
+                    and _utc(same_job.ends_at) == candidate.ends_at):
+                # The same booking sent twice (a double tap or a retry): the visit already made stands.
+                db.rollback()
+                return {"id": same_job.id, "status": same_job.status, "repair_order_id": same_job.repair_order_id,
+                        "already_booked": True}
+            raise HTTPException(409, f"Job #{payload.repair_order_id} already has a visit at that time. "
+                                     "Cancel or finish that one first, or pick a time that doesn't overlap it.")
         conflicting = find_conflict(db, candidate)
         if conflicting:
             raise HTTPException(409, "Resource is already booked for this time.")
@@ -227,7 +248,7 @@ def confirm(db: Session, appointment_id: int, actor: str, closed_by: str, before
             raise HTTPException(404, "Appointment not found.")
         if appointment.status != "tentative":
             raise HTTPException(409, "Only tentative appointments can be confirmed.")
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": appointment.resource_id})
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource_key(appointment.resource_id)})
         conflict = find_conflict(db, as_window(appointment), exclude_id=appointment.id)
         if conflict:
             raise HTTPException(409, "Resource has a conflicting appointment.")

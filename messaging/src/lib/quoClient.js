@@ -19,6 +19,8 @@
 // ─────────────────────────────────────────────────────────
 
 const QUO_API_BASE = process.env.QUO_API_BASE_URL || "https://api.quo.com";
+// Every Quo call gives up after this long, so a slow Quo can't hang a send or the poll loop.
+const QUO_TIMEOUT_MS = 15000;
 
 function authHeaders() {
   const apiKey = process.env.QUO_API_KEY;
@@ -30,6 +32,7 @@ async function quoFetch(path, options = {}) {
   const res = await fetch(`${QUO_API_BASE}${path}`, {
     ...options,
     headers: { ...authHeaders(), ...(options.headers || {}) },
+    signal: options.signal || AbortSignal.timeout(QUO_TIMEOUT_MS),
   });
   const json = await res.json().catch(() => null);
   if (!res.ok) {

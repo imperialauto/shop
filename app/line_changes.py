@@ -25,8 +25,9 @@ from app.models import LineItem, RepairOrder
 FIELDS = ("description", "item_type", "quantity", "unit_price", "taxable")
 EDITABLE_TYPES = ("labor", "part", "sublet", "misc")
 SENT = ("pending", "approved", "declined")
-# Board columns a job moves back to "Waiting approval" from when changes go out. Work already
-# under way on approved lines (in progress, waiting parts) keeps its column.
+# Board columns a job moves to "Waiting approval" from when an estimate, added lines or changes go
+# out: a job not yet started (an approved job gets asked again). Work under way (parts ordered, in
+# progress, complete) keeps its column; its new lines still wait on the customer.
 REASK_FROM = ("intake", "diagnosing", "approval_received", "waiting_approval")
 WAS_LABEL = {"approved": "approved", "pending": "waiting on customer", "declined": "declined"}
 
