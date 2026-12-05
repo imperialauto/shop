@@ -264,10 +264,8 @@ def recommended(ro) -> dict:
 
 def display_name(line) -> str:
     """A line as the customer reads it: without the shop's OPTIONAL prefix."""
-    text = (line.description or "").strip()
-    if text.upper().startswith("OPTIONAL"):
-        text = text[len("OPTIONAL"):].lstrip(" :-–—").strip() or text
-    return text
+    from app import estimate_pdf
+    return estimate_pdf.plain_name(line)
 
 
 def photos(db: Session, ro, notes: dict) -> dict:

@@ -51,6 +51,11 @@ class SuppliesSplitTests(unittest.TestCase):
         self.assertEqual([li.total for li in supplies], [18.00])
         self.assertEqual(sum(li.total for li in split["listed"]), 402.99)
 
+    def test_plain_name_drops_the_optional_prefix(self):
+        self.assertEqual(estimate_pdf.plain_name(line("OPTIONAL: Engine air filter", "part", 1, 50)), "Engine air filter")
+        self.assertEqual(estimate_pdf.plain_name(line("OPTIONAL Oil pan gasket", "part", 1, 50)), "Oil pan gasket")
+        self.assertEqual(estimate_pdf.plain_name(line("Front brakes", "labor", 1, 50)), "Front brakes")
+
     def test_no_add_ons_leaves_supplies_alone(self):
         ro = job(line("Front brakes", "labor", 1.5, 150), line(SUPPLIES, "misc", 1, 18.00))
         self.assertEqual(estimate_pdf.totals(ro)["recommended"]["total"], 243.00)

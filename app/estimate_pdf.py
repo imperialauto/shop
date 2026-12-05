@@ -39,6 +39,14 @@ def tax_rate() -> float:
     return SHOP_TAX_RATE
 
 
+def plain_name(line) -> str:
+    """A line as the customer reads it: without the shop's OPTIONAL prefix."""
+    text = (line.description or "").strip()
+    if text.upper().startswith("OPTIONAL"):
+        text = text[len("OPTIONAL"):].lstrip(" :-\u2013\u2014").strip() or text
+    return text
+
+
 def is_optional(line) -> bool:
     """An add-on the customer hasn't said yes to yet. Once they approve it, it is part of the job
     (found Dec 4: an approved add-on stayed under "Recommended next" and out of the total)."""
@@ -239,10 +247,12 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
     for li in notes:  # $0 note lines: findings, diagnostic credit
         story += [para(li.description), Spacer(1, 4)]
 
-    def item_table(lines, money_rows, strike=False):
+    def item_table(lines, money_rows, strike=False, plain=False):
         rows = [["Description", "Qty", "Unit", "Amount"]]
         for li in lines:
-            rows.append([para(li.description, "struck" if strike else "cell"), _qty(li), _money(li.unit_price),
+            # Under an add-ons heading the shop's OPTIONAL prefix only repeats the heading (Dec 5).
+            name = plain_name(li) if plain else li.description
+            rows.append([para(name, "struck" if strike else "cell"), _qty(li), _money(li.unit_price),
                          "declined" if strike else _money(li.total)])
         first_total = len(rows)
         rows += money_rows
@@ -311,10 +321,10 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
                                    ("FONTSIZE", (0, 0), (-1, -1), 9), ("LINEABOVE", (0, 0), (-1, 0), 1.5, purple)]))
         if invoice:
             story += [para("RECOMMENDED NEXT (not done, not billed)", "label"),
-                      item_table(optional, money_rows(sums["optional"], "RECOMMENDED NEXT TOTAL")), Spacer(1, 10)]
+                      item_table(optional, money_rows(sums["optional"], "RECOMMENDED NEXT TOTAL"), plain=True), Spacer(1, 10)]
         else:
             story += [para("OPTIONAL ADD-ONS (approve or decline each one)", "label"),
-                      item_table(optional, money_rows(sums["optional"], "OPTIONAL ADD-ONS TOTAL")), Spacer(1, 4),
+                      item_table(optional, money_rows(sums["optional"], "OPTIONAL ADD-ONS TOTAL"), plain=True), Spacer(1, 4),
                       grand, Spacer(1, 10)]
     if declined and not invoice:
         story += [para("DECLINED", "label"), item_table(declined, [], strike=True), Spacer(1, 10)]
