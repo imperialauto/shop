@@ -57,7 +57,7 @@ class TechLinkTests(unittest.TestCase):
             db.add(Vehicle(id=1, customer_id=1, year=2008, make="Volvo", model="S80"))
             db.add(RepairOrder(id=23, customer_id=1, vehicle_id=1, status="diagnosing", public_token="tok23",
                                concern="No crank, headlights won't stay on. Call me at 602-555-0111. Quoted $150."))
-            db.add(LineItem(repair_order_id=23, description="Battery test", quantity=1, unit_price=150))
+            db.add(LineItem(repair_order_id=23, description="Battery load test", quantity=1, unit_price=150))
             db.add(Appointment(repair_order_id=23, resource_id="mobile", location="mobile", status="confirmed",
                                starts_at=datetime.now(timezone.utc) + timedelta(hours=1),
                                ends_at=datetime.now(timezone.utc) + timedelta(hours=2)))
@@ -205,7 +205,7 @@ class TechLinkTests(unittest.TestCase):
         for shown in ("Job #23 for Alex", "2008 Volvo S80", "12345 W El Mirage Rd", "Customer: Dana", "On the way",
                       "No crank, headlights won't stay on"):
             self.assertIn(shown, shown_text)
-        for hidden in ("$", "150", "602-555-0111", "Fixture", "Battery test", "Quoted"):
+        for hidden in ("$", "150", "602-555-0111", "Fixture", "Battery load test", "Quoted"):
             self.assertNotIn(hidden, shown_text)
 
         # Trip, note and photo all land on job 23 as Alex.
