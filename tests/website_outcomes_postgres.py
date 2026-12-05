@@ -22,6 +22,15 @@ from app.public_site import DIESEL_SERVICE_CALL  # noqa: E402
 from app.routes.live import phoenix_label  # noqa: E402
 
 weekday_at = base.weekday_at
+
+
+def the_weekday_after(start: datetime) -> datetime:
+    """The next weekday after start, same time. weekday_at(11, days=8) lands on the same Monday as weekday_at(11)
+    when the tests run on a Saturday or Sunday, so the second booking would clash with the first."""
+    start += timedelta(days=1)
+    while start.weekday() > 4:
+        start += timedelta(days=1)
+    return start
 BATTERY, ZONE_FEE = 40, 5  # from the made-up price list in public_booking_postgres
 EVERYTHING = (Customer, Vehicle, RepairOrder, Appointment, ServiceLead, DispatchItem)
 
@@ -117,7 +126,7 @@ class WebsiteOutcomes(unittest.TestCase):
     def test_a_returning_customer_is_not_made_twice(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8))))
+        self.book(self.form(self.slot(the_weekday_after(weekday_at(11)))))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle'], counts['Appointment'], counts['RepairOrder']),
                          (1, 1, 2, 2))
@@ -125,14 +134,14 @@ class WebsiteOutcomes(unittest.TestCase):
     def test_a_returning_customer_with_a_different_car_gets_that_car_added(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8)), year='2019', make='Honda', model='Civic'))
+        self.book(self.form(self.slot(the_weekday_after(weekday_at(11))), year='2019', make='Honda', model='Civic'))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle']), (1, 2))
 
     def test_someone_else_with_the_same_phone_is_not_merged_into_the_customer(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8)), last_name='Stranger'))
+        self.book(self.form(self.slot(the_weekday_after(weekday_at(11))), last_name='Stranger'))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle']), (2, 2))  # no peeking at another person's car
 
