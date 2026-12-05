@@ -273,9 +273,13 @@ def recommended(ro) -> dict:
 
 
 def display_name(line) -> str:
-    """A line as the customer reads it: without the shop's OPTIONAL prefix."""
-    from app import estimate_pdf
-    return estimate_pdf.plain_name(line)
+    """A line as the customer reads it: without the shop's OPTIONAL prefix, and without a "[Job name] " prefix,
+    which the approval page shows once as the job's heading (#324)."""
+    from app import approval_jobs
+    text = approval_jobs.display(line.description).strip()
+    if text.upper().startswith("OPTIONAL"):
+        text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
+    return text
 
 
 def photos(db: Session, ro, notes: dict) -> dict:

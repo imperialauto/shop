@@ -15,7 +15,7 @@ from app.main import app
 from app.models import Customer, LineItem, RepairOrder, Vehicle
 
 
-class SignPageDiscountTests(unittest.TestCase):
+class _DiscountJob(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         Base.metadata.create_all(self.engine)
@@ -56,6 +56,8 @@ class SignPageDiscountTests(unittest.TestCase):
         app.dependency_overrides.pop(get_db, None)
         self.engine.dispose()
 
+
+class SignPageDiscountTests(_DiscountJob):
     def test_discount_counts_and_shows(self):
         page = self.client.get("/sign/ro/disc-token-1234").text
         self.assertIn("Inspection discount", page)
@@ -81,3 +83,35 @@ class SignPageDiscountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignPageJobsWithSuppliesTests(_DiscountJob):
+    """After #324 (approve a job as a whole): a job's labor still moves the shop supplies line, a shop discount
+    still shows, and job names never show in brackets to the customer."""
+
+    def setUp(self):
+        super().setUp()
+        from app import shop_supplies
+        with self.Session() as db:
+            ro = db.query(RepairOrder).filter_by(public_token="disc-token-1234").one()
+            db.add_all([
+                LineItem(repair_order_id=ro.id, description="[Front brakes] Brake pads", item_type="part", quantity=1,
+                         unit_price=100.00, approval="pending"),
+                LineItem(repair_order_id=ro.id, description="[Front brakes] Replace front pads", item_type="labor",
+                         quantity=1, unit_price=150.00, approval="pending"),
+                LineItem(repair_order_id=ro.id, description="Shop supplies (8% of labor)", item_type="misc", quantity=1,
+                         unit_price=12.00, approval="pending"),
+            ])
+            db.commit()
+            supplies = db.query(LineItem).filter_by(description="Shop supplies (8% of labor)").one()
+            self.supplies_auto = shop_supplies.is_auto(supplies)
+
+    def test_job_radio_carries_its_labor_for_supplies(self):
+        page = self.client.get("/sign/ro/disc-token-1234").text
+        self.assertIn('data-labor-amount="150.00" required> Approve job', page)
+        self.assertIn("Inspection discount", page)
+        rows = " ".join(re.findall(r'<td class="td-desc">\s*([^<]+?)\s*<', page))
+        self.assertIn("Brake pads", rows)
+        self.assertNotIn("[Front brakes]", rows)
+        if self.supplies_auto:
+            self.assertIn('id="supplies-amt"', page)
