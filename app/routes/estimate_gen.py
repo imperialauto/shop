@@ -78,13 +78,13 @@ Rules:
 
 @router.get("/", response_class=HTMLResponse)
 async def estimate_gen_page(request: Request, db: Session = Depends(get_db)):
+    """Estimates are the jobs waiting on the customer's approval. The old AI estimate
+    guesser is gone; its page sends you there."""
     try:
-        user = get_current_user(request, db)
+        get_current_user(request, db)
     except HTTPException:
         return RedirectResponse("/login", status_code=302)
-    return templates.TemplateResponse(
-        "estimates/generate.html", {"request": request, "user": user}
-    )
+    return RedirectResponse("/ro/?status=waiting_approval", status_code=302)
 
 
 @router.post("/generate", response_class=HTMLResponse)
@@ -330,8 +330,9 @@ async def create_ro_from_estimate(
         digits = "".join(c for c in phone_number if c.isdigit())[-10:]
         normalized = "+1" + digits if len(digits) == 10 else ""
         # Match however the number was saved before, by its last ten digits.
-        customer = next((c for c in db.query(Customer).filter(Customer.phone.isnot(None)).all()
-                         if digits and "".join(ch for ch in c.phone if ch.isdigit())[-10:] == digits), None)
+        from app import phone_lookup
+        customer = next((c for c in (phone_lookup.candidates(db, digits) if digits else [])
+                         if "".join(ch for ch in c.phone if ch.isdigit())[-10:] == digits), None)
 
     if not customer:
         parts = data.get("name", "Unknown").split(maxsplit=1)

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.models import RepairOrder
-from app.ro_status_policy import CLOSED_STATUSES, is_open
+from app.ro_status_policy import CLOSED_STATUSES, is_open, paid_by_uhaul
 
 WAITING_DAYS = 14   # pending lines with no answer for this long
 STALE_DAYS = 60     # open job with no activity for this long
@@ -117,7 +117,8 @@ def _same_customer(a, b) -> bool:
 
 
 def _open_jobs(db: Session):
-    return (db.query(RepairOrder)
+    from app.open_jobs import EAGER  # lines, invoices, customer and vehicle in a few queries, not per job
+    return (db.query(RepairOrder).options(*EAGER)
             .filter((RepairOrder.status.is_(None)) | (RepairOrder.status.notin_(CLOSED_STATUSES)))
             .order_by(RepairOrder.id)
             .all())
@@ -156,7 +157,7 @@ def _status_flags(ro, lines):
         flags.append(_flag("status_waiting_no_pending",
                            "It says Waiting on approval but nothing is waiting on the customer; "
                            "move it to the status it's really at."))
-    if status in ("in_progress", "waiting_parts", "complete") and not approved:
+    if status in ("in_progress", "waiting_parts", "complete") and not approved and not paid_by_uhaul(ro):
         flags.append(_flag("status_no_approved",
                            f"It says {word} but no line is approved; record the customer's yes "
                            f"or move the job back."))
@@ -261,9 +262,10 @@ def for_job(db: Session, ro: RepairOrder, *, now=None, _open_jobs_cache=None) ->
     return flags
 
 
-def open_jobs_with_flags(db: Session, limit: int = 20, *, now=None) -> list[tuple]:
-    """Open jobs that have at least one flag, as (ro, flags): most warnings first, then oldest job."""
-    jobs = _open_jobs(db)
+def open_jobs_with_flags(db: Session, limit: int = 20, *, now=None, jobs=None) -> list[tuple]:
+    """Open jobs that have at least one flag, as (ro, flags): most warnings first, then oldest job.
+    `jobs` is open_jobs.load(db) when the page already has it."""
+    jobs = _open_jobs(db) if jobs is None else sorted(jobs, key=lambda ro: ro.id)
     out = []
     for ro in jobs:
         flags = for_job(db, ro, now=now, _open_jobs_cache=jobs)

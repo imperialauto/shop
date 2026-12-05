@@ -1,0 +1,71 @@
+{# Port to port on a mobile job: left shop, on site, work done, back at shop. app/port_times.py #}
+<div class="card mb-4" id="trip">
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Port to port{% if trip.total %} · <span class="normal-case text-stone-200">{{ trip.total }}</span>{% endif %}</h3>
+  {% if trip_note %}<p class="text-sm text-amber-200" role="status" style="margin:0 0 8px;">{{ trip_note }}</p>{% endif %}
+  <div style="display:flex; flex-wrap:wrap; gap:8px;">
+    {% set names = {'left': 'Leaving now', 'on_site': 'On site', 'done': 'Work done', 'back': 'Back at shop'} %}
+    {% if trip.next %}
+    <form method="post" action="/ro/{{ ro.id }}/trip/step" style="margin:0;"><input type="hidden" name="to" value="{{ trip.next }}"><button class="btn-primary" type="submit" style="min-height:44px;">{{ names[trip.next] }}</button></form>
+    {% if trip.next in ('on_site', 'done') %}<form method="post" action="/ro/{{ ro.id }}/trip/step" style="margin:0;"><input type="hidden" name="to" value="back"><button class="btn-secondary" type="submit" style="min-height:44px;">Back at shop</button></form>{% endif %}
+    {% endif %}
+    {% if trip.next != 'left' %}<form method="post" action="/ro/{{ ro.id }}/trip/step" style="margin:0;"><input type="hidden" name="to" value="undo"><button class="btn-secondary" type="submit" style="min-height:44px;">Undo last step</button></form>{% endif %}
+  </div>
+  <ul style="list-style:none; margin:10px 0 0; padding:0;" class="text-sm">
+    {% for s in trip.steps %}
+    <li style="display:flex; justify-content:space-between; gap:12px; padding:3px 0;"><span class="text-stone-400">{{ s.label }}</span><span>{{ s.at or '—' }}{% if s.at and s.phone %} <span class="text-xs text-stone-500">by phone</span>{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% if trip.total %}
+  <p class="text-sm text-stone-300" style="margin:8px 0 0;" id="trip-billing">
+    {% if trip.travel %}Travel {{ trip.travel }} ({{ trip.travel_hours }} h){% if trip.site %}, on site {{ trip.site }}{% endif %}. At the ${{ '%.0f'|format(trip.rate) }} mobile rate, travel comes to ${{ '%.2f'|format(trip.travel_cost) }}.
+    {% else %}Port to port {{ trip.total }} ({{ trip.total_hours }} h). Mark Work done next time to split travel from time on site.{% endif %}
+  </p>
+  {% endif %}
+  {% if trip.watch %}
+  <p id="trip-geo" class="text-sm text-stone-400" style="margin:8px 0 0;" data-id="{{ ro.id }}" data-lat="{{ trip.lat }}" data-lng="{{ trip.lng }}" data-near="{{ trip.near }}">Keep this page open on the way and On site marks itself when you get to the job site.</p>
+  {% elif trip.next in ('left', 'on_site') %}
+  <form method="post" action="/ro/{{ ro.id }}/trip/where" style="margin:10px 0 0;">
+    <label class="form-label" for="trip-loc">Job site{% if trip.address and not trip.on_map %} <span class="text-xs text-stone-500">(not on the map yet, so tap On site when you get there)</span>{% elif trip.on_map %} <span class="text-xs text-stone-500">(on the map: On site marks itself)</span>{% endif %}</label>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;"><input id="trip-loc" name="location" value="{{ trip.address }}" maxlength="600" class="form-input" style="min-height:44px; flex:1 1 220px;" placeholder="Street, city"><button class="btn-secondary" type="submit" style="min-height:44px;">Save address</button></div>
+  </form>
+  {% endif %}
+  {% if trip.next != 'left' %}
+  <details style="margin-top:10px;">
+    <summary class="text-sm text-stone-400" style="cursor:pointer;">Fix a time</summary>
+    <form method="post" action="/ro/{{ ro.id }}/trip/times" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-top:8px;">
+      {% for s in trip.steps %}
+      <div><label class="form-label" for="trip-{{ s.step }}">{{ s.label }}</label><input id="trip-{{ s.step }}" type="datetime-local" name="{{ s.step }}" value="{{ s.edit }}" class="form-input" style="min-height:44px;"></div>
+      {% endfor %}
+      <div style="align-self:end;"><button class="btn-secondary" type="submit" style="min-height:44px;">Save times</button></div>
+    </form>
+  </details>
+  {% endif %}
+</div>
+{% if trip.watch %}
+<script>
+(function () {
+  var el = document.getElementById('trip-geo');
+  if (!el || !navigator.geolocation) { if (el) el.textContent = "This phone can't share its location here. Tap On site when you get there."; return; }
+  var lat = +el.dataset.lat, lng = +el.dataset.lng, near = +el.dataset.near, sent = false, watch;
+  var meters = function (a, b, c, d) {
+    var r = 6371000, p1 = a * Math.PI / 180, p2 = c * Math.PI / 180, dp = (c - a) * Math.PI / 180, dl = (d - b) * Math.PI / 180;
+    var h = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+    return 2 * r * Math.asin(Math.sqrt(h));
+  };
+  watch = navigator.geolocation.watchPosition(function (pos) {
+    var c = pos.coords, away = meters(c.latitude, c.longitude, lat, lng);
+    if (away > near) { el.textContent = 'About ' + (away / 1609.34).toFixed(1) + ' miles to the job site. On site marks itself when you get there.'; return; }
+    if (sent) return;
+    sent = true;
+    fetch('/ro/' + el.dataset.id + '/trip/arrived', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify({ lat: c.latitude, lng: c.longitude, accuracy: c.accuracy }) })
+      .then(function (r) { return r.json().then(function (j) { return [r.ok, j]; }); })
+      .then(function (x) { el.textContent = x[1].said || ''; if (x[0]) { navigator.geolocation.clearWatch(watch); setTimeout(function () { location.reload(); }, 800); } else { sent = false; } })
+      .catch(function () { sent = false; });
+  }, function () { el.textContent = 'Location is off for this page. Tap On site when you get there.'; },
+  { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  // Stop following the phone's location once another page loads in its place.
+  if (window.appOnLeave) window.appOnLeave(function () { navigator.geolocation.clearWatch(watch); });
+})();
+</script>
+{% endif %}

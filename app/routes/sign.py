@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models import RepairOrder, Invoice
 from datetime import datetime, timezone
 
-from app import money_rules
+from app import money_rules, invoice_signoff
 from app import line_changes, approval_links, approval_options, deposit_requests, next_visit, referrals, website_alerts
 import os
 import secrets
@@ -35,9 +35,16 @@ def _customer_photos(ro):
     for f in ro_evidence.attachments_for(db, ro.id, customer_only=True):
         if f.line_item_id in shown:
             by_line.setdefault(f.line_item_id, []).append(f)
-        else:
+        elif not ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
             gallery.append(f)
     return by_line, gallery
+
+
+def _customer_docs(ro):
+    from sqlalchemy.orm import object_session
+    from app.routes import ro_evidence
+    db = object_session(ro)
+    return ro_evidence.customer_documents(db, ro.id) if db is not None else []
 
 
 CLOSED_NOTE = ("This estimate is closed because the job was already billed or picked up. "
@@ -66,8 +73,9 @@ def _sign_page(request, ro, error=None, status=200):
     line_photos, job_photos = _customer_photos(ro)
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
-        "line_photos": line_photos, "job_photos": job_photos,
+        "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
+        "no_charge_ids": {li.id for li in pending if money_rules.no_charge(li)},
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed),
@@ -103,7 +111,8 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
         # An old link must not approve work after the bill went out or the car left: the customer
         # would be agreeing to lines that aren't on the invoice they were sent.
         return _sign_page(request, ro, CLOSED_NOTE, 409)
-    decisions = {li.id: form.get(f"line_{li.id}") for li in pending}
+    # A $0 line (warranty swap, parts not billed) has nothing to decide: it is recorded as approved.
+    decisions = {li.id: ("approved" if money_rules.no_charge(li) else form.get(f"line_{li.id}")) for li in pending}
     if any(choice not in ("approved", "declined") for choice in decisions.values()):
         return _sign_page(request, ro, "Choose Approve or Decline for each item.", 422)
     if len(approval_options.groups(pending)) > 1:
@@ -161,8 +170,7 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
 
 # ── Invoice signing (at pickup / final bill) ────────────────────────────────
 
-@router.get("/invoice/{invoice_id}", response_class=HTMLResponse)
-def sign_invoice_page(request: Request, invoice_id: int, token: str = "", db: Session = Depends(get_db)):
+def _customer_invoice(db, invoice_id: int, token: str):
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
     if (
         not invoice
@@ -173,46 +181,90 @@ def sign_invoice_page(request: Request, invoice_id: int, token: str = "", db: Se
         or link_expired(invoice.repair_order)
     ):
         raise HTTPException(status_code=404, detail="Not found")
+    return invoice
+
+
+def _invoice_page(request, db, invoice, error: str = "", status_code: int = 200):
+    signoff = invoice_signoff.for_invoice(db, invoice)
+    signed = bool(signoff.signed_at) if signoff else bool(invoice.customer_signed_at)
+    lines = [li for li in invoice.repair_order.line_items if li.billable]
     return templates.TemplateResponse("sign_invoice.html", {
-        "request": request, "invoice": invoice, "ro": invoice.repair_order,
+        "request": request, "invoice": invoice, "ro": invoice.repair_order, "error": error,
+        "lines": lines, "signoff": signoff, "signed": signed,
+        "statements": invoice_signoff.statement_lines(signoff.signed_statements or signoff.statements) if signoff else [],
+        "label": invoice_signoff.label(invoice, signoff),
+        "can_sign": not signed and (invoice.status == "sent" or (signoff is not None and invoice.status == "paid")),
+        "paid_in_full": invoice_signoff.paid_in_full(invoice),
+        "paid_amount": invoice_signoff.amounts(invoice)[0], "balance_due": invoice_signoff.amounts(invoice)[1],
         "next_visit": next_visit.receipt_line(invoice),
         "share": referrals.share_line(db, invoice),
-    }, headers=PRIVATE_PAGE)
+    }, headers=PRIVATE_PAGE, status_code=status_code)
+
+
+@router.get("/invoice/{invoice_id}", response_class=HTMLResponse)
+def sign_invoice_page(request: Request, invoice_id: int, token: str = "", db: Session = Depends(get_db)):
+    return _invoice_page(request, db, _customer_invoice(db, invoice_id, token))
 
 
 @router.post("/invoice/{invoice_id}", response_class=HTMLResponse)
 async def sign_invoice_submit(request: Request, invoice_id: int, token: str = "", db: Session = Depends(get_db)):
-    invoice = db.query(Invoice).filter(Invoice.id == invoice_id).first()
-    if (
-        not invoice
-        or invoice.status not in ("sent", "paid")
-        or len(token) < 16
-        or not invoice.repair_order.public_token
-        or not secrets.compare_digest(invoice.repair_order.public_token, token)
-        or link_expired(invoice.repair_order)
-    ):
-        raise HTTPException(status_code=404, detail="Not found")
-
-    if invoice.customer_signed_at or invoice.status == "paid":
+    invoice = _customer_invoice(db, invoice_id, token)
+    signoff = invoice_signoff.for_invoice(db, invoice)
+    already = signoff.signed_at if signoff else invoice.customer_signed_at
+    if already or (invoice.status == "paid" and signoff is None):
         return RedirectResponse(f"/sign/invoice/{invoice_id}?token={token}", status_code=303)
 
     form = await request.form()
-    signature_data = form.get("signature_data", "").strip()
-    approved_by = form.get("approved_by", "").strip()
+    signature_data = (form.get("signature_data") or "").strip()
+    approved_by = (form.get("approved_by") or "").strip()
 
-    if not signature_data or signature_data in ("data:,", ""):
-        return templates.TemplateResponse("sign_invoice.html", {
-            "request": request, "invoice": invoice, "ro": invoice.repair_order,
-            "error": "Please draw your signature before submitting.",
-        }, headers=PRIVATE_PAGE)
+    if not signature_data.startswith("data:image/png;base64,") or len(signature_data) < 40:
+        return _invoice_page(request, db, invoice, "Please draw your signature before submitting.", 400)
+    if signoff is not None and form.get("agree") != "yes":
+        return _invoice_page(request, db, invoice, "Please read the statements and tick the box to agree.", 400)
+    if signoff is not None and not approved_by:
+        return _invoice_page(request, db, invoice, "Please type your full name.", 400)
 
     invoice.customer_signature = signature_data
     invoice.customer_approved_by = approved_by or "Customer"
     invoice.customer_signed_at = datetime.utcnow()
+    if signoff is not None:
+        invoice_signoff.record(signoff, invoice, request, invoice.customer_approved_by, signature_data)
+        ro = invoice.repair_order
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        note = (f"{invoice.customer_approved_by} signed the {invoice_signoff.label(invoice, signoff)} sign-off on the website "
+                f"{stamp} (${signoff.signed_total:,.2f}, IP {signoff.signed_ip}).")
+        ro.tech_notes = f"{ro.tech_notes.rstrip()}\n{note}" if ro.tech_notes else note
     # Signing acknowledges the document; only actual payment records can settle it.
     db.commit()
+    return RedirectResponse(f"/sign/invoice/{invoice_id}?token={token}&signed=1", status_code=303)
 
-    return templates.TemplateResponse("sign_complete.html", {
-        "request": request, "ro": invoice.repair_order, "doc_type": "invoice",
-    }, headers=PRIVATE_PAGE)
 
+def _pdf(content: bytes, filename: str):
+    from fastapi.responses import Response
+    return Response(content, media_type="application/pdf", headers={
+        **PRIVATE_PAGE, "Content-Disposition": f'inline; filename="{filename}"'})
+
+
+@router.get("/invoice/{invoice_id}/receipt.pdf")
+def invoice_receipt_pdf(invoice_id: int, token: str = "", db: Session = Depends(get_db)):
+    """The paid receipt to keep. Only once the invoice is paid in full."""
+    from app import invoice_documents
+    invoice = _customer_invoice(db, invoice_id, token)
+    if not invoice_signoff.paid_in_full(invoice):
+        raise HTTPException(status_code=404, detail="Not found")
+    signoff = invoice_signoff.for_invoice(db, invoice)
+    name = invoice_signoff.label(invoice, signoff).replace(" ", "_").replace("#", "")
+    return _pdf(invoice_documents.receipt_pdf(invoice, signoff), f"Imperial_Auto_Care_Receipt_{name}.pdf")
+
+
+@router.get("/invoice/{invoice_id}/signed.pdf")
+def invoice_signed_pdf(invoice_id: int, token: str = "", db: Session = Depends(get_db)):
+    """The signed sign-off, with the signature and when and where it was signed."""
+    from app import invoice_documents
+    invoice = _customer_invoice(db, invoice_id, token)
+    signoff = invoice_signoff.for_invoice(db, invoice)
+    if signoff is None or not signoff.signed_at:
+        raise HTTPException(status_code=404, detail="Not found")
+    name = invoice_signoff.label(invoice, signoff).replace(" ", "_").replace("#", "")
+    return _pdf(invoice_documents.signed_pdf(invoice, signoff), f"Imperial_Auto_Care_Signed_{name}.pdf")

@@ -63,6 +63,7 @@ def current() -> dict:
         "automatic_customer_followups": (store.raw("automatic_customer_followups") or "").strip().lower() == "true",
         "next_visit_offer": (store.raw("next_visit_offer") or "").strip().lower() == "true",
         "automatic_review_text": (store.raw("automatic_review_text") or "").strip().lower() == "true",
+        "automatic_service_checkin": (store.raw("automatic_service_checkin") or "").strip().lower() == "true",
         "google_review_link": (store.raw("google_review_link") or "").strip() or review_requests.DEFAULT_LINK,
         "automatic_deposit_text": (store.raw("automatic_deposit_text") or "").strip().lower() == "true",
         "automatic_pickup_text": (store.raw("automatic_pickup_text") or "").strip().lower() == "true",
@@ -156,6 +157,8 @@ def parse(form) -> dict:
             raise Invalid("Google review link: paste the link from Ask for reviews on your Google Business Profile. It starts with https://g.page/r/")
         alerts["automatic_review_text"] = str(form.get("automatic_review_text") == "on").lower()
         alerts["google_review_link"] = link
+    if "automatic_service_checkin_shown" in form:
+        alerts["automatic_service_checkin"] = str(form.get("automatic_service_checkin") == "on").lower()
     if "automatic_deposit_text_shown" in form:
         alerts["automatic_deposit_text"] = str(form.get("automatic_deposit_text") == "on").lower()
     if "automatic_pickup_text_shown" in form:
@@ -178,8 +181,10 @@ def parse(form) -> dict:
             "on": form.get("shop_supplies_on") == "on",
             "rate": _number(form.get("shop_supplies_percent", "").strip().rstrip("%"), "Shop supplies percent",
                             0.5, 50, whole=False) / 100,
-            "cap": _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
-                           0, 1000, whole=False),
+            # Blank means no cap.
+            "cap": (None if not form.get("shop_supplies_cap", "").strip().lstrip("$")
+                    else _number(form.get("shop_supplies_cap", "").strip().lstrip("$"), "Shop supplies most per job",
+                                 0, 1000, whole=False)),
             "waived": saved_rule["waived"],
         }
     if any(k.startswith("pay_") for k in form.keys()) or form.get("payment_methods_shown") == "1":

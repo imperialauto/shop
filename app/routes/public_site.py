@@ -35,9 +35,9 @@ from app.appointment_model import Appointment, BookingSlot
 from app.appointments import PHOENIX, AppointmentValidationError, AppointmentWindow, validate_slot
 from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
-from app.public_site import (visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
+from app.public_site import (GOOGLE_RATING, REVIEWS, visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, diesel_zone, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
 from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
@@ -54,13 +54,21 @@ CONTACT_OPTIONS = OrderedDict([("text", "Text"), ("call", "Call"), ("email", "Em
 
 FAQ = (
     ("Where are you located?", "7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307."),
-    ("What are your hours?", "Monday to Friday 11 AM to 7 PM, Saturday 12 PM to 5 PM. Closed Sunday, except qualifying emergency roadside service."),
+    ("How far do you travel?", "We serve Phoenix, Glendale and beyond. Longer trips are quoted by mileage."),
+    ("What are your hours?", "The shop is open Monday to Friday 11 AM to 7 PM and Saturday 12 PM to 5 PM. "
+                              "Roadside and mobile diesel service runs 24 hours a day, 7 days a week. "
+                              "After shop hours: a $350 call-out fee to come out, then $262.50 an hour for the work. Holidays: a $350 call-out fee, then $300 an hour."),
     ("Can I book online?", "Standard services can be booked online when a time is open. Complex repairs need an estimate and your approval first."),
-    ("Do you come to me?", "Selected services can be done at your location, depending on your address. A mobile fee and travel time apply where shown."),
+    ("Do you come to me?", "Selected services can be done at your location, depending on your address. Mobile visits have a service call "
+                            "fee: $75 to $150 for cars, based on distance, and $175 and up for diesel. The $75 call gets us "
+                            "on site for a quick look and a basic check engine light scan. It isn't taken off the repair."),
     ("Will I get an estimate before repairs?", "Yes. Complex repairs start with an estimate, and work starts after you approve it."),
     ("How do I check on my vehicle?", "Use the repair status page with your reference number and phone number."),
-    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks and fleet units."),
-    ("Do you tow?", "Yes. Send a towing request with the location and we will confirm it with you before anyone is dispatched."),
+    ("Do you work on semis and 18-wheelers?", "Yes. We repair heavy-duty diesel trucks and do roadside jump starts and no-start calls for semis, box trucks "
+                                               "and fleet units. Roadside calls for semis run 24/7."),
+    ("Do you tow?", "Yes. Towing is $95 plus $4 a mile. Send a towing request with the location and we will confirm it with you "
+                    "before anyone is dispatched."),
+    ("How can I pay?", "Card, Zelle, Apple Pay or cash."),
 )
 STATUS_LIMIT = SubmissionLimiter(limit=20, control="status_hourly_limit")
 RECENT_MINUTES = 30  # the same form sent again in this window returns the first reference
@@ -138,7 +146,7 @@ def _site_controls() -> dict:
 def render(request: Request, name: str, status_code: int = 200, form_page: bool = False, **context):
     can_index = indexable() and not form_page
     base = {
-        "request": request, "business": BUSINESS, "service_lines": visible_lines(), "line_actions": line_actions,
+        "request": request, "business": BUSINESS, "google_rating": GOOGLE_RATING, "reviews": REVIEWS, "service_lines": visible_lines(), "line_actions": line_actions,
         "hidden_services": hidden_slugs(), "site_controls": _site_controls(),
         "indexable": indexable(), "seo_noindex": not can_index,
         "canonical_url": canonical_url(request.url.path) if can_index else None,
@@ -253,7 +261,45 @@ async def status_find(request: Request, db: Session = Depends(get_db)):
     order = db.get(RepairOrder, int(digits)) if digits and len(digits) <= 9 else None
     if order is None or not order.public_token or not phone or phone_digits(order.customer.phone) != phone:
         return status_page(request, 404, "We could not match that reference and phone number.")
-    return RedirectResponse(f"/status/{order.public_token}", status_code=303)
+    # A job number and phone are easy to come by, so this gives a view-only page. Approving,
+    # signing and photos stay behind the private link the shop texts the customer.
+    request.session["site_status_view"] = {"ro": order.id, "at": int(time.time())}
+    return RedirectResponse("/site/status/view", status_code=303)
+
+
+STATUS_VIEW_SECONDS = 30 * 60
+
+
+@router.get("/status/view", response_class=HTMLResponse)
+def status_view(request: Request, db: Session = Depends(get_db)):
+    """View-only status after a reference + phone lookup. Never shows the private link."""
+    from app.main import PRIVATE_PAGE, _next_visit
+    from app.routes.live import phoenix_label
+    from app.security_controls import link_expired
+    from app import customer_estimate, invoice_signoff
+    seen = request.session.get("site_status_view")
+    seen = seen if isinstance(seen, dict) else {}
+    try:
+        ro_id, at = int(seen.get("ro")), int(seen.get("at"))
+    except (TypeError, ValueError):
+        return RedirectResponse("/site/status", status_code=303)
+    order = db.get(RepairOrder, ro_id) if time.time() - at <= STATUS_VIEW_SECONDS else None
+    if order is None or not order.public_token or link_expired(order):
+        request.session.pop("site_status_view", None)
+        return RedirectResponse("/site/status", status_code=303)
+    visit = _next_visit(db, order)
+    return templates.TemplateResponse("public_status.html", {
+        "request": request, "ro": order, "reference": f"WEB-{order.id}", "view_only": True,
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
+        "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
+        "estimate_waiting": customer_estimate.waiting_count(order),
+        "invoice_card": invoice_signoff.status_card(db, order),
+    }, headers=PRIVATE_PAGE)
+
+
+def ro_evidence_inspection(db, ro_id):
+    from app.routes import ro_evidence
+    return ro_evidence.inspection_for(db, ro_id)
 
 
 LOST_REPLY = ("Thanks. If that matches a booking or request, someone from the shop will call or text you at that number "
@@ -349,6 +395,13 @@ def find_or_create_vehicle(db: Session, customer: Customer, matched: bool, detai
         existing = db.query(Vehicle).filter(Vehicle.customer_id == customer.id, Vehicle.vin == details["vin"]).first()
         if existing is not None:
             return existing
+    elif matched and details["make"] and details["model"]:
+        # No VIN typed: a returning customer's same year, make and model is the same car, unless they have two alike.
+        same = [v for v in db.query(Vehicle).filter(Vehicle.customer_id == customer.id).limit(50)
+                if v.year == details["year"] and (v.make or "").strip().lower() == details["make"].strip().lower()
+                and (v.model or "").strip().lower() == details["model"].strip().lower()]
+        if len(same) == 1:
+            return same[0]
     vehicle = Vehicle(customer_id=customer.id, year=details["year"], make=details["make"] or "Unknown",
                       model=details["model"] or "Unknown", vin=details["vin"] or None, mileage=details["mileage"],
                       notes="Entered by the customer on the public website.")
@@ -579,7 +632,8 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     where = values.get("where") or query.get("where", "shop")
     where = "mobile" if where == "mobile" and service and service.mobile else "shop"
     zip_code = clean_text(values.get("zip") or query.get("zip"), 5)
-    zone = mobile_zone(zip_code) if where == "mobile" else None
+    diesel = where == "mobile" and (values.get("diesel") or query.get("diesel")) == "yes"
+    zone = diesel_zone(mobile_zone(zip_code), diesel) if where == "mobile" else None
     ready = bool(service) and not reason and (where == "shop" or zone is not None)
     vehicle_class = values.get("vehicle_class") or query.get("vehicle_class", "")
     axles = 2 if (values.get("axles") or query.get("axles")) == "2" else 1
@@ -589,7 +643,7 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     return render(request, "site/book.html", status_code=status_code, form_page=True, active="book",
                   services=bookable_services(), requestable=requestable_services(), vehicle_class=vehicle_class, axles=axles,
                   service=service, days=booking_times(db, service, zone) if ready else {},
-                  where=where, zip_code=zip_code, zone=zone, total=total, ready=ready,
+                  where=where, zip_code=zip_code, zone=zone, diesel=diesel, total=total, ready=ready,
                   unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
                   found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
 
@@ -623,7 +677,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         where = values.get("where", "shop")
         zone, street = None, ""
         if where == "mobile":
-            zone = mobile_zone(values.get("zip")) if service.mobile else None
+            zone = diesel_zone(mobile_zone(values.get("zip")), values.get("diesel") == "yes") if service.mobile else None
             street = clean_text(form.get("street"), 200)
             if zone is None:
                 raise FormError("We can't book that address online. Please send an estimate request.")
@@ -676,6 +730,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         concern = concern_text(f"Online booking: {service.name} on {label}.", person, matched, [
             package,
             f"Mobile visit: {street}, {values.get('zip')}. Travel {zone.travel_minutes} minutes each way." if zone else "At the shop.",
+            f"Diesel vehicle: ${zone.fee:,.2f} diesel service call." if zone and values.get("diesel") == "yes" else "",
             f"Price shown: {service.price_label}." + (f" {'Starting total' if service.price_type == 'starting' else 'Total'} shown: ${total:,.2f}." if total is not None else " No final price yet."),
             f"Customer notes: {notes}" if notes else "",
             f"Found us: {source}." if source else "",
@@ -685,6 +740,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             offer_line,
         ])
         order = new_repair_order(db, customer, vehicle, concern, vehicle_details["mileage"])
+        estimate_prefill.oil_change_line(db, order, service)
         # A mobile visit is a request until the owner taps Confirm on the calendar.
         pending = bool(zone) and mobile_rules().needs_approval
         appointment = Appointment(repair_order_id=order.id, resource_id=slot.resource_id, starts_at=starts_at, ends_at=candidate.ends_at,

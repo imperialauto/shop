@@ -4,7 +4,7 @@ import re
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:8099"
 OUT = Path("walkthrough-output")
@@ -19,18 +19,40 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status")]
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"), ("offline", "/offline"),
+         # Added Nov 30: every staff page and public page, on a phone and a computer.
+         ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
+         ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
+         ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
+         ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
+         ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
+         ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
+         ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
+         ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
+         ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
+         ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
+         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
+# Every customer service page, on phone and computer.
+PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
+    "auto-repair", "european-sprinter", "dps6-transmission", "fleet", "towing", "window-tint-wraps", "detailing", "paint-correction-ceramic")]
 
 
 def measure(page, label, device, status, errors):
     metrics = page.evaluate("""() => {
-      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      // checkVisibility() also skips what sits inside a closed <details>, which Chrome lays out but does not show.
+      const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && (!el.checkVisibility || el.checkVisibility()); };
       const inView = (el) => { const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; };
       const targets = [...document.querySelectorAll('a,button,select,input:not([type=hidden]),textarea')].filter(visible).filter(inView);
       const small = targets.filter(el => el.getBoundingClientRect().height < 40).map(el => (el.innerText || el.name || el.tagName).trim().slice(0, 30));
       const unreadable = [...document.querySelectorAll('input,select,textarea')].filter(visible).filter(el => parseFloat(getComputedStyle(el).fontSize) < 16).length;
+      // A button the user can't reach: past the right edge of the screen (often inside a wide table) or left of it.
+      const offscreen = [...document.querySelectorAll('button,input[type=submit],a.btn-primary,a.btn-danger,a.btn-gold,a.btn')].filter(visible)
+        .filter(el => !el.closest('[aria-hidden=true],dialog:not([open]),.hidden'))
+        .filter(el => { const r = el.getBoundingClientRect(); return r.right > innerWidth + 2 || r.left < -2; })
+        .map(el => (el.innerText || el.value || el.name || el.tagName).trim().slice(0, 30));
       return { overflow: document.documentElement.scrollWidth - innerWidth, title: document.title, h1: (document.querySelector('.page-title,h1') || {}).innerText || '',
-               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight };
+               smallTargets: small.length, smallSample: [...new Set(small)].slice(0, 8), zoomingInputs: unreadable, height: document.documentElement.scrollHeight,
+               offscreenButtons: [...new Set(offscreen)].slice(0, 8) };
     }""")
     results.append({"device": device, "page": label, "status": status, "errors": errors[:6], **metrics})
     page.screenshot(path=str(OUT / f"{device}-{label}.png"), full_page=True)
@@ -58,12 +80,38 @@ def flows(page, device):
     page_options = DEVICE_OPTIONS[device]
     context = {}
 
+    def settle(p=None):
+        """An in-place (htmx) post returns from click() before the new page is in; wait for it."""
+        p = p or page
+        p.wait_for_function("() => !document.querySelector('.htmx-request')", timeout=15000)
+        p.wait_for_load_state("networkidle")
+
     def login():
         page.goto(BASE + "/login")
         page.fill("[name=username]", "walkthrough")
         page.fill("[name=password]", "walkthrough-only-pass")
         page.click("button[type=submit]")
         page.wait_for_url("**/dashboard")
+
+    def in_place():
+        # The app shell: a tap loads the next page in place (no full reload), the URL and title follow,
+        # and the Back button still works.
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(BASE + "/dashboard")
+        page.evaluate("window.__stayed = 1")
+        link = ".bottom-nav a[href='/ro/']" if device == "phone" else ".sidebar a.nav-item[href='/ro/']"
+        page.click(link)
+        page.wait_for_url("**/ro/")
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("window.__stayed") == 1, "the page reloaded instead of loading in place"
+        assert page.locator("#app-main[data-app-shell]").count() == 1
+        if device == "phone":
+            assert "active" in page.get_attribute(".bottom-nav a[href='/ro/']", "class")
+        page.go_back()
+        page.wait_for_url("**/dashboard")
+        page.wait_for_load_state("networkidle")
+        assert not errors, errors
 
     def master_tasks():
         title = "Synthetic SMS task for " + device + " " + ("long title " * 12).strip()
@@ -80,46 +128,54 @@ def flows(page, device):
         page.wait_for_url("**/dashboard/tasks")
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")  # SMS capture stays in Unsorted
         task = page.locator("article").filter(has_text=title)
-        assert task.count() == 1
-        assert "11:00 AM" in task.inner_text()
+        expect(task).to_have_count(1)
+        expect(task).to_contain_text("11:00 AM")
         task.get_by_text("Pick a time", exact=True).click()
         task.get_by_label("Remind me (Phoenix time)").fill("2027-01-08T14:00")
         task.get_by_role("button", name="Save").click()
-        assert "2:00 PM" in task.inner_text()
+        settle()
+        expect(task).to_contain_text("2:00 PM")
         measure(page, "master-tasks", device, 200, [])
         task.get_by_role("button", name="✓ Done").click()
-        assert task.count() == 0
+        settle()
+        expect(task).to_have_count(0)
         page.goto(BASE + "/dashboard/tasks?tab=done&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
         task.get_by_role("button", name="Reopen").click()
+        settle()
         page.goto(BASE + "/dashboard/tasks?tab=later&scope=review")
-        assert task.is_visible()
+        expect(task).to_be_visible()
 
         created_title = "Dashboard task for " + device
         page.get_by_label("New task", exact=True).fill(created_title)
         page.get_by_role("form", name="Add a shop task").get_by_label("RO number", exact=True).fill("1")
         page.get_by_role("button", name="Add", exact=True).click()
-        assert page.locator("article").filter(has_text=created_title).is_visible()
+        settle()
+        expect(page.locator("article").filter(has_text=created_title)).to_be_visible()
         stored = page.request.get(
             BASE + f"/internal/imperial/tasks/{task_id}",
             headers={"X-Internal-Key": "walkthrough-task-fixture-key"},
         )
         assert stored.ok, stored.text()
-        assert stored.json()["status"] == "open"
-        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00"
+        assert stored.json()["status"] == "open", stored.json()
+        assert stored.json()["dueAt"] == "2027-01-08T21:00:00+00:00", stored.json()
 
         page.get_by_role("link", name="My To-do", exact=True).click()
-        assert not page.get_by_text(created_title, exact=True).count()
+        settle()
+        expect(page.get_by_text(created_title, exact=True)).to_have_count(0)
         todo_title = f"Call the fixture vendor on {device}"
         page.get_by_label("New to-do").fill(todo_title)
         page.get_by_role("form", name="Add a personal to-do").get_by_role("button", name="Add", exact=True).click()
+        settle()
         todo = page.locator("article").filter(has_text=todo_title)
-        assert todo.is_visible()
+        expect(todo).to_be_visible()
         todo.get_by_role("button", name="Backburner").click()
-        assert not todo.is_visible()
+        settle()
+        expect(todo).to_be_hidden()
         page.get_by_text("Backburner (", exact=False).click()
         todo.get_by_role("button", name="Do now").click()
-        assert todo.is_visible()
+        settle()
+        expect(todo).to_be_visible()
 
     def customer():
         page.goto(BASE + "/customers/new")
@@ -234,6 +290,13 @@ def flows(page, device):
         page.goto(link.first.get_attribute("href") if link.first.get_attribute("href").startswith("http") else BASE + link.first.get_attribute("href"))
         assert page.locator("nav.status-navigation a[href='/site/']").count() == 1, "no home link from status"
         assert page.locator("nav.status-navigation a[href='/site/status']").count() == 1, "no other-status lookup link"
+        # The shared findings PDF has its own card with View and Download, big enough to tap.
+        assert "Sample Findings and Options" in page.inner_text("#shop-documents"), "shared report missing"
+        for button in ("a.doc-open", "a.doc-download"):
+            box = page.locator(f"#shop-documents {button}").first.bounding_box()
+            assert box and box["height"] >= 44 and box["width"] >= 44, f"{button} too small to tap: {box}"
+        opened = page.request.get(BASE + page.locator("#shop-documents a.doc-open").first.get_attribute("href"))
+        assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
 
     def wrong_password():
@@ -297,6 +360,7 @@ def flows(page, device):
         page.fill("form[action='/settings/users/create'] [name=username]", name)
         page.fill("form[action='/settings/users/create'] [name=password]", temporary)
         page.click("form[action='/settings/users/create'] button[type=submit]")
+        settle()
         assert "Login created" in page.inner_text("body")
         hire = sign_in(name, temporary)
         assert "/settings" in hire.url, hire.url
@@ -305,12 +369,14 @@ def flows(page, device):
         hire.fill("[name=current_password]", temporary)
         hire.fill("[name=new_password]", chosen)
         hire.click("form[action='/settings/change-password'] button[type=submit]")
+        settle(hire)
         assert "Password updated" in hire.inner_text("body")
         assert hire.goto(BASE + "/ro/").status == 200
         hire.context.close()
         row = page.locator("tr", has_text=name)
         page.goto(BASE + "/settings")
         row.locator("button", has_text="Turn off").click()
+        settle()
         assert "turned off" in page.inner_text("body")
         off = sign_in(name, chosen)
         assert "/login" in off.url, off.url
@@ -489,6 +555,95 @@ def flows(page, device):
         measure(visitor, "site-mobile-booked", device, 200, [])
         visitor.context.close()
 
+    def site_diesel_booking():
+        # A diesel visit pays the $175 diesel service call, not the distance fee (owner's rate, Nov 30, 2026).
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=battery-charging")
+        visitor.locator("label.choice", has=visitor.locator("input[value=mobile]")).click()
+        visitor.fill("[name=zip]", "85000")
+        visitor.locator("label.choice", has=visitor.locator("input[name=diesel]")).click()
+        visitor.click("button:has-text('Update times')")
+        body = visitor.inner_text("body")
+        assert "Diesel service call" in body and "$175.00" in body and "$215.00" in body, "diesel service call not shown"
+        visitor.locator("details[open] label.choice", has=visitor.locator("input[name=slot_id]")).last.click()
+        visitor.fill("[name=street]", "200 Test St")
+        visitor.fill("[name=year]", "2017")
+        visitor.fill("[name=make]", "Ford")
+        visitor.fill("[name=model]", "F-250")
+        visitor.fill("[name=first_name]", "Diesel" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550128")
+        visitor.click("button:has-text('Book this time')")
+        visitor.wait_for_url("**/site/book/received")
+        assert "$175.00" in visitor.inner_text("body"), "diesel service call missing after booking"
+        measure(visitor, "site-diesel-booked", device, 200, [])
+        visitor.context.close()
+
+    def site_terms_deposit():
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/terms")
+        assert response and response.status == 200, "terms page did not open"
+        assert "Every job needs a 50% deposit before parts are ordered." in visitor.inner_text("body"), "deposit line missing"
+        visitor.context.close()
+
+    def site_contact_map():
+        # The Contact page shows the shop on a Google map; only that page may load one.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/contact")
+        assert response and response.status == 200, "contact page did not open"
+        policy = response.headers.get("content-security-policy", "")
+        assert "frame-src https://www.google.com" in policy, "map blocked by the page's security header"
+        shop_map = visitor.locator("iframe#shop-map")
+        assert shop_map.is_visible(), "no map on the contact page"
+        src = shop_map.get_attribute("src") or ""
+        assert src.startswith("https://www.google.com/maps?q=") and "output=embed" in src, src
+        assert "Glen" in src or "Glendale" in src, "map does not point at the shop: " + src
+        box = shop_map.bounding_box()
+        width = visitor.viewport_size["width"]
+        assert box and box["width"] > 200 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, "map does not fit the screen"
+        home = visitor.request.get(BASE + "/site/")
+        assert "frame-src" not in home.headers.get("content-security-policy", ""), "other pages may load frames"
+        visitor.context.close()
+
+    def site_referral_question():
+        # One question: "How did you find us?". The friend's name only shows after "Friend or family",
+        # and both answers land on the repair order.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=diagnostic")
+        visitor.locator("label.choice", has=visitor.locator("input[name=slot_id]")).first.click()
+        body = visitor.inner_text("#booking-next-step")
+        assert body.count("How did you find us?") == 1, "the question shows more than once"
+        assert "Referred by a friend?" not in body, "old separate referral question still there"
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows before Friend or family is picked"
+        visitor.select_option("#found_us", "Google search")
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows for Google search"
+        visitor.select_option("#found_us", "Friend or family")
+        assert visitor.locator("#referred_by").is_visible(), "friend name box did not open"
+        visitor.fill("[name=referred_by]", "Pat Walkthrough")
+        visitor.fill("[name=year]", "2015")
+        visitor.fill("[name=make]", "Honda")
+        visitor.fill("[name=model]", "Civic")
+        visitor.fill("[name=first_name]", "Referral" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550129" if device == "phone" else "6025550130")
+        visitor.click("form[action='/site/book'] button[type=submit]")
+        visitor.wait_for_url("**/site/book/received")
+        visitor.context.close()
+        booked = page.request.get(BASE + "/appointments/").json()
+        orders = sorted({a["repair_order_id"] for a in booked if a.get("repair_order_id")})
+        found = False
+        for ro_id in reversed(orders[-6:]):
+            page.goto(BASE + f"/ro/{ro_id}")
+            text = page.inner_text("body")
+            if "Referral" + device in text:
+                assert "Found us: Friend or family." in text, "found-us answer not on the repair order"
+                assert "Referred by: Pat Walkthrough." in text, "friend's name not on the repair order"
+                found = True
+                break
+        assert found, "booking with a referral not found on a repair order"
+
     def site_taken_time():
         one = page.context.browser.new_context(**page_options).new_page()
         one.goto(BASE + "/site/book?service=pre-purchase")
@@ -574,7 +729,7 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
@@ -598,13 +753,119 @@ def flows(page, device):
         # Fix list #130: a report sent from a half-filled form must not wipe it.
         page.goto(BASE + "/customers/new")
         page.fill("input[name='first_name']", "Halfway")
-        page.click("#problem-fab")
+        if device == "phone":
+            # On a phone "Report a problem" lives in the menu, out of the way of the bottom bar.
+            page.click(".hamburger")
+            page.click(".sidebar [data-problem-open]")
+        else:
+            page.click("#problem-fab")
         page.fill("#problem-dialog textarea", "Walkthrough: report from the new customer form")
         page.click("#problem-dialog button:not([type='button'])")
         page.wait_for_selector("text=Saved to the Fix list as #")
         assert page.url.endswith("/customers/new"), page.url
         assert page.input_value("input[name='first_name']") == "Halfway"
     step("report keeps the form", device, report_keeps_form)
+
+    def assistant_key_boxes():
+        # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.
+        page.goto(BASE + "/settings")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        assert box.is_visible(), "price box hidden"
+        box.check()
+        save = card.get_by_role("button", name="Save changes")
+        save.scroll_into_view_if_needed()
+        right = save.bounding_box()["x"] + save.bounding_box()["width"]
+        assert right <= page.viewport_size["width"], "Save changes is off the screen"
+        save.click()
+        page.wait_for_selector("text=Saved.")
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert card.locator("input[value='settings:prices']").is_checked()
+        measure(page, "settings-key-saved", device, 200, [])
+        extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
+        revoke = extra.get_by_role("button", name="Revoke")
+        revoke.scroll_into_view_if_needed()
+        assert revoke.is_visible(), "Revoke hidden"
+        revoke.click()
+        page.wait_for_selector("text=Key revoked.")
+        assert page.locator("#assistant-key-list > div", has_text=f"Extra {device}").count() == 0
+    step("assistant key: tick a box, save, revoke", device, assistant_key_boxes)
+
+    def email_compose_fields():
+        page.goto(BASE + "/mail/compose")
+        body = page.inner_text("body")
+        if "Send" not in body:  # no mailbox connected on the test copy: the page must say so plainly
+            assert "connect" in body.lower(), body[:300]
+            return
+        for name in ("to", "subject", "body"):
+            field = page.locator(f"[name={name}]").first
+            field.scroll_into_view_if_needed()
+            assert field.is_visible(), f"{name} hidden"
+        send = page.get_by_role("button", name="Send").first
+        send.scroll_into_view_if_needed()
+        assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
+    step("email: new email form fits", device, email_compose_fields)
+
+    def customer_link_shows_work():
+        """The customer's own link, opened with no dashboard sign-in: items, prices, totals, the approve button
+        before the photos, never "(null)"; then invoice 1030 for $1,100.00 signed on the website; then a receipt."""
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-rv-estimate-token", wait_until="networkidle")
+            assert "/login" not in v.url, "customer link asked for a sign-in"
+            body = v.inner_text("body")
+            assert "(null)" not in body and "None" not in body.split(), body[:300]
+            assert "3 items to approve or decline" in body, body[:600]
+            assert "$1,046.35" in body, "approved total missing"
+            assert body.count("No charge") == 2, "no-charge lines missing"
+            assert "push button switch" in body and "$15.43" in body, "waiting item or price missing"
+            button = v.locator("#review-approve")
+            assert button.is_visible(), "approve button hidden"
+            photo = v.locator("img[alt='Photo from your repair']").first
+            assert button.bounding_box()["y"] < photo.bounding_box()["y"], "approve button is below the photos"
+            measure(v, "customer-link-estimate", device, 200, [])
+
+            token = "walkthrough-rv-invoice-phone" if device == "phone" else "walkthrough-rv-invoice-desktop"
+            v.goto(BASE + f"/status/{token}", wait_until="networkidle")
+            assert "Invoice 1030" in v.inner_text("#invoice-summary")
+            assert v.inner_text("#status-invoice-total").strip() == "$1,100.00"
+            v.click("#status-sign-invoice")
+            v.wait_for_load_state("networkidle")
+            assert "/login" not in v.url, "invoice link asked for a sign-in"
+            assert v.inner_text("#inv-total").strip() == "$1,100.00"
+            assert v.inner_text("#inv-subtotal").strip() == "$1,052.39"
+            assert v.inner_text("#inv-tax").strip() == "$47.61"
+            assert v.locator(".invoice-line").count() == 10, v.locator(".invoice-line").count()
+            assert "push button switch" not in v.inner_text("#invoice-lines"), "declined option on the bill"
+            assert "no warranty" in v.inner_text("#signoff-statements").lower()
+            measure(v, "customer-invoice-to-sign", device, 200, [])
+            v.check("#agree")
+            v.fill("[name=approved_by]", "Rory Sample")
+            box = v.locator("#sig-canvas").bounding_box()
+            v.mouse.move(box["x"] + 20, box["y"] + 40)
+            v.mouse.down()
+            v.mouse.move(box["x"] + 150, box["y"] + 90, steps=6)
+            v.mouse.up()
+            v.click("#sign-submit")
+            v.wait_for_load_state("networkidle")
+            assert "Signed by Rory Sample" in v.inner_text("#signed-badge")
+            pdf = v.request.get(BASE + v.get_attribute("#signed-pdf", "href"))
+            assert pdf.status == 200 and pdf.body()[:4] == b"%PDF", pdf.status
+            measure(v, "customer-invoice-signed", device, 200, [])
+
+            v.goto(BASE + "/status/walkthrough-rv-receipt-token", wait_until="networkidle")
+            receipt = v.locator("#status-receipt")
+            assert receipt.is_visible(), "receipt button missing"
+            got = v.request.get(BASE + receipt.get_attribute("href"))
+            assert got.status == 200 and got.body()[:4] == b"%PDF", got.status
+            v.goto(BASE + "/sign/invoice/10?token=walkthrough-rv-receipt-token", wait_until="networkidle")
+            assert v.inner_text("#inv-balance").strip() == "$0.00"
+            measure(v, "customer-receipt", device, 200, [])
+        finally:
+            visitor_context.close()
+    step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
@@ -638,7 +899,8 @@ for result in results:
             expected_not_found.append(result)
         else:
             unexpected.append(result)
-    elif result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2:
+    elif (result.get("ok") is False or result.get("status", 200) >= 400 or result.get("overflow", 0) > 2
+          or result.get("offscreenButtons") or result.get("errors")):
         unexpected.append(result)
 print(json.dumps(unexpected, indent=1))
 print(f"{len(results)} checks, {len(unexpected)} failures, {len(expected_not_found)} expected 404 probes")

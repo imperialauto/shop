@@ -4,6 +4,8 @@ Jobs:
   - followup_job: daily 9am Phoenix time — texts customers whose estimates are 3+ days old and unscheduled
   - finance_rollover_job: daily 12:15am Phoenix time — adds the next weekly/monthly bill on the Money page once
     a due day passes (owner's own figures only; sends nothing, never marks a bill paid)
+The app starts only the email check (start_mail_sync) and, with SHOP_BOARD_ALERTS on, the TV board's alert
+catch-up (start_board_catch_up); start_scheduler is not called at startup.
 """
 
 import json
@@ -77,12 +79,58 @@ async def finance_rollover_job():
         db.close()
 
 
+def mail_sync_wanted() -> bool:
+    on = lambda name: os.getenv(name, "").strip().lower() == "true"
+    return on("MAIL_SYNC_ENABLED") and on("MAIL_INBOX_ENABLED")
+
+
+def _add_mail_job() -> None:
+    from app.mail_sync import scheduled_sync
+    scheduler.add_job(scheduled_sync, "interval", seconds=60, id="mail_sync_job", replace_existing=True,
+                      max_instances=1, coalesce=True)
+
+
+def start_mail_sync() -> bool:
+    """Only the once-a-minute email check, nothing else. The app starts without the full scheduler
+    (no follow-up texts, no bill roll-forward), so this is how the inbox stays current on its own.
+    Reads Gmail and saves mail; sends nothing. Returns True when the job was scheduled."""
+    if not mail_sync_wanted():
+        return False
+    _add_mail_job()
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
+async def board_alert_catch_up_job():
+    """Every few minutes: shop TV to-dos for customer items that need the owner, in case a change was missed."""
+    import asyncio
+    from app import shop_board
+    await asyncio.to_thread(shop_board.reconcile_in_background)
+
+
+def board_catch_up_wanted() -> bool:
+    from app import shop_board
+    return shop_board.alerts_enabled()
+
+
+def start_board_catch_up() -> bool:
+    """Only the shop TV's alert catch-up (SHOP_BOARD_ALERTS on). It used to run inside the TV's refresh,
+    so a page view wrote to the database. Touches only board to-dos; sends nothing. True when scheduled."""
+    if not board_catch_up_wanted():
+        return False
+    from app import shop_board
+    scheduler.add_job(board_alert_catch_up_job, "interval", seconds=shop_board.RECONCILE_EVERY,
+                      id="board_alert_catch_up_job", replace_existing=True, max_instances=1, coalesce=True)
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
 def start_scheduler():
     scheduler.add_job(followup_job, "cron", hour=9, minute=0, id="followup_job", replace_existing=True)
     scheduler.add_job(finance_rollover_job, "cron", hour=0, minute=15, id="finance_rollover_job", replace_existing=True)
-    if os.getenv("MAIL_SYNC_ENABLED", "").strip().lower() == "true" and os.getenv("MAIL_INBOX_ENABLED", "").strip().lower() == "true":
-        from app.mail_sync import scheduled_sync
-        scheduler.add_job(scheduled_sync, "interval", seconds=60, id="mail_sync_job", replace_existing=True,
-                          max_instances=1, coalesce=True)
+    if mail_sync_wanted():
+        _add_mail_job()
     scheduler.start()
     print("[Scheduler] Started — follow-up job daily at 9:00 AM, bill roll-forward daily at 12:15 AM Phoenix time")

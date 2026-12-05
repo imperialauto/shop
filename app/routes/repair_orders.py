@@ -17,7 +17,7 @@ from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
 from app.sending_pause import DASHBOARD_REPLY, is_paused
 from app.routes import local_node
 from app import parts_tracking, po_numbers
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import os, secrets
 from datetime import datetime, timezone
 
@@ -106,18 +106,25 @@ def _job_number(search: str) -> int:
     return int(text) if text.isdigit() and len(text) <= 9 else 0
 
 
+PAGE_SIZE = 50  # jobs per page; "Show more" loads the next page under them
+
+
 @router.get("/", response_class=HTMLResponse)
-def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = ""):
+def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = "", page: int = 1):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
 
-    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed.
+    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed. While the search
+    # box is still being typed in (htmx), the job is listed instead, so "PO 2" doesn't jump before "PO 21" is done.
     po_job = po_numbers.parse(search)
-    if po_job and db.get(RepairOrder, po_job) is not None:
+    live = request.headers.get("HX-Request") == "true"
+    if po_job and not live and db.get(RepairOrder, po_job) is not None:
         return RedirectResponse(f"/ro/{po_job}?po_found={quote(po_numbers.for_job(po_job))}", status_code=303)
 
-    query = db.query(RepairOrder)
+    from sqlalchemy.orm import selectinload
+    query = db.query(RepairOrder).options(selectinload(RepairOrder.customer), selectinload(RepairOrder.vehicle),
+                                          selectinload(RepairOrder.assigned_tech))
     if status == "open":
         query = query.filter(RepairOrder.status.notin_(CLOSED_STATUSES))
     elif status in dict(RO_STATUSES):
@@ -126,18 +133,23 @@ def list_ros(request: Request, db: Session = Depends(get_db), status: str = "ope
         tagged = tags.matching(db, "job", search) | {
             ro_id for (ro_id,) in db.query(RepairOrder.id).filter(
                 RepairOrder.customer_id.in_(tags.matching(db, "customer", search) or [0]))}
-        query = query.join(Customer).filter(
-            (Customer.first_name.ilike(f"%{search}%")) |
-            (Customer.last_name.ilike(f"%{search}%")) |
-            (Customer.fleet_name.ilike(f"%{search}%")) |
-            (RepairOrder.id.in_(tagged or [0])) |
-            (RepairOrder.id == _job_number(search))
-        )
+        found = ((Customer.first_name.ilike(f"%{search}%")) |
+                 (Customer.last_name.ilike(f"%{search}%")) |
+                 (Customer.fleet_name.ilike(f"%{search}%")) |
+                 (RepairOrder.id.in_(tagged or [0])) |
+                 (RepairOrder.id == _job_number(search)))
+        if live and po_job:
+            found = found | (RepairOrder.id == po_job)
+        query = query.join(Customer).filter(found)
 
-    ros = query.order_by(RepairOrder.created_at.desc()).all()
+    page = max(1, page)
+    rows = query.order_by(RepairOrder.created_at.desc(), RepairOrder.id.desc()).offset(
+        (page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).all()
+    ros, more = rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+    next_page = urlencode({"status": status, "search": search, "page": page + 1}) if more else None
     return templates.TemplateResponse("repair_orders/list.html", {
         "request": request, "user": user, "ros": ros, "job_tags": tags.names_for(db, "job", [r.id for r in ros]),
-        "status_filter": status, "search": search, "statuses": RO_STATUSES,
+        "status_filter": status, "search": search, "statuses": RO_STATUSES, "page": page, "next_page": next_page,
     })
 
 
@@ -187,6 +199,15 @@ def create_ro(
     return RedirectResponse(f"/ro/{ro.id}", status_code=302)
 
 
+def _trip_note(request: Request, ro_id: int) -> str | None:
+    """The one-time note after a Port to port tap, shown only on the job it was for."""
+    note = request.session.get("trip_note")
+    if isinstance(note, dict) and note.get("ro") == ro_id:
+        request.session.pop("trip_note", None)
+        return str(note.get("note") or "")[:200] or None
+    return None
+
+
 @router.get("/{ro_id}", response_class=HTMLResponse)
 def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     user = require_user(request, db)
@@ -210,9 +231,15 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         .all()
     )
     from app import job_texts  # the read-only "Texts with ..." card
+    from app import uhaul  # U-Haul jobs: no customer approval text, Snap or deposit
+    uhaul_job = uhaul.for_job(db, ro.id)
     from app import part_images
     part_pics = part_images.for_job(db, ro, sourced_parts)
+    from app import port_times  # Port to port card on mobile jobs
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "uhaul_job": uhaul_job,
+        "trip": port_times.card(db, ro) if uhaul_job is None else None,
+        "trip_note": _trip_note(request, ro.id),
         "request": request, "user": user, "ro": ro, "techs": techs,
         "statuses": ro_status_policy.manual_status_options(ro, user.role, RO_STATUSES),
         "deposit_override_ok": ro_status_policy.deposit_override_ok(ro, user.role),
@@ -229,13 +256,14 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
         "inspection": _evidence().inspection_for(db, ro.id),
-        "inspection_areas": _evidence().INSPECTION_AREAS,
+        **_checklist_context(ro),
+        "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
-        "can_text_link": user.role in SENDERS,
+        "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
-        "deposits": _deposits().summary(ro) if user.role != "tech" else None,
+        "deposits": _deposits().summary(ro) if user.role != "tech" and uhaul_job is None else None,
         "deposit_methods": _deposit_methods() if user.role in ("owner", "admin", "office") else [],
         "deposit_method_labels": _method_labels(),
         "today": _today(),
@@ -248,7 +276,14 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "canned_jobs": canned_jobs.menu(),
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
+        "recommended": _recommended().for_job(db, ro) if ro.status not in ("delivered", "cancelled") else [],
     })
+
+
+def _recommended():
+    from app import recommended_service
+
+    return recommended_service
 
 
 def _receipts():
@@ -282,6 +317,14 @@ def _today():
     from datetime import datetime as _dt
     from app.routes.invoices import _shop_day
     return _shop_day(_dt.utcnow()).isoformat()
+
+
+def _checklist_context(ro) -> dict:
+    """The job's inspection checklist by vehicle (app/inspection_checklists.py)."""
+    from app import inspection_checklists
+    checklist = inspection_checklists.for_job(ro)
+    return {"inspection_areas": checklist["items"], "checklist": checklist,
+            "checklist_choices": [(c["key"], c["name"]) for c in inspection_checklists.choices_for(ro)]}
 
 
 def _evidence():
@@ -643,6 +686,29 @@ def part_picture(link: str) -> tuple[str | None, str | None, str]:
     image = part_images.image_from_link(clean)
     return clean, image, "" if image else "none"
 
+
+@router.post("/{ro_id}/recommendations/{line_id}/add")
+def add_recommendation(request: Request, ro_id: int, line_id: int, db: Session = Depends(get_db)):
+    """Copies a next recommended service from this car's earlier job onto this one, still needing approval."""
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
+    if not ro or ro.status in ("delivered", "cancelled"):
+        raise HTTPException(404, "Job not found.")
+    line = next((li for li in _recommended().for_job(db, ro) if li.id == line_id), None)
+    if line is None:
+        return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)  # already added or removed
+    invoice = next((inv for inv in ro.invoices if inv.status != "void"), None)
+    if invoice and (invoice.status != "draft" or invoice.customer_signed_at):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=invoiced#line-items", status_code=303)
+    _recommended().add_to_job(db, line, ro, user.username)
+    if invoice:
+        from app.routes.invoices import refresh_draft
+        db.refresh(ro)
+        refresh_draft(db, invoice, ro)
+    db.commit()
+    return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)
 
 
 def line_item_revision(li):

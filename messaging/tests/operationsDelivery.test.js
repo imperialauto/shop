@@ -5,7 +5,7 @@ function fixture({failure,dbFailure=false}={}){
  const records=new Map(),logs=[];let sends=0;
  const prisma={message:{findUnique:async({where})=>{if(dbFailure)throw Object.assign(Error('PRIVATE DATABASE CONNECTION'),{code:'P2021'});return records.get(where.id)},create:async({data})=>records.set(data.id,{...data,conversation:{customerPhone:phone}}),update:async({where,data})=>Object.assign(records.get(where.id),data)},conversation:{findFirst:async()=>({id:'conversation'})}};
  const quo={sendMessage:async()=>{sends++;if(failure)throw failure;return {id:'provider-id',status:'queued'}}};
- const handler=createOperationsBridge({prisma,quo,token:()=>key,logFailure:d=>logs.push(d)});
+ const handler=createOperationsBridge({prisma,quo,token:()=>key,logFailure:d=>logs.push(d),shopClient:{sendingPaused:async()=>false}});
  async function call(path='/delivery-status',body={requestId},method='GET',authorization='Bearer '+key){const res={code:200,set(){},status(n){this.code=n;return this},json(d){this.value=d;return this}};await handler({path,query:body,body,method,headers:{authorization}},res);return res;}
  return {records,logs,call,get sends(){return sends},send:()=>call('/send',{requestId,phone,body:'Owner-authorized delivery test',confirmed:true},'POST')};
 }

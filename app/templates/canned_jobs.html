@@ -34,7 +34,7 @@
     <button class="btn-primary" type="submit" style="min-height:44px">Save packages</button>
   </div>
 </form>
-<form method="post" action="/settings/canned-jobs" class="max-w-3xl mt-4" onsubmit="return confirm('Put every package back to the shop defaults?')">
+<form method="post" action="/settings/canned-jobs" class="max-w-3xl mt-4" data-confirm="Put every package back to the shop defaults?">
   <input type="hidden" name="reset" value="1">
   <button class="btn-secondary" type="submit" style="min-height:44px">Back to defaults</button>
 </form>

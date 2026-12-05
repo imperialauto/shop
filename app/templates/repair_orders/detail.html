@@ -74,8 +74,7 @@
       </select>
     </form>
     {% if deposit_override_ok %}
-    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit"
-          onsubmit="return confirm('No deposit is recorded on this job. Order parts anyway?')">
+    <form method="post" action="/ro/{{ ro.id }}/update-status" id="parts-no-deposit" data-confirm="No deposit is recorded on this job. Order parts anyway?">
       <input type="hidden" name="status" value="waiting_parts"><input type="hidden" name="deposit_override" value="1">
       <button type="submit" class="btn-secondary" title="Parts ordered is locked until a deposit is recorded">Parts ordered, no deposit</button>
     </form>
@@ -167,6 +166,8 @@
   </div>
 </div>
 
+{% if trip %}{% include 'repair_orders/_trip.html' %}{% endif %}
+
 <!-- Customer Concern -->
 {% if ro.concern %}
 <div class="card mb-4">
@@ -235,6 +236,21 @@
   </div>
   {% endif %}
 </div>
+
+{% if recommended %}
+<section class="card mb-4" id="recommended" aria-label="Next recommended service">
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Next recommended service for this car</h3>
+  <ul style="display:grid;gap:6px">
+    {% for li in recommended %}
+    <li class="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span>{{ li.description }} <span class="text-stone-400">${{ '{:,.2f}'.format(li.total) }}, {{ 'declined' if li.approval == 'declined' else 'not answered' }} on job #{{ li.repair_order_id }}</span></span>
+      <form method="post" action="/ro/{{ ro.id }}/recommendations/{{ li.id }}/add"><button class="btn-secondary">Add to this job</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="text-xs text-stone-500 mt-2">Added lines still need the customer's approval. Nothing is sent.</p>
+</section>
+{% endif %}
 
 <!-- Line Items -->
 <div class="card mb-4" id="line-items">
@@ -389,6 +405,8 @@
   {% endif %}
   {% if can_text_link %}
   {# The owner's button above already texts the link; the queue buttons are for office staff. #}
+  {% elif uhaul_job %}
+  <p class="text-sm text-stone-400 mt-3" id="uhaul-billing-note">U-Haul job: U-Haul approves the work on its RPO and pays through the vendor portal, so there's no approval text or deposit here. Tick lines under Mark approved when repair dispatch okays them, and bill out from the <a class="underline" href="/uhaul/{{ uhaul_job.id }}#sheet">U-Haul page</a>.</p>
   {% elif undecided %}
   <form method="post" action="/ro/{{ ro.id }}/request-approval" class="mt-3 text-right">
     <label style="margin-right:10px;display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" name="offer_snap" value="1"> Offer Snap Finance</label>
@@ -510,25 +528,52 @@
   <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Inspection · customer sees this</h3>
   {% if request.query_params.get('inspection') %}<p class="text-sm text-green-400 mb-2">Inspection saved with {{ request.query_params.get('inspection') }} item{{ 's' if request.query_params.get('inspection') != '1' }}. It shows on their link. Nothing was texted.</p>{% endif %}
   {% set saved = {} %}{% for r in inspection %}{% set _ = saved.update({r.area: r}) %}{% endfor %}
+  {% set area_files = {} %}{% for a in attachments if a.inspection_area and not a.line_item_id %}{% set _ = area_files.setdefault(a.inspection_area, []).append(a) %}{% endfor %}
+  {% macro area_photos(area) -%}
+  {% set slug = area_slug(area) %}
+  <div class="flex items-center gap-2 flex-wrap" id="area-{{ slug }}" style="grid-column:1/-1; margin:-2px 0 6px;">
+    <ul class="flex gap-2 flex-wrap" data-area-photos="{{ area }}" style="list-style:none; padding:0; margin:0;">
+      {% for a in area_files.get(area, []) %}
+      <li><a href="/ro/{{ ro.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" title="{{ 'Customer sees it' if a.visibility == 'customer' else 'Shop only' }}">
+        {% if a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/ro/{{ ro.id }}/attachments/{{ a.id }}" alt="{{ area }} photo" loading="lazy" style="width:64px; height:48px; object-fit:cover; border-radius:6px; {{ 'outline:2px solid #22c55e;' if a.visibility == 'customer' }}">
+        {% else %}<span class="inline-flex items-center justify-center text-xs text-stone-400" style="width:64px; height:48px; border:1px solid var(--imp-line,#444); border-radius:6px;">{{ 'PDF' if a.content_type == 'application/pdf' else 'HEIC' }}</span>{% endif %}
+      </a></li>
+      {% endfor %}
+    </ul>
+    <button type="button" class="btn-secondary text-sm" data-area-photo="{{ area }}" style="min-height:44px; padding:0 14px;" hidden>+ Photo</button>
+    <span class="text-xs" data-area-note="{{ area }}" role="status"></span>
+  </div>
+  {%- endmacro %}
+  <form method="post" action="/ro/{{ ro.id }}/inspection/checklist" class="flex flex-wrap gap-2 items-center mb-3" id="checklist-pick">
+    <label class="text-sm text-stone-300" for="checklist-key">Checklist</label>
+    <select id="checklist-key" name="checklist" class="form-select" style="min-height:44px" onchange="this.form.submit()">
+      {% for key, name in checklist_choices %}<option value="{{ key }}" {% if key == checklist.key %}selected{% endif %}>{{ name }}{% if key == checklist.auto %} (fits this vehicle){% endif %}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn-secondary" style="min-height:44px">Switch</button></noscript>
+    {% if request.query_params.get('checklist') %}<span class="text-sm text-green-400" role="status">Checklist switched. Areas already checked stay.</span>{% endif %}
+  </form>
   <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2">
-    {% for area in inspection_areas %}{% set r = saved.get(area) %}
+    {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}
+    {% set rows = (inspection_areas|list) + (extra|map(attribute='area')|list) %}
+    {% for area in rows %}{% set r = saved.get(area) %}
     <div class="grid gap-2" style="grid-template-columns:minmax(140px,1fr) minmax(150px,1fr) 2fr; align-items:center;">
+      <input type="hidden" name="area_{{ loop.index0 }}" value="{{ area }}">
       <label class="text-sm text-stone-300" for="cond-{{ loop.index0 }}">{{ area }}</label>
       <select id="cond-{{ loop.index0 }}" name="cond_{{ loop.index0 }}" class="form-select" style="min-height:44px">
         <option value="">Not checked</option>
         {% for key, label in conditions.items() %}<option value="{{ key }}" {% if r and r.condition == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
       <input name="note_{{ loop.index0 }}" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ r.note if r and r.note else '' }}" aria-label="{{ area }} note">
+      {{ area_photos(area) }}
     </div>
     {% endfor %}
-    {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}{% set x = extra[0] if extra else None %}
     <div class="grid gap-2" style="grid-template-columns:minmax(140px,1fr) minmax(150px,1fr) 2fr; align-items:center;">
-      <input name="extra_area" class="form-input" style="min-height:44px" maxlength="80" placeholder="Other area" value="{{ x.area if x else '' }}" aria-label="Other area">
+      <input name="extra_area" class="form-input" style="min-height:44px" maxlength="80" placeholder="Other area" aria-label="Other area">
       <select name="extra_cond" class="form-select" style="min-height:44px" aria-label="Other area condition">
         <option value="">Not checked</option>
-        {% for key, label in conditions.items() %}<option value="{{ key }}" {% if x and x.condition == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        {% for key, label in conditions.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
       </select>
-      <input name="extra_note" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ x.note if x and x.note else '' }}" aria-label="Other area note">
+      <input name="extra_note" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" aria-label="Other area note">
     </div>
     <div class="text-right"><button type="submit" class="btn-secondary" style="min-height:44px">Save inspection</button></div>
   </form>
@@ -555,7 +600,57 @@
     <p class="text-stone-500 text-xs mt-1">Adds a 1 hr labor line at this job's labor rate with the note on it. Edit it to the ALLDATA time. Nothing is sent.</p>
   </div>
   {% endif %}
-  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Saving changes no prices and texts nobody.</p>
+  <form method="post" action="/ro/{{ ro.id }}/attachments" enctype="multipart/form-data" id="area-photo-form" hidden>
+    <input type="hidden" name="inspection_area" value="">
+    {% if user.role in ("owner", "admin", "office") %}<input type="hidden" name="visibility" value="customer">{% endif %}
+    <input type="file" name="files" accept="image/*,application/pdf" multiple id="area-photo-pick">
+  </form>
+  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
+  <noscript><p class="text-stone-500 text-xs mt-1">To put a photo on an item, pick the item under "What it shows" in Photos &amp; files below.</p></noscript>
+  <script>
+    (function () {
+      var form = document.getElementById('area-photo-form');
+      var pick = document.getElementById('area-photo-pick');
+      if (!form || !pick || !window.fetch || !window.FormData) return;
+      var current = null;
+      document.querySelectorAll('[data-area-photo]').forEach(function (btn) {
+        btn.hidden = false;
+        btn.addEventListener('click', function () { current = btn.getAttribute('data-area-photo'); pick.value = ''; pick.click(); });
+      });
+      function find(attr, area) {
+        var hit = null;
+        document.querySelectorAll('[' + attr + ']').forEach(function (el) { if (el.getAttribute(attr) === area) hit = el; });
+        return hit;
+      }
+      pick.addEventListener('change', function () {
+        if (!current || !pick.files || !pick.files.length) return;
+        var area = current, note = find('data-area-note', area), list = find('data-area-photos', area);
+        form.querySelector('[name=inspection_area]').value = area;
+        var data = new FormData(form);
+        note.className = 'text-xs text-stone-400';
+        note.textContent = 'Uploading ' + pick.files.length + ' photo' + (pick.files.length === 1 ? '' : 's') + '…';
+        fetch(form.action, { method: 'POST', body: data, credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.json().catch(function () { return { saved: [], rejected: ['the upload did not go through'] }; }); })
+          .then(function (out) {
+            (out.saved || []).forEach(function (f) {
+              var li = document.createElement('li'), a = document.createElement('a');
+              a.href = f.url; a.target = '_blank'; a.rel = 'noopener';
+              if (/^image\/(jpeg|png|webp)$/.test(f.content_type)) {
+                var img = document.createElement('img');
+                img.src = f.url; img.alt = area + ' photo';
+                img.style.cssText = 'width:64px;height:48px;object-fit:cover;border-radius:6px;' + (f.visibility === 'customer' ? 'outline:2px solid #22c55e;' : '');
+                a.appendChild(img);
+              } else { a.textContent = f.content_type === 'application/pdf' ? 'PDF' : 'HEIC'; a.className = 'text-xs text-stone-400'; }
+              li.appendChild(a); list.appendChild(li);
+            });
+            var n = (out.saved || []).length, bad = (out.rejected || []).join('; ');
+            note.className = 'text-xs ' + (n ? 'text-green-400' : 'text-red-400');
+            note.textContent = n ? ('Saved ' + n + ' photo' + (n === 1 ? '' : 's') + (bad ? '. Not saved: ' + bad : '')) : ('Nothing was saved: ' + (bad || 'try again'));
+          })
+          .catch(function () { note.className = 'text-xs text-red-400'; note.textContent = 'Nothing was saved. Check the signal and try again.'; });
+      });
+    })();
+  </script>
 </div>
 
 {% include "repair_orders/_photos_card.html" %}

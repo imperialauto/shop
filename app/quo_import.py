@@ -57,7 +57,7 @@ def split_name(contact: dict) -> tuple[str, str, str | None]:
 
 def preview(db: Session, directory: dict) -> list[dict]:
     """One row per new phone number, newest texter first. Nothing is saved."""
-    known = {digits(c.phone) for c in db.query(Customer).all() if c.phone}
+    known = {digits(phone) for (phone,) in db.query(Customer.phone).filter(Customer.phone.isnot(None)) if phone}
     rows: dict[str, dict] = {}
     texted = {t["phone"] for t in directory.get("texted", [])}
     for contact in directory.get("contacts", []):
@@ -110,7 +110,7 @@ def create(db: Session, row: dict, how: str) -> Customer:
 
 
 def import_rows(db: Session, rows: list[dict], chosen: set[str], actor: str) -> int:
-    known = {digits(c.phone) for c in db.query(Customer).all() if c.phone}
+    known = {digits(phone) for (phone,) in db.query(Customer.phone).filter(Customer.phone.isnot(None)) if phone}
     made = 0
     for row in rows:
         if row["phone"] in chosen and row["skip"] is None and row["phone"] not in known:
