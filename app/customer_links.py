@@ -222,7 +222,7 @@ def bill(ro) -> dict:
     """The money side of the page. Totals come from the same place the job page and get_job use
     (estimate_pdf.totals): lines that aren't declined and aren't optional, parts-only tax.
     Paid and balance come from the invoice when there is one, else from deposits recorded on the job."""
-    from app import estimate_pdf, job_deposits
+    from app import customer_estimate, estimate_pdf, job_deposits, money_rules
     sums = estimate_pdf.totals(ro)
     rec = sums["recommended"]
     split = estimate_pdf.lines(ro)
@@ -242,6 +242,7 @@ def bill(ro) -> dict:
         waived = 0.0
         balance = round(max(total - paid, 0), 2)
     finished = ro.status in FINISHED or invoice is not None
+    est = customer_estimate.summary(ro)
     return {
         "title": "Your bill" if finished else "Your estimate",
         "finished": finished, "lines": lines, "notes": notes,
@@ -249,6 +250,13 @@ def bill(ro) -> dict:
         "tax": rec["tax"], "tax_rate": sums["tax_rate"], "total": total, "estimate_total": rec["total"],
         "paid": paid, "waived": waived, "balance": balance, "invoice": invoice,
         "pending": sum(1 for li in main if li.approval == "pending"),
+        # Items the customer still has to answer anywhere on the job ($0 lines need no answer), and the $0 ones.
+        "to_answer": customer_estimate.waiting_count(ro),
+        # $0 work the shop lists (warranty swaps, free parts): reads "No charge", never "$0.00" or "waiting".
+        "no_charge_ids": {li.id for li in ro.line_items if li.approval != "declined" and money_rules.no_charge(li)},
+        # The split the approval page works from: what's approved so far, and what the waiting items add.
+        "approved_total": est["approved_total"], "to_answer_total": est["to_answer_total"],
+        "has_options": bool(est["options"]),
     }
 
 
@@ -258,8 +266,10 @@ def recommended(ro) -> dict:
     from app import shop_supplies
     sums = estimate_pdf.totals(ro)
     lines = [li for li in estimate_pdf.lines(ro)["optional"] if not shop_supplies.is_auto(li)]
+    # A supplies line the shop typed is already a row; the sum row shows only the share not listed.
+    listed_misc = sum(li.total for li in lines if li.item_type == "misc")
     return {"lines": lines, "total": sums["optional"]["total"], "tax": sums["optional"]["tax"],
-            "supplies": sums["optional"]["other"]}
+            "supplies": round(max(sums["optional"]["other"] - listed_misc, 0), 2)}
 
 
 def display_name(line) -> str:

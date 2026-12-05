@@ -26,10 +26,13 @@
   {% endif %}
   <div class="btn-row">
     {% if sh.pay and sh.bill and b.balance > 0 and b.finished %}<a class="btn btn-gold" href="#pay">Pay now</a>{% endif %}
-    {% if b.pending %}<a class="btn btn-gold" href="/sign/ro/{{ ro.public_token }}">Review &amp; approve</a>{% endif %}
+    {% if b.to_answer %}<a class="btn btn-gold" id="review-approve" href="/sign/ro/{{ ro.public_token }}">Review &amp; approve</a>{% endif %}
     {% if sh.pdf and b.lines %}<a class="btn btn-line" href="/status/{{ ro.public_token }}/bill.pdf">Download {{ 'your invoice' if b.finished else 'the estimate' }} (PDF)</a>{% endif %}
   </div>
+  {% if b.to_answer %}<div id="waiting-count" style="font-size:13.5px; margin-top:10px;">{% if estimate_updated %}Your estimate was updated. {% endif %}{{ b.to_answer }} item{{ 's' if b.to_answer != 1 }} to approve or decline. You only pay for what you approve.</div>
+  <div id="approval-split" style="font-size:13.5px; margin-top:4px;">Approved so far: <strong id="approved-total">{{ money(b.approved_total) }}</strong>{% if not b.has_options %} · Waiting on your okay: <strong id="waiting-total">{{ money(b.to_answer_total) }}</strong> if you approve all of it{% endif %}</div>{% endif %}
 </section>
+{% if invoice_card %}<div class="full">{% include "_status_invoice.html" %}</div>{% endif %}
 
 <div class="main">
 {% if cl.link.top_note %}
@@ -42,13 +45,17 @@
 {% if sh.bill and (b.lines or b.notes) %}
 <div class="card" id="bill">
   <div class="label">{{ b.title }}</div>
-  {% for n in b.notes %}<p style="font-size:13.5px; color:var(--imp-muted); margin-bottom:6px;">{{ n.description }}</p>{% endfor %}
+  {# A $0 line the shop sent to the customer is work done free: a row that says No charge. Other $0 lines are notes. #}
+  {% for n in b.notes if n.approval not in ('pending', 'approved') %}<p style="font-size:13.5px; color:var(--imp-muted); margin-bottom:6px;">{{ n.description }}</p>{% endfor %}
   <table class="money-rows">
     {% for li in b.lines %}
     <tr data-line="{{ li.id }}"><td>{{ display_name(li) }}{% if li.quantity and li.quantity != 1 %} <span style="color:var(--imp-muted);">× {{ '%g'|format(li.quantity) }}</span>{% endif %}
-      {% if li.approval == 'pending' %}<div style="font-size:12px; color:#facc15;">Waiting on your okay</div>{% endif %}
+      {% if li.approval == 'pending' and li.id not in b.no_charge_ids %}<div style="font-size:12px; color:#facc15;">Waiting on your okay</div>{% endif %}
       {{ thumbs(ph.by_line.get(li.id)) }}</td>
-      <td class="amt">{{ money(li.total) }}</td></tr>
+      <td class="amt">{% if li.id in b.no_charge_ids %}No charge{% else %}{{ money(li.total) }}{% endif %}</td></tr>
+    {% endfor %}
+    {% for n in b.notes if n.approval in ('pending', 'approved') %}
+    <tr data-line="{{ n.id }}"><td>{{ display_name(n) }}{{ thumbs(ph.by_line.get(n.id)) }}</td><td class="amt">No charge</td></tr>
     {% endfor %}
     {% if b.parts %}<tr class="sum"><td>Parts</td><td class="amt">{{ money(b.parts) }}</td></tr>{% endif %}
     {% if b.labor %}<tr class="sum"><td>Labor</td><td class="amt">{{ money(b.labor) }}</td></tr>{% endif %}

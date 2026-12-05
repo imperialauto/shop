@@ -43,7 +43,7 @@ def plain_name(line) -> str:
     """A line as the customer reads it: without the shop's OPTIONAL prefix."""
     text = (line.description or "").strip()
     if text.upper().startswith("OPTIONAL"):
-        text = text[len("OPTIONAL"):].lstrip(" :-\u2013\u2014").strip() or text
+        text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
     return text
 
 

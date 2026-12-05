@@ -32,6 +32,7 @@ import time
 
 from app.security import limiter
 from app.permissions import ROLES, role_gate
+from app import customer_estimate, invoice_signoff, line_changes
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
@@ -966,6 +967,9 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "status_words": ("Booked" if visit and ro.status == "intake"
                          else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
         "staff_preview": staff,
+        "estimate": customer_estimate.summary(ro),
+        "estimate_updated": line_changes.has_changes(ro),
+        "invoice_card": invoice_signoff.status_card(db, ro),
     }, headers=PRIVATE_PAGE)
 
 
