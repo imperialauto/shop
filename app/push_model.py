@@ -10,6 +10,7 @@ from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 from app.database import Base
 
 TABLE = "push_subscriptions"
+KEYS_TABLE = "push_keys"
 
 
 def utc_now():
@@ -28,3 +29,16 @@ class PushSubscription(Base):
     last_ok_at = Column(DateTime(timezone=True))
     failed_count = Column(Integer, nullable=False, default=0, server_default="0")
     disabled_at = Column(DateTime(timezone=True))  # set when the push service says the device is gone
+
+
+class PushKey(Base):
+    """The dashboard's own phone-alert signing key, made on the server by the owner's Set Up button.
+
+    One row (id 1). The private key never leaves the server: no page, log or API shows it; only the public
+    half goes to phones. Used only when VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not set on the service.
+    Production migration: migrations/20261201_push_keys.sql (not auto-applied; needs the owner's yes).
+    """
+    __tablename__ = KEYS_TABLE
+    id = Column(Integer, primary_key=True)
+    private_key = Column(Text, nullable=False)  # base64url raw P-256 private key
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)

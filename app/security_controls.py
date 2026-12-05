@@ -321,6 +321,9 @@ CSP = "; ".join((
 ))
 
 
+MAP_PAGES = frozenset({"/site/contact"})
+
+
 def apply_headers(response, path: str, secure: bool) -> None:
     """Adds the protections the owner has on. Existing headers set by a route win."""
     current = values()
@@ -329,7 +332,9 @@ def apply_headers(response, path: str, secure: bool) -> None:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if current["content_security_policy"]:
         frame = "frame-ancestors *" if overlay else "frame-ancestors 'none'"
-        response.headers.setdefault("Content-Security-Policy", f"{CSP}; {frame}")
+        # The Contact page shows the shop on a Google map; only that page may load one, and only from Google Maps.
+        maps = "; frame-src https://www.google.com" if path in MAP_PAGES else ""
+        response.headers.setdefault("Content-Security-Policy", f"{CSP}; {frame}{maps}")
     if current["block_framing"] and not overlay:
         response.headers.setdefault("X-Frame-Options", "DENY")
     if current["permissions_policy"]:
