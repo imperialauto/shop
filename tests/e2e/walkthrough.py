@@ -587,6 +587,63 @@ def flows(page, device):
         assert "Every job needs a 50% deposit before parts are ordered." in visitor.inner_text("body"), "deposit line missing"
         visitor.context.close()
 
+    def site_contact_map():
+        # The Contact page shows the shop on a Google map; only that page may load one.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/site/contact")
+        assert response and response.status == 200, "contact page did not open"
+        policy = response.headers.get("content-security-policy", "")
+        assert "frame-src https://www.google.com" in policy, "map blocked by the page's security header"
+        shop_map = visitor.locator("iframe#shop-map")
+        assert shop_map.is_visible(), "no map on the contact page"
+        src = shop_map.get_attribute("src") or ""
+        assert src.startswith("https://www.google.com/maps?q=") and "output=embed" in src, src
+        assert "Glen" in src or "Glendale" in src, "map does not point at the shop: " + src
+        box = shop_map.bounding_box()
+        width = visitor.viewport_size["width"]
+        assert box and box["width"] > 200 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, "map does not fit the screen"
+        home = visitor.request.get(BASE + "/site/")
+        assert "frame-src" not in home.headers.get("content-security-policy", ""), "other pages may load frames"
+        visitor.context.close()
+
+    def site_referral_question():
+        # One question: "How did you find us?". The friend's name only shows after "Friend or family",
+        # and both answers land on the repair order.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        visitor.goto(BASE + "/site/book?service=diagnostic")
+        visitor.locator("label.choice", has=visitor.locator("input[name=slot_id]")).first.click()
+        body = visitor.inner_text("#booking-next-step")
+        assert body.count("How did you find us?") == 1, "the question shows more than once"
+        assert "Referred by a friend?" not in body, "old separate referral question still there"
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows before Friend or family is picked"
+        visitor.select_option("#found_us", "Google search")
+        assert visitor.locator("#friend-referral").is_hidden(), "friend name shows for Google search"
+        visitor.select_option("#found_us", "Friend or family")
+        assert visitor.locator("#referred_by").is_visible(), "friend name box did not open"
+        visitor.fill("[name=referred_by]", "Pat Walkthrough")
+        visitor.fill("[name=year]", "2015")
+        visitor.fill("[name=make]", "Honda")
+        visitor.fill("[name=model]", "Civic")
+        visitor.fill("[name=first_name]", "Referral" + device)
+        visitor.fill("[name=last_name]", "Visitor")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.fill("[name=phone]", "6025550129" if device == "phone" else "6025550130")
+        visitor.click("form[action='/site/book'] button[type=submit]")
+        visitor.wait_for_url("**/site/book/received")
+        visitor.context.close()
+        booked = page.request.get(BASE + "/appointments/").json()
+        orders = sorted({a["repair_order_id"] for a in booked if a.get("repair_order_id")})
+        found = False
+        for ro_id in reversed(orders[-6:]):
+            page.goto(BASE + f"/ro/{ro_id}")
+            text = page.inner_text("body")
+            if "Referral" + device in text:
+                assert "Found us: Friend or family." in text, "found-us answer not on the repair order"
+                assert "Referred by: Pat Walkthrough." in text, "friend's name not on the repair order"
+                found = True
+                break
+        assert found, "booking with a referral not found on a repair order"
+
     def site_taken_time():
         one = page.context.browser.new_context(**page_options).new_page()
         one.goto(BASE + "/site/book?service=pre-purchase")
@@ -672,7 +729,7 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
@@ -749,6 +806,66 @@ def flows(page, device):
         send.scroll_into_view_if_needed()
         assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
     step("email: new email form fits", device, email_compose_fields)
+
+    def customer_link_shows_work():
+        """The customer's own link, opened with no dashboard sign-in: items, prices, totals, the approve button
+        before the photos, never "(null)"; then invoice 1030 for $1,100.00 signed on the website; then a receipt."""
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-rv-estimate-token", wait_until="networkidle")
+            assert "/login" not in v.url, "customer link asked for a sign-in"
+            body = v.inner_text("body")
+            assert "(null)" not in body and "None" not in body.split(), body[:300]
+            assert "3 items to approve or decline" in body, body[:600]
+            assert "$1,046.35" in body, "approved total missing"
+            assert body.count("No charge") == 2, "no-charge lines missing"
+            assert "push button switch" in body and "$15.43" in body, "waiting item or price missing"
+            button = v.locator("#review-approve")
+            assert button.is_visible(), "approve button hidden"
+            photo = v.locator("img[alt='Photo from your repair']").first
+            assert button.bounding_box()["y"] < photo.bounding_box()["y"], "approve button is below the photos"
+            measure(v, "customer-link-estimate", device, 200, [])
+
+            token = "walkthrough-rv-invoice-phone" if device == "phone" else "walkthrough-rv-invoice-desktop"
+            v.goto(BASE + f"/status/{token}", wait_until="networkidle")
+            assert "Invoice 1030" in v.inner_text("#invoice-summary")
+            assert v.inner_text("#status-invoice-total").strip() == "$1,100.00"
+            v.click("#status-sign-invoice")
+            v.wait_for_load_state("networkidle")
+            assert "/login" not in v.url, "invoice link asked for a sign-in"
+            assert v.inner_text("#inv-total").strip() == "$1,100.00"
+            assert v.inner_text("#inv-subtotal").strip() == "$1,052.39"
+            assert v.inner_text("#inv-tax").strip() == "$47.61"
+            assert v.locator(".invoice-line").count() == 10, v.locator(".invoice-line").count()
+            assert "push button switch" not in v.inner_text("#invoice-lines"), "declined option on the bill"
+            assert "no warranty" in v.inner_text("#signoff-statements").lower()
+            measure(v, "customer-invoice-to-sign", device, 200, [])
+            v.check("#agree")
+            v.fill("[name=approved_by]", "Rory Sample")
+            box = v.locator("#sig-canvas").bounding_box()
+            v.mouse.move(box["x"] + 20, box["y"] + 40)
+            v.mouse.down()
+            v.mouse.move(box["x"] + 150, box["y"] + 90, steps=6)
+            v.mouse.up()
+            v.click("#sign-submit")
+            v.wait_for_load_state("networkidle")
+            assert "Signed by Rory Sample" in v.inner_text("#signed-badge")
+            pdf = v.request.get(BASE + v.get_attribute("#signed-pdf", "href"))
+            assert pdf.status == 200 and pdf.body()[:4] == b"%PDF", pdf.status
+            measure(v, "customer-invoice-signed", device, 200, [])
+
+            v.goto(BASE + "/status/walkthrough-rv-receipt-token", wait_until="networkidle")
+            receipt = v.locator("#status-receipt")
+            assert receipt.is_visible(), "receipt button missing"
+            got = v.request.get(BASE + receipt.get_attribute("href"))
+            assert got.status == 200 and got.body()[:4] == b"%PDF", got.status
+            v.goto(BASE + "/sign/invoice/10?token=walkthrough-rv-receipt-token", wait_until="networkidle")
+            assert v.inner_text("#inv-balance").strip() == "$0.00"
+            measure(v, "customer-receipt", device, 200, [])
+        finally:
+            visitor_context.close()
+    step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},

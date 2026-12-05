@@ -4,9 +4,14 @@ Standards, implemented with `cryptography` only:
 - RFC 8291 message encryption (aes128gcm content coding, one record, no padding).
 - RFC 8292 VAPID: an ES256 JWT for the push service's origin, sent as `Authorization: vapid t=..., k=...`.
 
-Switched on by three settings: VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (base64url raw P-256 keys,
-from scripts/make_vapid_keys.py) and VAPID_SUBJECT (a mailto: address). With any of them unset or wrong,
-push is off everywhere: nothing is collected, nothing is sent, and Settings says so.
+Switched on by a signing key, from one of two places:
+- the service settings VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (base64url raw P-256 keys, from
+  scripts/make_vapid_keys.py) plus VAPID_SUBJECT (mailto: or https:); or
+- with neither key setting present, a key the dashboard made for itself on the server (push_keys table,
+  the owner's Set Up button on Settings). Nobody sees or copies that private key; the subject is the shop's
+  own address (VAPID_SUBJECT if set, else public_links.base_url()).
+With no key, a half-set or mismatched pair, push is off everywhere: nothing is collected, nothing is sent,
+and Settings says so.
 
 What gets sent (to every active owner login's devices), all from one place, the session hooks below:
 - a queue item lands in Needs you (new, moved to needs_owner, or a newer customer message on one),
@@ -38,7 +43,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from app.push_model import TABLE, PushSubscription
+from app.push_model import KEYS_TABLE, TABLE, PushKey, PushSubscription
 
 log = logging.getLogger(__name__)
 
@@ -92,10 +97,16 @@ class Config:
 _config_cache: dict = {}
 
 
-def config() -> Config | None:
-    """The VAPID settings, or None when push is off (unset or not a matching key pair)."""
+def config(lookup: bool = True) -> Config | None:
+    """The VAPID settings, or None when push is off (unset or not a matching key pair).
+
+    With no key settings on the service, the server-made key is used (see stored_config). lookup=False
+    never touches the database: it answers from what's already loaded (the save hooks use that).
+    """
     raw = (os.getenv("VAPID_PUBLIC_KEY", "").strip(), os.getenv("VAPID_PRIVATE_KEY", "").strip(),
            os.getenv("VAPID_SUBJECT", "").strip())
+    if not raw[0] and not raw[1]:
+        return stored_config(lookup)
     if raw in _config_cache:
         return _config_cache[raw]
     found = None
@@ -118,8 +129,91 @@ def config() -> Config | None:
     return found
 
 
-def enabled() -> bool:
-    return config() is not None
+# ── The server-made key ────────────────────────────────────────────────────
+
+_stored: dict = {"cfg": None, "checked": None, "table": False}  # loaded key, when last looked, table seen
+_stored_lock = threading.Lock()
+STORED_RECHECK = 60  # seconds between looks while there's no key yet
+
+
+def _subject() -> str:
+    subject = os.getenv("VAPID_SUBJECT", "").strip()
+    if subject.startswith(("mailto:", "https://")):
+        return subject
+    from app.public_links import base_url
+    return base_url()
+
+
+def _config_from_private(private_b64: str) -> Config | None:
+    try:
+        private_raw = unb64u(private_b64)
+        if len(private_raw) != 32:
+            raise ValueError("stored key must be 32 bytes")
+        key = ec.derive_private_key(int.from_bytes(private_raw, "big"), ec.SECP256R1())
+        return Config(key, b64u(public_bytes(key)), _subject())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("web_push_stored_key_invalid reason=%s", str(exc)[:80])
+        return None
+
+
+def stored_config(lookup: bool = True) -> Config | None:
+    """The key the dashboard made for itself, once loaded. Looks in the database at most once a minute
+    until one exists, then keeps it for the life of the process."""
+    if _stored["cfg"] is not None or not lookup:
+        return _stored["cfg"]
+    now = time.monotonic()
+    if _stored["checked"] is not None and now - _stored["checked"] < STORED_RECHECK:
+        return None
+    with _stored_lock:
+        if _stored["cfg"] is not None:
+            return _stored["cfg"]
+        _stored["checked"] = now
+        try:
+            with _factory()() as db:
+                _stored["table"] = inspect(db.get_bind()).has_table(KEYS_TABLE)
+                row = db.get(PushKey, 1) if _stored["table"] else None
+                if row is not None:
+                    _stored["cfg"] = _config_from_private(row.private_key)
+        except Exception:  # noqa: BLE001 - no key, push stays off; never breaks a page
+            log.warning("web_push_stored_key_read_failed")
+    return _stored["cfg"]
+
+
+def env_keys_set() -> bool:
+    return bool(os.getenv("VAPID_PUBLIC_KEY", "").strip() or os.getenv("VAPID_PRIVATE_KEY", "").strip())
+
+
+def can_make_key() -> bool:
+    """True when the owner's Set Up button can switch alerts on: no key settings, no key yet, both tables there."""
+    if env_keys_set() or stored_config() is not None:
+        return False
+    return bool(_stored["table"]) and table_ready()
+
+
+def make_server_key(db: Session) -> bool:
+    """Makes and keeps the dashboard's own signing key (once; a second call keeps the first key).
+    The private key is never returned, logged or shown. Commits. True when a key is in place afterwards."""
+    if env_keys_set():
+        return False
+    if db.get(PushKey, 1) is None:
+        key = ec.generate_private_key(ec.SECP256R1())
+        db.add(PushKey(id=1, private_key=b64u(key.private_numbers().private_value.to_bytes(32, "big"))))
+        try:
+            db.commit()
+            log.info("web_push_server_key_made")
+        except Exception:  # noqa: BLE001 - another request made it first; keep theirs
+            db.rollback()
+    forget_stored_key()
+    return stored_config() is not None
+
+
+def forget_stored_key() -> None:
+    """Drop what's loaded so the next look reads the database again (tests, and right after Set Up)."""
+    _stored.update(cfg=None, checked=None, table=False)
+
+
+def enabled(lookup: bool = True) -> bool:
+    return config(lookup) is not None
 
 
 _table_ok: list = [None, False]  # [when last checked (None: never), found]
@@ -141,9 +235,10 @@ def table_ready() -> bool:
 
 
 def state() -> str:
-    """off (no keys), no_table (keys set, migration not applied) or on."""
+    """off (no keys), setup (no keys, but the owner's Set Up button can make one), no_table (keys set,
+    migration not applied) or on."""
     if not enabled():
-        return "off"
+        return "setup" if can_make_key() else "off"
     return "on" if table_ready() else "no_table"
 
 
@@ -325,7 +420,7 @@ _worker_lock = threading.Lock()
 def notify_owners(events: list[dict]) -> None:
     """Hands events to the sender thread. Never raises, never blocks."""
     try:
-        if not events or not enabled():
+        if not events or not enabled(lookup=False):
             return
         if _sync:
             _run(events)
@@ -455,7 +550,7 @@ def _item_event(obj, kind: str) -> dict:
 
 
 def _collect(session, flush_context) -> None:
-    if not enabled():
+    if not enabled(lookup=False):  # never a database read inside someone else's save
         return
     try:
         from app.dispatch_model import DispatchItem
