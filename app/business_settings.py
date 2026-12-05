@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, Integer, String, Text
 from sqlalchemy.orm import Session
 
+from app import shop_settings
 from app.database import Base, SessionLocal
 
 # key -> the Railway variable it replaces
@@ -113,10 +114,15 @@ def _load() -> dict:
 
 def clear_cache():
     _cache.update(at=0.0, values=None)
+    shop_settings.clear_cache()
 
 
 def raw(key: str) -> str | None:
-    """The saved text for a setting, else its Railway variable, else None."""
+    """The saved text for a setting, else its Railway variable, else None.
+    Another shop (multi-shop on) reads only its own saved value: never Imperial's value or variable."""
+    shop_id = shop_settings.other_shop_id()
+    if shop_id is not None and shop_settings.per_shop(key):
+        return shop_settings.raw(shop_id, key)
     saved = _load().get(key)
     return saved if saved is not None else os.environ.get(KEYS[key])
 
@@ -146,6 +152,13 @@ def task_followup_days() -> int:
 def save(db: Session, key: str, value, actor: str) -> bool:
     """Stores the value as text. Returns False when nothing changed. Caller commits."""
     text = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    shop_id = shop_settings.other_shop_id()
+    if shop_id is not None and shop_settings.per_shop(key):
+        changed, old = shop_settings.save(db, shop_id, key, text)
+        if changed:
+            db.add(BusinessSettingChange(key=f"shop{shop_id}:{key}"[:64], old_value=old, new_value=text,
+                                         changed_by=actor, changed_at=datetime.now(timezone.utc)))
+        return changed
     row = db.get(BusinessSetting, key)
     old = row.value if row else os.environ.get(KEYS[key])
     if old == text:

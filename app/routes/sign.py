@@ -61,7 +61,7 @@ def closed_for_approval(ro) -> bool:
 def _sign_page(request, ro, error=None, status=200):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
-    from app.routes.invoices import SHOP_TAX_RATE
+    rate = money_rules.tax_rate(getattr(ro, "shop_id", None))
     # Same math as the deposit text and the invoice: tax on parts not marked no tax, one option counted.
     shown = money_rules.one_option([li for li in ro.line_items if li.approval in ("approved", "pending")])
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
@@ -74,7 +74,7 @@ def _sign_page(request, ro, error=None, status=200):
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
-        "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
+        "options": approval_options.groups(pending), "tax_rate": rate,
         "no_charge_ids": {li.id for li in pending if money_rules.no_charge(li)},
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
