@@ -63,6 +63,15 @@
     </div>
     <p class="text-sm text-stone-400 mt-2" data-push-note role="status"></p>
     <script src="/static/app-push.js"></script>
+    {% elif push_state == 'setup' %}
+    {% if user.role == 'owner' %}
+    <p class="text-sm mb-3">This device: <strong>Off</strong>. Switch phone alerts on for the dashboard first, then turn them on for this device.</p>
+    <form method="post" action="/app/push/setup" data-confirm="Switch phone alerts on for the dashboard?">
+      <button type="submit" class="btn-primary">Set Up Phone Alerts</button>
+    </form>
+    {% else %}
+    <p class="text-sm">This device: <strong>Off</strong>. The owner switches phone alerts on from their Settings.</p>
+    {% endif %}
     {% elif push_state == 'no_table' %}
     <p class="text-sm">This device: <strong>Off</strong>. Phone alerts are waiting on a database update.</p>
     {% else %}

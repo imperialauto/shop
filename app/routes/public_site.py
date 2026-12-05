@@ -305,6 +305,7 @@ def status_view(request: Request, db: Session = Depends(get_db)):
     from app.main import PRIVATE_PAGE, _next_visit
     from app.routes.live import phoenix_label
     from app.security_controls import link_expired
+    from app import customer_estimate, invoice_signoff
     seen = request.session.get("site_status_view")
     seen = seen if isinstance(seen, dict) else {}
     try:
@@ -323,6 +324,8 @@ def status_view(request: Request, db: Session = Depends(get_db)):
         "business": business_for(order.shop_id),
         "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(order.shop_id)) if visit else "",
         "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
+        "estimate_waiting": customer_estimate.waiting_count(order),
+        "invoice_card": invoice_signoff.status_card(db, order),
     }, headers=PRIVATE_PAGE)
 
 

@@ -27,7 +27,7 @@ from app.dispatch_model import DispatchItem
 from app.main import app
 from app.models import Customer, Invoice, JobDeposit, LineItem, Payment, RepairOrder, User, Vehicle
 from app.permissions import allowed
-from app.push_model import PushSubscription
+from app.push_model import PushKey, PushSubscription
 from app.routes import app_live
 
 PASSWORD = "fixture-password-1"
@@ -156,6 +156,7 @@ class LivePushRouteTests(unittest.TestCase):
         live_pulse.session_factory = self.Session
         live_pulse.reset()
         web_push._table_ok[:] = [None, False]
+        web_push.forget_stored_key()
         web_push._sync = True
         self.sent = []
 
@@ -192,6 +193,7 @@ class LivePushRouteTests(unittest.TestCase):
         web_push._transport = None
         web_push._sync = False
         web_push._table_ok[:] = [None, False]
+        web_push.forget_stored_key()
         notifications._count_cache.clear()
         self.engine.dispose()
 
@@ -278,7 +280,9 @@ class LivePushRouteTests(unittest.TestCase):
             r, _, _ = self.subscribe(client)
             self.assertEqual(r.status_code, 404)
             page = client.get("/settings")
-        self.assertIn("Phone alerts aren't switched on", page.text)
+        # No key settings, but the server can make its own key: the owner gets the Set Up button.
+        self.assertIn("Set Up Phone Alerts", page.text)
+        self.assertNotIn("data-push-on", page.text)
         self.assertIn("Home Screen", page.text)
 
     def test_subscribe_test_and_unsubscribe(self):
@@ -397,6 +401,81 @@ class LivePushRouteTests(unittest.TestCase):
                                         last_message_id="m", status="needs_owner"))
                 db.commit()
         self.assertEqual([m["title"] for m in self.received(device, auth)], ["6 items need you"])
+
+    # ── The dashboard's own key (no key settings on the service) ────────────
+
+    NO_KEYS = {"VAPID_PUBLIC_KEY": "", "VAPID_PRIVATE_KEY": "", "VAPID_SUBJECT": ""}
+
+    def test_owner_sets_up_alerts_with_a_key_nobody_sees(self):
+        owner, desk = self.login("owner"), self.login("desk")
+        with mock.patch.dict(os.environ, self.NO_KEYS):
+            self.assertIn("The owner switches phone alerts on", desk.get("/settings").text)
+            self.assertEqual(desk.post("/app/push/setup", headers=ORIGIN).status_code, 403)
+            with self.Session() as db:
+                self.assertEqual(db.query(PushKey).count(), 0)
+            r = owner.post("/app/push/setup", headers=ORIGIN)
+            self.assertEqual(r.status_code, 303)
+            self.assertEqual(r.headers["location"], "/settings#phone-alerts")
+            with self.Session() as db:
+                private = db.get(PushKey, 1).private_key
+            self.assertEqual(web_push.state(), "on")
+            page = owner.get("/settings").text
+            self.assertIn("data-push-on", page)
+            self.assertNotIn("Set Up Phone Alerts", page)
+            key = owner.get("/app/push/key").json()["key"]
+            derived = ec.derive_private_key(int.from_bytes(unb64u(private), "big"), ec.SECP256R1())
+            self.assertEqual(unb64u(key), web_push.public_bytes(derived))
+            for text in (page, r.text, owner.get("/app/push/key").text):
+                self.assertNotIn(private, text)  # the private half never leaves the server
+            # Phones can sign up and get alerts signed with that key, from the shop's own address.
+            response, device, auth = self.subscribe(owner)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(owner.post("/app/push/test", headers=ORIGIN).json()["sent"], 1)
+            token, k = self.sent[-1].headers["authorization"][len("vapid t="):].split(", k=")
+            self.assertEqual(k, key)
+            head, claims, sig = token.split(".")
+            self.assertEqual(json.loads(unb64u(claims))["sub"], "https://imperialautophx.com")
+            raw = unb64u(sig)
+            public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), unb64u(key))
+            public.verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+                          f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+            self.assertEqual(json.loads(decrypt(self.sent[-1].content, device, auth))["tag"], "test")
+            # A second press keeps the first key, so phones that signed up keep working.
+            owner.post("/app/push/setup", headers=ORIGIN)
+            web_push.forget_stored_key()
+            with self.Session() as db:
+                self.assertEqual(db.query(PushKey).count(), 1)
+                self.assertEqual(db.get(PushKey, 1).private_key, private)
+            self.assertEqual(owner.get("/app/push/key").json()["key"], key)
+            # Saves hear about it without a database read of their own.
+            with self.Session() as db:
+                db.add(Payment(invoice_id=1, amount=12, method="cash"))
+                db.commit()
+        self.assertEqual(len(self.sent), 2)
+
+    def test_key_settings_win_over_the_dashboards_own_key(self):
+        owner = self.login("owner")
+        with mock.patch.dict(os.environ, self.NO_KEYS):
+            owner.post("/app/push/setup", headers=ORIGIN)
+            stored = owner.get("/app/push/key").json()["key"]
+        with mock.patch.dict(os.environ, vapid_env()):
+            self.assertEqual(owner.get("/app/push/key").json()["key"], os.environ["VAPID_PUBLIC_KEY"])
+            self.assertNotEqual(os.environ["VAPID_PUBLIC_KEY"], stored)
+            self.assertNotIn("Set Up Phone Alerts", owner.get("/settings").text)
+        half = dict(self.NO_KEYS, VAPID_PUBLIC_KEY=web_push.new_key_pair()[0])
+        with mock.patch.dict(os.environ, half):  # a half-set pair is off, never quietly the stored key
+            self.assertFalse(web_push.enabled())
+
+    def test_no_set_up_button_before_the_key_table_exists(self):
+        PushKey.__table__.drop(self.engine)
+        owner = self.login("owner")
+        with mock.patch.dict(os.environ, self.NO_KEYS):
+            self.assertEqual(web_push.state(), "off")
+            page = owner.get("/settings").text
+            self.assertIn("Phone alerts aren't switched on", page)
+            self.assertNotIn("Set Up Phone Alerts", page)
+            self.assertEqual(owner.post("/app/push/setup", headers=ORIGIN).status_code, 303)
+            self.assertEqual(web_push.state(), "off")
 
     def test_hooks_do_nothing_with_push_off(self):
         with mock.patch.dict(os.environ, {"VAPID_PUBLIC_KEY": "", "VAPID_PRIVATE_KEY": "", "VAPID_SUBJECT": ""}):

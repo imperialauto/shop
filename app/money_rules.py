@@ -46,6 +46,12 @@ def is_shop_credit(li) -> bool:
     return li.item_type == DISCOUNT or (li.total or 0) < 0
 
 
+def no_charge(li) -> bool:
+    """A $0 line the shop lists so the customer sees what was done for free (warranty swap, parts not billed).
+    Nothing to approve or decline: the approval page shows it as "No charge" and records it approved."""
+    return li.item_type != DISCOUNT and round(li.total or 0, 2) == 0
+
+
 def unsent(li) -> bool:
     """A line nobody sent to the customer, on a job where other work was sent for approval."""
     if li.approval is not None or is_shop_credit(li):
