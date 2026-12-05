@@ -130,24 +130,28 @@ class LineApprovalTests(unittest.TestCase):
             db.commit()
 
         link = f"/sign/invoice/{invoice_id}?token={token}"
-        self.assertNotIn("Review &amp; Sign Invoice", self.customer.get(f"/status/{token}").text)
+        self.assertNotIn("Review and sign Invoice", self.customer.get(f"/status/{token}").text)
         self.assertEqual(self.customer.get(link).status_code, 404)
         self.assertEqual(self.customer.post(link, data={"signature_data": SIGNATURE}).status_code, 404)
         with self.Session() as db:
             self.assertIsNone(db.get(Invoice, invoice_id).customer_signed_at)
 
         self.owner.post(f"/invoices/{invoice_id}/mark-sent")
-        self.assertIn("Review &amp; Sign Invoice", self.customer.get(f"/status/{token}").text)
+        self.assertIn("Review and sign Invoice", self.customer.get(f"/status/{token}").text)
         self.assertEqual(self.customer.get(link).status_code, 200)
         with self.Session() as db:
             db.get(Invoice, invoice_id).status = "paid"
             db.commit()
 
         status = self.customer.get(f"/status/{token}").text
-        self.assertIn("View receipt", status)
+        self.assertIn("Download your receipt", status)
+        self.assertIn("$0.00", status)  # marked paid: nothing left to owe
         receipt = self.customer.get(link).text
-        self.assertIn("Paid Receipt", receipt)
+        self.assertIn("Paid receipt", receipt)
         self.assertNotIn("Sign &amp; Confirm Receipt", receipt)
+        pdf = self.customer.get(f"/sign/invoice/{invoice_id}/receipt.pdf?token={token}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertIn(b"Marked paid by the shop", pdf.content)
         self.assertEqual(self.customer.post(link, data={"signature_data": SIGNATURE}).status_code, 303)
 
     def test_lines_never_sent_still_bill_as_before(self):

@@ -233,7 +233,7 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
                    for d in agent_keys.EXPIRY_DAYS)
     body = (
         '<p style="color:#a1a1aa">Claude will get its own key for this dashboard. It can only do what you tick here. '
-        'It can never invoice, charge a card, see finances, or change logins or settings. Recording a deposit a customer already paid, and closing out jobs, stay off unless you tick them. It texts customers only '
+        'It can never invoice, charge a card, see finances, or change logins or settings. Recording a deposit a customer already paid, closing out jobs and changing your prices stay off unless you tick them. It texts customers only '
         'if you tick the approval link box, and then only a job\'s approval link, from the shop line. '
         'Every change it makes is listed in Settings, where you can turn it off any time.</p>'
         f'{warning}<form method="post" action="/connect/authorize">{hidden}{boxes}'
@@ -356,6 +356,10 @@ class _Deposit(agent_api.DepositIn):
 
 
 class _Empty(BaseModel):
+    pass
+
+
+class _Prices(agent_api.PricesIn):
     pass
 
 
@@ -623,6 +627,17 @@ TOOLS = {
                               "he saw, when, and his note. Approved only means approved at that commit; a later "
                               "update needs his yes again. Read only.", _Empty,
                               lambda db, key, a: {"decisions": change_review.decision_list()}, True),
+    "get_shop_prices": ("estimates:read", "The shop's labor rates (shop, mobile, diesel, customer-supplied parts, "
+                        "mobile service call), the shop supplies rule (on, percent of labor, cap or no cap) and the "
+                        "website booking prices, including whether each service shows on the website. Read only.",
+                        _Empty, lambda db, key, a: agent_api.get_prices(key), True),
+    "update_shop_prices": ("settings:prices", "Change labor rates, the shop supplies rule or website booking prices, "
+                           "only when the owner has said exactly what to set. Send only what changes. Everything is "
+                           "checked before anything is saved, and each change is kept in Settings history with the old "
+                           "value. New labor rates apply to labor added from then on; lines already on estimates keep "
+                           "their price. Shop supplies follow the new rule on draft estimates only. The oil change "
+                           "special shows on the website once it has a price. Nothing is sent to anyone.", _Prices,
+                           lambda db, key, a: agent_api.update_prices(agent_api.PricesIn(**a.model_dump()), db, key), False),
     "confirm_appointment": ("appointments:confirm", "Confirm a tentative appointment, only after the owner has said yes. "
                             "It then shows on his calendar feed and adds his reminder task. Nothing is sent to the customer.",
                             _Appointment, lambda db, key, a: agent_api.confirm_appointment(a.appointment_id, db, key), False),

@@ -94,6 +94,8 @@
 
 <div class="container">
 
+  <div style="margin-top:16px;">{% include "_customer_documents.html" %}</div>
+
   {% if ro.signed_at and not pending %}
   <div class="already-signed" style="margin-top:20px;">
     ✓ Already signed by {{ ro.approved_by }} on {{ (ro.signed_at|shop_time).strftime('%B %d, %Y') }}
@@ -129,7 +131,7 @@
   <!-- Line Items -->
   <div class="card">
     <div class="section-title">Approve or decline each item</div>
-    {% if pending|length > 1 %}
+    {% if (pending|length - no_charge_ids|length) > 1 %}
     <div class="quick-picks" role="group" aria-label="Quick choices">
       {% if options %}
       <p class="quick-note">This estimate has {{ options|length }} options. Pick one and we'll fill in the items for you. You can still change any item below.</p>
@@ -156,14 +158,16 @@
             {{ li.description }}
             <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed %} ({{ c.was.description }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
             {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ li.description) }}</div>{% endif %}
-            {% if li.approval == 'pending' %}
+            {% if li.approval == 'pending' and li.id in no_charge_ids %}
+            <div class="no-charge-note" style="font-size:12.5px; color:var(--imp-ok); margin-top:6px;">No charge to you. Nothing to approve.</div>
+            {% elif li.approval == 'pending' %}
             <div style="display:flex; gap:8px; margin-top:8px;">
               <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="approved" data-amount="{{ '%.2f'|format(li.total) }}" data-taxable="{{ 1 if li.item_type == 'part' and li.taxable is not false else 0 }}" data-line="{{ li.id }}" required> Approve</label>
               <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="declined"> Decline</label>
             </div>
             {% endif %}
           </td>
-          <td class="td-right">{{ li.total|money }}</td>
+          <td class="td-right">{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
