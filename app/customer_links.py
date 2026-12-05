@@ -287,7 +287,10 @@ def photos(db: Session, ro, notes: dict) -> dict:
     for f in shared:
         note = notes.get(str(f.id)) or {}
         item = {"file": f, "caption": note.get("caption") or ""}
-        area = areas.get((note.get("area") or "").casefold())
+        # The item the shop put the photo on (#295), else the item named in its caption note.
+        area = areas.get((getattr(f, "inspection_area", None) or note.get("area") or "").casefold())
+        if f.line_item_id and getattr(f, "inspection_area", None):
+            area = None  # a photo tied to a line sits with the line
         if area:
             by_area.setdefault(area, []).append(item)
         elif f.line_item_id:

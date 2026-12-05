@@ -259,6 +259,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
+        "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
