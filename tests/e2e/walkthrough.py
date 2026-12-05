@@ -308,7 +308,8 @@ def flows(page, device):
         form.locator("[name=full_name]").fill(name)
         form.locator("[name=phone]").fill("602-555-019" + ("1" if device == "phone" else "2"))
         form.locator("[name=company]").fill("Sample Mobile")
-        form.locator("button[type=submit]").click()
+        with page.expect_navigation():
+            form.locator("button[type=submit]").click()
         page.wait_for_load_state("networkidle")
         assert name in page.inner_text("#team"), "added tech not in Team"
         page.goto(f"{BASE}/ro/{job}")
@@ -318,7 +319,8 @@ def flows(page, device):
         with page.expect_navigation():
             page.select_option("#assign-tech", option.get_attribute("value"))
         page.wait_for_load_state("networkidle")
-        page.locator(f"form[action='/ro/{job}/text-tech-link'] button").click()
+        with page.expect_navigation():
+            page.locator(f"form[action='/ro/{job}/text-tech-link'] button").click()
         page.wait_for_load_state("networkidle")
         box = page.locator("[data-tech-link]")
         assert "queued to text Walk" in box.inner_text(), box.inner_text()
@@ -335,10 +337,12 @@ def flows(page, device):
         assert "Ford Fusion" in body and f"Sample concern number {job}" in body, "vehicle or concern missing"
         assert "$" not in body and "Sample part" not in body, "prices or lines shown to the tech"
         measure(tech, "tech-link", device, 200, errors)
-        tech.locator("form[action$='/step'] button", has_text="On the way").click()
+        with tech.expect_navigation():
+            tech.locator("form[action$='/step'] button", has_text="On the way").click()
         tech.wait_for_load_state("networkidle")
         tech.fill("#note", "Sample reading 12.4V")
-        tech.locator("#found button[type=submit]").click()
+        with tech.expect_navigation():
+            tech.locator("#found button[type=submit]").click()
         tech.wait_for_load_state("networkidle")
         assert "Sample reading 12.4V" in tech.inner_text("body"), "note not saved"
         tech.context.close()
