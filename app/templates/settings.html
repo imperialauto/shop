@@ -55,6 +55,15 @@
     </div>
     <p class="text-sm text-stone-400 mt-2" data-push-note role="status"></p>
     <script src="/static/app-push.js"></script>
+    {% elif push_state == 'setup' %}
+    {% if user.role == 'owner' %}
+    <p class="text-sm mb-3">This device: <strong>Off</strong>. Switch phone alerts on for the dashboard first, then turn them on for this device.</p>
+    <form method="post" action="/app/push/setup" data-confirm="Switch phone alerts on for the dashboard?">
+      <button type="submit" class="btn-primary">Set Up Phone Alerts</button>
+    </form>
+    {% else %}
+    <p class="text-sm">This device: <strong>Off</strong>. The owner switches phone alerts on from their Settings.</p>
+    {% endif %}
     {% elif push_state == 'no_table' %}
     <p class="text-sm">This device: <strong>Off</strong>. Phone alerts are waiting on a database update.</p>
     {% else %}
@@ -85,7 +94,7 @@
   </div>
 
   {% if users %}
-  <div class="card">
+  <div class="card" id="team">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-4">Team Members</h3>
 
     {% if user_error %}
@@ -107,13 +116,42 @@
         </thead>
         <tbody>
           {% for u in users %}
+          {% set tc = (tech_contacts or {}).get(u.id) %}
           <tr>
-            <td>{{ u.full_name or u.username }}</td>
-            <td>{{ u.username }}</td>
             <td>
-              <span class="badge {% if u.role == 'admin' %}badge-fleet{% else %}badge-intake{% endif %}">{{ roles.get(u.role, u.role|capitalize) }}</span>{% if not u.is_active %} <span class="text-stone-400 text-sm">Off</span>{% endif %}
+              {{ u.full_name or u.username }}
+              {% if tc and (tc.phone or tc.company) %}<div class="text-stone-400 text-xs">{% if tc.company %}{{ tc.company }}{% endif %}{% if tc.company and tc.phone %} · {% endif %}{% if tc.phone %}{{ pretty_phone(tc.phone) }}{% endif %}</div>{% endif %}
+            </td>
+            <td>{% if tc and tc.links_only %}<span class="text-stone-400 text-sm">No login</span>{% else %}{{ u.username }}{% endif %}</td>
+            <td>
+              <span class="badge {% if u.role == 'admin' %}badge-fleet{% else %}badge-intake{% endif %}">{{ roles.get(u.role, u.role|capitalize) }}</span>{% if tc and tc.links_only %} <span class="text-stone-400 text-xs">Text links only</span>{% endif %}{% if not u.is_active %} <span class="text-stone-400 text-sm">Off</span>{% endif %}
             </td>
             <td>
+              <details style="display:inline-block; margin-right: 8px;">
+                <summary class="btn-secondary" style="display:inline-flex; cursor:pointer;">Edit</summary>
+                <form method="post" action="/settings/users/{{ u.id }}/edit" class="space-y-2 mt-2" style="max-width: 280px;">
+                  <div>
+                    <label class="form-label" for="edit-name-{{ u.id }}">Name</label>
+                    <input id="edit-name-{{ u.id }}" type="text" name="full_name" required maxlength="128" value="{{ u.full_name or '' }}" class="form-input" />
+                  </div>
+                  {% if tech_cells_on and u.role == 'tech' %}
+                  <div>
+                    <label class="form-label" for="edit-phone-{{ u.id }}">Cell (job links text here)</label>
+                    <input id="edit-phone-{{ u.id }}" type="tel" name="phone" inputmode="tel" value="{{ pretty_phone(tc.phone) if tc and tc.phone else '' }}" placeholder="(602) 555-0142" class="form-input" />
+                  </div>
+                  <div>
+                    <label class="form-label" for="edit-company-{{ u.id }}">Company (optional)</label>
+                    <input id="edit-company-{{ u.id }}" type="text" name="company" maxlength="80" value="{{ tc.company if tc and tc.company else '' }}" class="form-input" />
+                  </div>
+                  <label class="flex items-center gap-2 text-sm text-stone-300" style="min-height:44px;">
+                    <input type="checkbox" name="links_only" {% if tc and tc.links_only %}checked{% endif %} />
+                    Text links only, no login
+                  </label>
+                  {% if not (tc and tc.links_only) %}<p class="text-stone-400 text-xs">Ticking this turns their login off and signs them out. Reset password gives it back.</p>{% endif %}
+                  {% endif %}
+                  <button type="submit" class="btn-primary">Save</button>
+                </form>
+              </details>
               {% if u.role != 'owner' %}
               <details style="display:inline-block; margin-right: 8px;">
                 <summary class="btn-secondary" style="display:inline-flex; cursor:pointer;">Reset password</summary>
@@ -138,7 +176,29 @@
 
     <div class="divider"></div>
 
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Add a Team Member</h4>
+    {% if tech_cells_on %}
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">Add a Tech</h4>
+    <p class="text-stone-400 text-sm mb-3">For a tech who gets jobs by text, like an outside mobile tech. They show in the Tech dropdown on every job, and the job link texts to their cell from the shop line. No login.</p>
+    <form method="post" action="/settings/users/add-tech" class="space-y-4 max-w-md mb-6">
+      <div>
+        <label class="form-label" for="tech-name">Name</label>
+        <input id="tech-name" type="text" name="full_name" required maxlength="128" placeholder="e.g. Alex" class="form-input" />
+      </div>
+      <div>
+        <label class="form-label" for="tech-phone">Cell</label>
+        <input id="tech-phone" type="tel" name="phone" required inputmode="tel" placeholder="(602) 555-0142" class="form-input" />
+      </div>
+      <div>
+        <label class="form-label" for="tech-company">Company (optional)</label>
+        <input id="tech-company" type="text" name="company" maxlength="80" placeholder="e.g. Legacy Mobile Solutions" class="form-input" />
+      </div>
+      <button type="submit" class="btn-primary">Add Tech</button>
+    </form>
+
+    <div class="divider"></div>
+    {% endif %}
+
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Add a Team Member{% if tech_cells_on %} With a Login{% endif %}</h4>
     <form method="post" action="/settings/users/create" class="space-y-4 max-w-md">
       <div>
         <label class="form-label">Full Name</label>
