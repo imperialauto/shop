@@ -74,7 +74,7 @@
       </a>
       <div class="text-stone-500 mt-1">{{ line_names.get(a.line_item_id) or a.inspection_area or 'Whole job' }} · {{ a.uploaded_by }}</div>
       <div class="{{ 'text-green-400' if a.visibility == 'customer' else 'text-stone-500' }}" data-visibility="{{ a.visibility }}">{{ 'Customer sees it' if a.visibility == 'customer' else 'Shop only' }}</div>
-      <form method="post" action="/ro/{{ ro.id }}/attachments/{{ a.id }}/place" class="flex gap-1 items-center mt-1">
+      <form method="post" action="/ro/{{ ro.id }}/attachments/{{ a.id }}/place" class="flex gap-2 items-center mt-1">
         {% set here = ('line:' ~ a.line_item_id) if a.line_item_id else (('area:' ~ a.inspection_area) if a.inspection_area else '') %}
         <select name="place" class="form-select text-xs" style="min-height:36px; min-width:0; flex:1" aria-label="Move this photo to">
           <option value="" {% if not here %}selected{% endif %}>Whole job</option>
