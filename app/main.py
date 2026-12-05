@@ -871,14 +871,22 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
     owner = _assistant_owner(request, db)
     form = await request.form()
+    wants_json = "application/json" in request.headers.get("accept", "")  # the boxes save as they're ticked
     try:
         key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
         return _settings(request, db, owner, agent_error=str(exc))
     if key is None:
-        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+        message = "That key is revoked or expired. Create a new one."
+        if wants_json:
+            return JSONResponse({"saved": False, "error": message}, status_code=409)
+        return _settings(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
+    if wants_json:
+        return JSONResponse({"saved": True, "scopes": key.scope_list})
     return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
