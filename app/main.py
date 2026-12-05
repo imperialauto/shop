@@ -74,6 +74,7 @@ app.include_router(live.router, prefix="/live", tags=["live"])
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -946,6 +947,11 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
     visit = _next_visit(db, ro)
+    from app import customer_links
+    from app.routes.repair_orders import require_user
+    staff = require_user(request, db) is not None
+    if not staff:  # the job page shows when the customer opened it; staff previews don't count
+        customer_links.record_open(db, ro.id)
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
@@ -954,7 +960,28 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
                          if not ro_evidence.is_document(f)],
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "inspection": ro_evidence.inspection_for(db, ro.id),
+        "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+        "status_words": customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title()),
+        "staff_preview": staff,
     }, headers=PRIVATE_PAGE)
+
+
+@app.get("/status/{token}/bill.pdf")
+def public_bill_pdf(token: str, db: Session = Depends(get_db)):
+    """The customer's estimate, or their invoice once the job is finished, as a PDF. Only when the shop left
+    the PDF switch on for this job."""
+    from app import customer_links, estimate_pdf
+    ro = _status_order(db, token)
+    if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
+        raise HTTPException(status_code=404, detail="Not found")
+    bill = customer_links.bill(ro)
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    name = estimate_pdf.filename(ro)
+    if bill["finished"]:
+        name = name.replace("Estimate_", "Invoice_", 1)
+    return Response(pdf, media_type="application/pdf", headers={
+        **PRIVATE_PAGE, "Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/status/{token}/visit.ics")

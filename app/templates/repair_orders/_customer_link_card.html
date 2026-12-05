@@ -1,0 +1,79 @@
+{# Customer link: one private page for this job (bill, ways to pay, what we found, photos, next work).
+   The page is /status/<token> on imperialautophx.com. Nothing here texts anyone. #}
+{% set cl = customer_link %}{% set st = cl.settings %}{% set qp = request.query_params %}
+{% set first = (ro.customer.first_name if ro.customer else '') or 'the customer' %}
+<div class="card mb-4" id="customer-link">
+  <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide">Customer link</h3>
+    {% if cl.bill.balance > 0 and cl.bill.finished %}<span class="text-xs text-gold-400" data-link-balance="{{ '%.2f'|format(cl.bill.balance) }}">Balance on the link: ${{ '{:,.2f}'.format(cl.bill.balance) }}</span>
+    {% elif cl.bill.finished and cl.bill.total > 0 %}<span class="text-xs text-green-400">Link shows paid in full</span>{% endif %}
+  </div>
+  {% if qp.get('link') == 'saved' %}<p class="text-sm text-green-400 mb-2" role="status">Saved. The link shows the change now.</p>
+  {% elif qp.get('link') == 'new' %}<p class="text-sm text-green-400 mb-2" role="status">New link made. The old link, and the approval and invoice links sent with it, no longer open.</p>
+  {% elif qp.get('link') == 'bad-pay-link' %}<p class="text-sm text-red-400 mb-2" role="alert">Nothing was saved: the card link has to be a QuickBooks payment link (https, on intuit.com).</p>
+  {% elif qp.get('link') == 'needs-update' %}<p class="text-sm text-red-400 mb-2" role="alert">These choices can't be saved until the database update for customer links is applied.</p>{% endif %}
+
+  {% if cl.url %}
+  <div class="flex gap-2 flex-wrap items-center">
+    <input class="form-input" style="min-height:44px; flex:1 1 260px;" readonly value="{{ cl.url }}" aria-label="Customer link" id="cl-url">
+    <button type="button" class="btn-primary" style="min-height:44px" onclick="navigator.clipboard.writeText(document.getElementById('cl-url').value).then(()=>{this.textContent='Copied';setTimeout(()=>this.textContent='Copy link',2000)})">Copy link</button>
+    <a class="btn-secondary inline-flex items-center" style="min-height:44px" href="/status/{{ ro.public_token }}" target="_blank" rel="noopener">Preview as {{ first }}</a>
+  </div>
+  <p class="text-stone-500 text-xs mt-1">
+    Opened by {{ first }}: {% if st.last_opened_at %}{{ (st.last_opened_at|shop_time).strftime('%b %d %I:%M %p') }}{% if st.open_count > 1 %} ({{ st.open_count }} times){% endif %}{% else %}not yet{% endif %}.
+    {% if cl.expires %}Stops opening {{ (cl.expires|shop_time).strftime('%b %d, %Y') }}.{% endif %}
+    Copying it texts nobody.
+  </p>
+  {% endif %}
+
+  {% if not st.ready %}
+  <p class="text-sm text-stone-400 mt-3">The link already shows the bill, ways to pay, findings, photos and next work. Choosing what shows, captions and the opened time turn on after the database update for customer links.</p>
+  {% elif cl.office %}
+  <form method="post" action="/ro/{{ ro.id }}/customer-link" class="mt-3 space-y-3">
+    <fieldset>
+      <legend class="form-label">What {{ first }} sees</legend>
+      <div class="grid" style="gap:4px; grid-template-columns:repeat(auto-fit,minmax(200px,1fr));">
+        {% for key, (label, _default) in cl.labels.items() %}
+        <label class="flex items-center gap-2 text-sm text-stone-200" style="min-height:44px">
+          <input type="checkbox" name="show_{{ key }}" {% if st.shows[key] %}checked{% endif %} style="flex:none;"> {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div>
+      <label class="form-label" for="cl-note">Note at the top (optional)</label>
+      <input id="cl-note" name="top_note" class="form-input" style="min-height:44px" maxlength="500" value="{{ st.top_note }}" placeholder="e.g. Your car is ready. We're open until 6.">
+    </div>
+    <div>
+      <label class="form-label" for="cl-pay">QuickBooks card link (optional)</label>
+      <input id="cl-pay" name="pay_link" class="form-input" style="min-height:44px" maxlength="500" value="{{ st.pay_link }}" placeholder="https://connect.intuit.com/...">
+      <p class="text-stone-500 text-xs mt-1">With it, the link shows a Pay by card button. Without it, card says to text you for a link.</p>
+    </div>
+    {% set shared = attachments|selectattr('visibility', 'equalto', 'customer')|rejectattr('content_type', 'equalto', 'application/pdf')|list %}
+    {% if shared %}
+    <fieldset>
+      <legend class="form-label">Photo captions and where they show</legend>
+      <ul class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); list-style:none; padding:0;">
+        {% for a in shared %}{% set note = st.photo_notes.get(a.id|string, {}) %}
+        <li class="text-xs">
+          {% if a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/ro/{{ ro.id }}/attachments/{{ a.id }}" alt="" loading="lazy" style="width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px;">{% endif %}
+          <input name="caption_{{ a.id }}" class="form-input mt-1" style="min-height:44px" maxlength="140" value="{{ note.get('caption', '') }}" placeholder="Caption" aria-label="Caption for photo {{ loop.index }}">
+          <select name="area_{{ a.id }}" class="form-select mt-1" style="min-height:44px" aria-label="Where photo {{ loop.index }} shows">
+            <option value="">{{ 'Under its line' if a.line_item_id else 'Photos section' }}</option>
+            {% for r in inspection %}<option value="{{ r.area }}" {% if note.get('area', '')|lower == r.area|lower %}selected{% endif %}>Shows under: {{ r.area }}</option>{% endfor %}
+          </select>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    {% endif %}
+    <div class="flex gap-2 flex-wrap justify-end">
+      <button type="submit" class="btn-primary" style="min-height:44px">Save link choices</button>
+    </div>
+  </form>
+  <form method="post" action="/ro/{{ ro.id }}/customer-link/new" class="mt-2 text-right"
+        onsubmit="return confirm('Make a new link? The old link, and the approval and invoice links already sent with it, stop opening.');">
+    <button type="submit" class="underline text-stone-400 text-sm" style="min-height:44px">Make a new link (old one stops)</button>
+  </form>
+  {% endif %}
+</div>

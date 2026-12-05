@@ -563,6 +563,7 @@
   <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Saving changes no prices and texts nobody.</p>
 </div>
 
+{% if customer_link %}{% include "repair_orders/_customer_link_card.html" %}{% endif %}
 {% include "repair_orders/_photos_card.html" %}
 
 {% include "repair_orders/_parts_card.html" %}

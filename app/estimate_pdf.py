@@ -98,8 +98,12 @@ def _qty(line) -> str:
     return text
 
 
-def build(ro: RepairOrder, today: date | None = None) -> bytes:
-    """The estimate as a one- or two-page letter PDF, in the shop's purple and gold."""
+def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bill: dict | None = None) -> bytes:
+    """The estimate as a one- or two-page letter PDF, in the shop's purple and gold.
+
+    kind="invoice" (the customer link, once the job is finished) titles it INVOICE, drops the validity date and
+    deposit terms, and adds paid and balance from bill (app/customer_links.bill)."""
+    invoice = kind == "invoice"
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import letter
@@ -130,8 +134,10 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
     width = 7 * inch
     story = []
     head = Table([[[para(SHOP_NAME, "shop"), para(SHOP_ADDRESS, "small"), para(SHOP_CONTACT, "small")],
-                   [Paragraph("ESTIMATE", s["title"]), para(f"Repair order #{ro.id} · PO {ro.po_number}", "right"),
-                    para(f"Date: {today:%B %d, %Y} · Valid until {today + timedelta(days=VALID_DAYS):%B %d, %Y}",
+                   [Paragraph("INVOICE" if invoice else "ESTIMATE", s["title"]),
+                    para(f"Repair order #{ro.id} · PO {ro.po_number}", "right"),
+                    para(f"Date: {today:%B %d, %Y}" if invoice else
+                         f"Date: {today:%B %d, %Y} · Valid until {today + timedelta(days=VALID_DAYS):%B %d, %Y}",
                          "right")]]],
                  colWidths=[width * 0.55, width * 0.45])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -210,8 +216,19 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
         main_label = f"RECOMMENDED REPAIR TOTAL WITH OPTION {sums['counted_option']}"
     else:
         main_label = "RECOMMENDED REPAIR TOTAL"
-    story += [para("RECOMMENDED REPAIR", "label"),
-              item_table(main, money_rows(sums["recommended"], main_label)), Spacer(1, 10)]
+    if invoice and bill is not None:
+        main = bill["lines"]
+        paid_rows = [["TOTAL", "", "", _money(bill["total"])]]
+        if bill["paid"]:
+            paid_rows.append(["Paid", "", "", _money(-bill["paid"])])
+        if bill["waived"]:
+            paid_rows.append(["Taken off by the shop", "", "", _money(-bill["waived"])])
+        paid_rows.append(["BALANCE DUE", "", "", _money(bill["balance"])])
+        rows = money_rows(sums["recommended"], "TOTAL")[:-1] + paid_rows
+        story += [para("WORK DONE", "label"), item_table(main, rows), Spacer(1, 10)]
+    else:
+        story += [para("RECOMMENDED REPAIR", "label"),
+                  item_table(main, money_rows(sums["recommended"], main_label)), Spacer(1, 10)]
     if sums["options"]:  # alternatives: the customer picks one, so each gets its own total
         rows = [[f"OPTION {o['number']}" + (f" ({o['name']})" if o["name"] else ""),
                  _money(o["total"]), _money(o["deposit"])] for o in sums["options"]]
@@ -227,14 +244,18 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
                       colWidths=[width * 0.85, width * 0.15])
         grand.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "RIGHT"), ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
                                    ("FONTSIZE", (0, 0), (-1, -1), 9), ("LINEABOVE", (0, 0), (-1, 0), 1.5, purple)]))
-        story += [para("OPTIONAL ADD-ONS (approve or decline each one)", "label"),
-                  item_table(optional, money_rows(sums["optional"], "OPTIONAL ADD-ONS TOTAL")), Spacer(1, 4),
-                  grand, Spacer(1, 10)]
-    if declined:
+        if invoice:
+            story += [para("RECOMMENDED NEXT (not done, not billed)", "label"),
+                      item_table(optional, money_rows(sums["optional"], "RECOMMENDED NEXT TOTAL")), Spacer(1, 10)]
+        else:
+            story += [para("OPTIONAL ADD-ONS (approve or decline each one)", "label"),
+                      item_table(optional, money_rows(sums["optional"], "OPTIONAL ADD-ONS TOTAL")), Spacer(1, 4),
+                      grand, Spacer(1, 10)]
+    if declined and not invoice:
         story += [para("DECLINED", "label"), item_table(declined, [], strike=True), Spacer(1, 10)]
 
     terms = [para("TERMS", "label")]
-    for line in TERMS:
+    for line in (TERMS[-1:] if invoice else TERMS):
         if line.startswith("A 50% deposit") and sums["deposit"] > 0:
             line = f"A 50% deposit is required before work begins: {_money(sums['deposit'])} for the recommended repair."
             if sums["options"]:
@@ -246,6 +267,6 @@ def build(ro: RepairOrder, today: date | None = None) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=letter, topMargin=0.6 * inch, bottomMargin=0.6 * inch,
                             leftMargin=0.75 * inch, rightMargin=0.75 * inch,
-                            title=f"Estimate, repair order #{ro.id}", author=SHOP_NAME)
+                            title=f"{'Invoice' if invoice else 'Estimate'}, repair order #{ro.id}", author=SHOP_NAME)
     doc.build(story)
     return buf.getvalue()
