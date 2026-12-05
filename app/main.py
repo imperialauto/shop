@@ -1002,6 +1002,15 @@ def _next_visit(db: Session, ro):
             .order_by(Appointment.starts_at).first())
 
 
+def _status_photos(db, ro_id: int) -> dict:
+    """The checklist, the photos that sit next to its items, and the job's other photos (PDF reports are listed
+    on their own, as customer_docs)."""
+    inspection = ro_evidence.inspection_for(db, ro_id)
+    photos = [f for f in ro_evidence.attachments_for(db, ro_id, customer_only=True) if not ro_evidence.is_document(f)]
+    area_files, shared_files = ro_evidence.photos_by_area(photos, inspection)
+    return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
+
+
 @app.get("/status/{token}", response_class=HTMLResponse)
 def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     from app import shop_settings, tenancy
@@ -1017,10 +1026,8 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
             "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
             "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
             "status_url": public_links.public_url(f"/status/{token}"),
-            "shared_files": [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True)
-                             if not ro_evidence.is_document(f)],
+            **_status_photos(db, ro.id),
             "customer_docs": ro_evidence.customer_documents(db, ro.id),
-            "inspection": ro_evidence.inspection_for(db, ro.id),
             "estimate": customer_estimate.summary(ro),
             "estimate_updated": line_changes.has_changes(ro),
             "invoice_card": invoice_signoff.status_card(db, ro),
