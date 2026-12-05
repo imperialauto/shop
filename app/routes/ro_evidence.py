@@ -254,15 +254,27 @@ async def save_inspection(request: Request, ro_id: int, db: Session = Depends(ge
     for i, area in enumerate(_areas_posted(form, ro)):
         rows.append((area, form.get(f"cond_{i}", ""), form.get(f"note_{i}", "")))
     rows.append(((form.get("extra_area") or "").strip()[:80], form.get("extra_cond", ""), form.get("extra_note", "")))
+    from app import inspection_measurements as readings_mod
     keep, seen = [], set()
     for area, condition, note in rows:
-        if not area or not condition or area.casefold() in seen:
+        if area and area.casefold() in seen:
+            continue
+        try:
+            readings = readings_mod.parse(area, form) if area else {}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if readings and not condition:  # readings alone: their suggested status stands in for a pick
+            condition = readings_mod.suggest(readings) or ""
+            if not condition:
+                raise HTTPException(422, f"{area}: pick a status. These readings don't settle it on their own.")
+        if not area or not condition:
             continue
         seen.add(area.casefold())
         if condition not in CONDITIONS:
             raise HTTPException(422, "Pick good, keep an eye on it, or needs attention.")
         keep.append(RoInspectionItem(repair_order_id=ro_id, area=area, condition=condition,
-                                     note=(str(note).strip()[:500] or None), recorded_by=user.username[:64]))
+                                     note=(str(note).strip()[:500] or None), recorded_by=user.username[:64],
+                                     measurements=readings_mod.dump(readings)))
     db.query(RoInspectionItem).filter(RoInspectionItem.repair_order_id == ro_id).delete()
     db.add_all(keep)
     db.commit()

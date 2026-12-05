@@ -189,6 +189,7 @@ class RoInspectionItem(Base):
     area = Column(String(80), nullable=False)
     condition = Column(String(12), nullable=False)  # good, watch, now
     note = Column(Text)
+    measurements = Column(Text)  # JSON readings (tread, pads, battery test); app/inspection_measurements.py
     recorded_by = Column(String(64), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 

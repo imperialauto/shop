@@ -44,6 +44,7 @@ from app import log_redact  # noqa: E402
 log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
+from app import inspection_measurements  # noqa: E402
 
 shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
@@ -955,6 +956,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
                          if not ro_evidence.is_document(f)],
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "inspection": ro_evidence.inspection_for(db, ro.id),
+        "measure": inspection_measurements,
         "estimate": customer_estimate.summary(ro),
         "estimate_updated": line_changes.has_changes(ro),
         "invoice_card": invoice_signoff.status_card(db, ro),
