@@ -201,6 +201,8 @@ class TechLinkTests(unittest.TestCase):
         job = tech.get(f"/t/{token}")
         self.assertEqual(job.status_code, 200)
         self.assertEqual(job.headers.get("x-robots-tag"), "noindex, nofollow")
+        # same-origin, not no-referrer: with no-referrer a phone labels the page's own forms "null" and they're refused.
+        self.assertEqual(job.headers.get("referrer-policy"), "same-origin")
         shown_text = html.unescape(job.text).replace(token, "LINK")
         for shown in ("Job #23 for Alex", "2008 Volvo S80", "12345 W El Mirage Rd", "Customer: Dana", "On the way",
                       "No crank, headlights won't stay on"):

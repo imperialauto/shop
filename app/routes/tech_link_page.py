@@ -20,7 +20,7 @@ router = APIRouter()
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "..", "templates"))
 SHOP = {"shop_address": f"{BUSINESS['street']}, {BUSINESS['city']}", "shop_phone": BUSINESS["phone_display"],
         "shop_tel": BUSINESS["phone_tel"]}
-PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
+PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "same-origin"}
 GONE = ("This job link doesn't work anymore. The job may be closed, or a newer link was sent. "
         "Call or text the shop if you still need it.")
 STEPS = ("left", "on_site", "done")
