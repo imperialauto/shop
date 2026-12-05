@@ -31,7 +31,7 @@ import os
 import time
 
 from app.security import limiter
-from app.permissions import ROLES, role_gate
+from app.permissions import ROLES, other_shop, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
@@ -50,6 +50,8 @@ shop_supplies.register()  # keeps the automatic shop supplies line right; off un
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
 SESSION_DAYS = REMEMBER_DAYS
+from app.tenancy import ShopMiddleware, all_shops as _all_shops
+app.add_middleware(ShopMiddleware)  # inside SessionMiddleware: reads the signed-in shop
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400 * SESSION_DAYS, same_site="lax",
                    https_only=bool(os.getenv("RAILWAY_ENVIRONMENT")))
 
@@ -93,6 +95,7 @@ app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
+app.include_router(__import__("app.routes.shops_page", fromlist=["router"]).router, tags=["shops"])
 app.include_router(business_settings_page.router, tags=["settings"])
 app.include_router(appointment_feed.public_router, tags=["calendar_feed"])
 app.include_router(appointment_feed.owner_router, tags=["calendar_feed"])
@@ -293,6 +296,7 @@ def startup():
 
     shop_board.register_alert_hooks()  # does nothing unless SHOP_BOARD_ALERTS is on
     preview_seed.seed()
+    preview_seed.seed_test_shop()
     preview_check.start()
     audit = database_audit()
     app.state.database_audit = audit
@@ -456,7 +460,8 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     keys = (f"user:{username.strip().lower()}", account_security.client_key(request))
     if limiter.locked(*keys):
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
-    user = db.query(User).filter(User.username == username).first()
+    with _all_shops():  # user names are unique across every shop
+        user = db.query(User).filter(User.username == username).first()
     # Check a password either way, so a missing username answers no faster than a wrong password.
     password_ok = verify_password(password, user.password_hash if user else _timing_hash())
     if password == "imperial2024" or not user or user.is_active is False or not password_ok:
@@ -658,6 +663,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
         jobs = None
     context = _home_context(request, db, user, "open", jobs=jobs)
     context["board"] = shop_board.snapshot(db, user, jobs=jobs)
+    other = other_shop(user)  # another shop: its Home leaves out Imperial's bills goal, U-Haul and questions
+    if other:
+        context["board"]["show_money"] = False
     if context["board"]["show_money"]:
         from app.routes.finance import home_goal
         context["goal_bar"] = home_goal(db)
@@ -669,9 +677,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
     from app import uhaul
-    context["uhaul_home"] = uhaul.home_summary(db)
+    context["uhaul_home"] = None if other else uhaul.home_summary(db)
     context["questions"] = None
-    if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
+    if user.role == "owner" and imperial_tasks.enabled() and not other:  # Claude's questions waiting on him, oldest first
         from app import owner_questions
         context["questions"] = owner_questions.home_card(db)
     return templates.TemplateResponse("dashboard.html", context)
@@ -776,6 +784,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
         "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
+        "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
         **_assistant_keys(db, user, request), **_calendar_feed(user), **_phone_times(db, user), **extra})
 
 
