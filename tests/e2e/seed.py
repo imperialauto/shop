@@ -64,6 +64,9 @@ db.commit()
 from app import agent_keys, port_times  # noqa: F401  registers their tables
 import app.main  # noqa: F401  registers every other table (leads, mail, referrals, costs) so switched-on pages have them
 Base.metadata.create_all(engine)
+# One Ask Imperial estimate draft on job 1, so the Ask pages are walked through with real content.
+from app import assist
+assist.start_estimate(db, db.get(RepairOrder, 1), "Front brakes grinding: pads and rotors, check calipers", db.get(User, 1))
 agent_keys.issue(db, 1, "Claude connector", ["customers:read", "estimates:read"], 90)
 for size in ("phone", "desktop"):
     agent_keys.issue(db, 1, f"Extra {size}", ["customers:read"], 30)
