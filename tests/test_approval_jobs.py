@@ -1,6 +1,7 @@
 """Jobs on the customer's approval page: "[Job name] ..." lines are approved or declined as one job,
 so a customer can't approve a job's parts and decline its labor. Made-up data only."""
 import re
+from datetime import datetime
 import shutil
 import subprocess
 import unittest
@@ -14,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app import approval_jobs
 from app.database import Base, get_db
 from app.main import app
-from app.models import Customer, LineItem, RepairOrder, Vehicle
+from app.models import Customer, JobDeposit, LineItem, RepairOrder, Vehicle
 
 SIGNATURE = "data:image/png;base64,iVBORw0KGgo="
 TOKEN = "jobs-token-12345678"
@@ -182,6 +183,21 @@ class ApprovalJobTests(unittest.TestCase):
         self.assertIn("Approve or decline each item", page)
         self.assertNotIn("data-job=", page)
         self.assertNotIn('name="job_', page)
+
+    def test_page_shows_the_deposit_already_paid_and_what_is_left(self):
+        page = self.customer.get(f"/sign/ro/{TOKEN}").text
+        self.assertNotIn("Already paid", page)  # no deposit, no line for one
+        with self.Session() as db:
+            db.add(JobDeposit(repair_order_id=self.ro_id, amount=890, method="zelle"))
+            db.add(JobDeposit(repair_order_id=self.ro_id, amount=50, method="cash",
+                              removed_at=datetime.now()))  # removed: not counted
+            db.commit()
+        page = self.customer.get(f"/sign/ro/{TOKEN}").text
+        self.assertIn("Already paid (your deposit)", page)
+        self.assertIn('data-paid="890.00"', page)
+        total = float(re.search(r'id="approved-total">\$([0-9.]+)<', page).group(1))
+        left = float(re.search(r'id="left-to-pay">\$([0-9.]+)<', page).group(1))
+        self.assertAlmostEqual(left, round(total - 890, 2), places=2)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_page_script_parses(self):

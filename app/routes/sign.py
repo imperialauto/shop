@@ -84,6 +84,15 @@ def _sections(ro, pending, no_charge_ids):
     return sections
 
 
+def _already_paid(ro) -> float:
+    """What the customer has already paid on this job: deposits not yet on an invoice, plus payments on its
+    open invoice (a deposit moves onto the invoice as a payment, so nothing is counted twice)."""
+    from app import job_deposits
+    invoice = job_deposits.open_invoice(ro)
+    on_invoice = sum(p.amount or 0 for p in invoice.payments) if invoice is not None else 0
+    return round(on_invoice + job_deposits.unapplied_total(ro), 2)
+
+
 def _sign_page(request, ro, error=None, status=200):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
@@ -111,6 +120,7 @@ def _sign_page(request, ro, error=None, status=200):
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed),
+        "already_paid": _already_paid(ro),
     }, status_code=status, headers=PRIVATE_PAGE)
 
 
