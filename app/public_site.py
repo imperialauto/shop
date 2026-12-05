@@ -282,7 +282,14 @@ def preview_mode() -> bool:
 
 
 def preview_code() -> str:
-    return os.getenv("PREVIEW_ACCESS_CODE", "") if preview_mode() else ""
+    return "" if preview_open() else (os.getenv("PREVIEW_ACCESS_CODE", "") if preview_mode() else "")
+
+
+def preview_open() -> bool:
+    """A test copy with made-up data that anyone with its link may open, with no code and no password:
+    the sign-in page lists its test logins as buttons. Owner, Nov 29 2026: test copies should never need
+    him to type anything. Only ever in preview mode, so never in production."""
+    return preview_mode() and os.getenv("PREVIEW_OPEN_ACCESS", "").lower() == "true"
 
 
 def booking_closed_days() -> set[int]:

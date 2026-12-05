@@ -36,8 +36,11 @@ from app.permissions import ROLES, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
-from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
+from app.public_site import preview_code, preview_open, indexable, visible_lines, hidden_slugs
 import hashlib
+import html
+import re
+from urllib.parse import quote
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
@@ -218,6 +221,13 @@ PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-widt
                 '<br><button type="submit" style="margin-top:14px;min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#EAD272;border:0;border-radius:10px">Continue</button></form>')
 
 
+def _preview_next(path: str) -> str | None:
+    """A page on this preview to land on after the code: a plain local path, never another site."""
+    if not path or path in ("/", "/preview-access") or not re.fullmatch(r"/(?![/\\])[A-Za-z0-9/_.\-]{0,200}", path):
+        return None
+    return path
+
+
 async def preview_gate(request: Request):
     """Only a disposable preview has a code. Every other deployment skips this."""
     code = preview_code()
@@ -231,17 +241,19 @@ async def preview_gate(request: Request):
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
         return None
     if request.url.path != "/preview-access":
-        gate = "/preview-access?next=/login" if request.url.path == "/login" else "/preview-access"
+        path = request.url.path
+        gate = f"/preview-access?next={quote(path)}" if request.method == "GET" and _preview_next(path) else "/preview-access"
         return RedirectResponse(gate, status_code=303)
 
     form = await request.form() if request.method == "POST" else request.query_params
     staff = form.get("next") == "/login"
-    target = "/login" if staff else "/site/"
+    asked = _preview_next(str(form.get("next") or ""))  # the page they opened, so a link lands where it points
+    target = "/login" if staff else (asked or "/site/")
     page = {
         "title": "Preview staff access" if staff else "Private website preview",
         "help": ("Enter the website preview code first. Then sign in with your preview staff account."
-                 if staff else "Enter the website preview code to try the customer site."),
-        "target": target,
+                 if staff else "Enter the preview code to continue."),
+        "target": html.escape(target, quote=True),
     }
     if request.method == "POST":
         entered = str(form.get("code", ""))
@@ -432,12 +444,45 @@ def root(request: Request):
     return RedirectResponse("/site/", status_code=302)  # customers land on the website; staff use its login button
 
 
+def _every_shop():
+    """Logins from every shop where shops exist; a plain block where they don't."""
+    try:
+        from app.tenancy import all_shops
+    except ImportError:
+        import contextlib
+        return contextlib.nullcontext()
+    return all_shops()
+
+
+def _preview_logins(db):
+    """Test copy only: the active logins to offer as one-tap buttons."""
+    if not preview_open():
+        return []
+    with _every_shop():
+        users = db.query(User).filter(User.is_active.isnot(False)).order_by(User.id).all()
+    return [{"id": u.id, "username": u.username, "role": u.role, "shop_id": getattr(u, "shop_id", None) or 1} for u in users]
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, db: Session = Depends(get_db)):
     home = account_security.signed_in_home(request, db)
     if home:  # already signed in (e.g. the code was sent twice): go straight in
         return RedirectResponse(home, status_code=302)
-    return templates.TemplateResponse("login.html", {"request": request})
+    return templates.TemplateResponse("login.html", {"request": request, "preview_logins": _preview_logins(db)})
+
+
+@app.post("/preview-signin")
+def preview_signin(request: Request, user_id: int = Form(...), db: Session = Depends(get_db)):
+    """Test copy only (PREVIEW_OPEN_ACCESS on a preview): sign in as a test login with one tap."""
+    if not preview_open():
+        raise HTTPException(404)
+    with _every_shop():
+        user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.is_active is False:
+        raise HTTPException(404)
+    request.session.clear()
+    login_user(request, user)
+    return RedirectResponse("/my-day" if user.role == "tech" else "/dashboard", status_code=303)
 
 
 _TIMING_HASH: list[str] = []
