@@ -333,7 +333,7 @@ def flows(page, device):
         opened = tech.goto(BASE + "/t/" + url.split("/t/", 1)[1])
         assert opened.status == 200, opened.status
         body = tech.inner_text("body")
-        assert f"Job #{job} for Walk" in body, "wrong job or tech on the link"
+        assert f"job #{job} for walk" in body.lower(), "wrong job or tech on the link"  # the label is shown in capitals
         assert "Ford Fusion" in body and f"Sample concern number {job}" in body, "vehicle or concern missing"
         assert "$" not in body and "Sample part" not in body, "prices or lines shown to the tech"
         measure(tech, "tech-link", device, 200, errors)
