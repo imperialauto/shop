@@ -1,0 +1,316 @@
+"""A job's customer link: one private page per job with the bill, how to pay, what we found, photos and next work.
+
+The page is the customer's existing status page (/status/<token>, always on imperialautophx.com), so the link the
+approval text already uses gets the new sections. Nothing here texts or emails anyone: staff copy the link, or the
+assistant's get_customer_link tool hands it back, and a person decides whether to send it.
+
+Per-job choices (which sections show, a note at the top, a card-payment link, photo captions and which finding a
+photo belongs under) and when the customer opened the page live in one small table, customer_links
+(migrations/20261205_customer_links.sql). Until that table exists the page shows every default section and the job
+page says the database update is still waiting, so deploying the code alone breaks nothing.
+"""
+import json
+import secrets
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, inspect
+from sqlalchemy.orm import Session
+
+from app.database import Base
+
+# What the customer sees. Snap Finance and the technician's notes are off unless the office turns them on.
+SHOWS = {
+    "bill": ("Bill or estimate", True),
+    "pay": ("Ways to pay", True),
+    "findings": ("What we found (inspection)", True),
+    "photos": ("Photos", True),
+    "recommended": ("Recommended next work", True),
+    "pdf": ("PDF download", True),
+    "snap": ("Snap Finance option", False),
+    "tech_notes": ("Technician notes", False),
+}
+NOTE_MAX = 500
+CAPTION_MAX = 140
+PAY_LINK_HOSTS = ("intuit.com", "quickbooks.com")
+FINISHED = ("complete", "delivered")
+STATUS_WORDS = {"intake": "Request received", "diagnosing": "Checking it over", "waiting_approval": "Waiting on your okay",
+                "approval_received": "Approved, getting started", "waiting_parts": "Waiting on parts",
+                "in_progress": "Being worked on", "complete": "Ready for pickup", "delivered": "Picked up",
+                "cancelled": "Closed"}
+
+
+class CustomerLink(Base):
+    __tablename__ = "customer_links"
+    repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), primary_key=True)
+    shows = Column(Text)        # JSON {"bill": true, ...}; a missing key uses SHOWS' default
+    top_note = Column(Text)     # short note at the top of the page, in the shop's words
+    pay_link = Column(Text)     # QuickBooks card-payment link the owner made for this job
+    photo_notes = Column(Text)  # JSON {"<attachment id>": {"caption": "...", "area": "<inspection area>"}}
+    first_opened_at = Column(DateTime(timezone=True))
+    last_opened_at = Column(DateTime(timezone=True))
+    open_count = Column(Integer, nullable=False, default=0, server_default="0")
+    updated_by = Column(String(64))
+    updated_at = Column(DateTime(timezone=True))
+
+
+_table_ready: dict = {}
+
+
+def table_ready(db: Session) -> bool:
+    """True once the customer_links table exists. Checked once per process after it is found."""
+    bind = db.get_bind()
+    key = str(bind.url)
+    if _table_ready.get(key):
+        return True
+    try:
+        ready = inspect(bind).has_table(CustomerLink.__tablename__)
+    except Exception:
+        ready = False
+    if ready:
+        _table_ready[key] = True
+    return ready
+
+
+def row(db: Session, ro_id: int, create: bool = False) -> CustomerLink | None:
+    if not table_ready(db):
+        return None
+    found = db.get(CustomerLink, ro_id)
+    if found is None and create:
+        found = CustomerLink(repair_order_id=ro_id, open_count=0)
+        db.add(found)
+    return found
+
+
+def _json(text, fallback):
+    try:
+        value = json.loads(text) if text else fallback
+    except (TypeError, ValueError):
+        return fallback
+    return value if isinstance(value, type(fallback)) else fallback
+
+
+def settings(db: Session, ro_id: int) -> dict:
+    """The job's choices with defaults filled in. Works before the table exists."""
+    link = row(db, ro_id)
+    saved = _json(link.shows if link else None, {})
+    shows = {key: bool(saved.get(key, default)) for key, (_label, default) in SHOWS.items()}
+    return {
+        "ready": table_ready(db),
+        "shows": shows,
+        "top_note": (link.top_note or "") if link else "",
+        "pay_link": (link.pay_link or "") if link else "",
+        "photo_notes": _json(link.photo_notes if link else None, {}),
+        "first_opened_at": link.first_opened_at if link else None,
+        "last_opened_at": link.last_opened_at if link else None,
+        "open_count": (link.open_count or 0) if link else 0,
+    }
+
+
+def clean_pay_link(value: str) -> str | None:
+    """A QuickBooks payment link, or "" to clear it. None when it isn't one (so it is refused, not saved)."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    parts = urlsplit(value)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or parts.username or parts.password or parts.port:
+        return None
+    if not any(host == h or host.endswith("." + h) for h in PAY_LINK_HOSTS):
+        return None
+    return value[:500]
+
+
+def save(db: Session, ro_id: int, actor: str, shows: dict | None = None, top_note: str | None = None,
+         pay_link: str | None = None, photo_notes: dict | None = None) -> CustomerLink:
+    """Saves only what is given. Caller commits. Raises ValueError for a pay link that isn't QuickBooks."""
+    link = row(db, ro_id, create=True)
+    if link is None:
+        raise RuntimeError("The customer link settings need the database update first.")
+    if shows is not None:
+        link.shows = json.dumps({k: bool(shows.get(k, d)) for k, (_l, d) in SHOWS.items()}, sort_keys=True)
+    if top_note is not None:
+        link.top_note = " ".join(top_note.split())[:NOTE_MAX] or None
+    if pay_link is not None:
+        cleaned = clean_pay_link(pay_link)
+        if cleaned is None:
+            raise ValueError("The card link has to be a QuickBooks payment link (https, on intuit.com).")
+        link.pay_link = cleaned or None
+    if photo_notes is not None:
+        tidy = {}
+        for att_id, note in photo_notes.items():
+            caption = " ".join(str(note.get("caption") or "").split())[:CAPTION_MAX]
+            area = " ".join(str(note.get("area") or "").split())[:80]
+            if caption or area:
+                tidy[str(int(att_id))] = {"caption": caption, "area": area}
+        link.photo_notes = json.dumps(tidy, sort_keys=True) if tidy else None
+    link.updated_by = actor[:64]
+    link.updated_at = datetime.now(timezone.utc)
+    return link
+
+
+def set_photo_note(db: Session, ro_id: int, att_id: int, caption: str, area: str, actor: str) -> bool:
+    """One photo's caption and finding. False when the table isn't there yet (the photo still saves)."""
+    if not table_ready(db):
+        return False
+    notes = settings(db, ro_id)["photo_notes"]
+    notes[str(att_id)] = {"caption": caption or "", "area": area or ""}
+    save(db, ro_id, actor, photo_notes=notes)
+    return True
+
+
+def record_open(db: Session, ro_id: int) -> None:
+    """Counts a customer opening their page. Staff looking at it don't count."""
+    try:
+        link = row(db, ro_id, create=True)
+    except Exception:  # never let counting a visit break the customer's page
+        db.rollback()
+        return
+    if link is None:
+        return
+    now = datetime.now(timezone.utc)
+    link.first_opened_at = link.first_opened_at or now
+    link.last_opened_at = now
+    link.open_count = (link.open_count or 0) + 1
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+# ---------------------------------------------------------------- the link itself
+
+def ensure_token(db: Session, ro) -> str:
+    """The job's private token, made if it has none. Caller commits."""
+    if not ro.public_token:
+        ro.public_token = secrets.token_urlsafe(32)
+        db.flush()
+    return ro.public_token
+
+
+def url(ro) -> str:
+    from app import public_links
+    return public_links.public_url(f"/status/{ro.public_token}")
+
+
+def new_token(db: Session, ro) -> str:
+    """Replaces the token: the old link (and the approval and invoice links that used it) stop opening."""
+    ro.public_token = secrets.token_urlsafe(32)
+    db.flush()
+    return ro.public_token
+
+
+def expires_on(ro):
+    """The day the link stops opening, or None while it has no end (not picked up, or the limit is 0)."""
+    from datetime import timedelta
+
+    from app.security_controls import value
+    days = value("status_link_days_after_pickup")
+    if not days or ro.status != "delivered" or not ro.updated_at:
+        return None
+    changed = ro.updated_at if ro.updated_at.tzinfo else ro.updated_at.replace(tzinfo=timezone.utc)
+    return changed + timedelta(days=days)
+
+
+# ---------------------------------------------------------------- what the page shows
+
+def _open_invoice(ro):
+    return next((i for i in ro.invoices if i.status != "void"), None)
+
+
+def bill(ro) -> dict:
+    """The money side of the page. Totals come from the same place the job page and get_job use
+    (estimate_pdf.totals): lines that aren't declined and aren't optional, parts-only tax.
+    Paid and balance come from the invoice when there is one, else from deposits recorded on the job."""
+    from app import customer_estimate, estimate_pdf, job_deposits, money_rules
+    sums = estimate_pdf.totals(ro)
+    rec = sums["recommended"]
+    split = estimate_pdf.lines(ro)
+    main, notes, lines = split["main_all"], split["notes"], split["listed"]
+    invoice = _open_invoice(ro)
+    if invoice is not None:
+        # What was billed, at the amounts billed, so the rows add up to the invoice total.
+        lines = [li for li in ro.line_items if li.billable and li not in notes]
+        rec = estimate_pdf._sums(lines)
+        total = round(invoice.total or 0, 2)
+        paid = round(invoice.paid_total + job_deposits.unapplied_total(ro), 2)
+        waived = round(invoice.waived_amount or 0, 2)
+        balance = round(max(total - paid - waived, 0), 2)
+    else:
+        total = rec["total"]
+        paid = job_deposits.total(ro)
+        waived = 0.0
+        balance = round(max(total - paid, 0), 2)
+    finished = ro.status in FINISHED or invoice is not None
+    est = customer_estimate.summary(ro)
+    return {
+        "title": "Your bill" if finished else "Your estimate",
+        "finished": finished, "lines": lines, "notes": notes,
+        "parts": rec["parts"], "labor": rec["labor"], "other": rec["other"], "discount": rec["discount"],
+        "tax": rec["tax"], "tax_rate": sums["tax_rate"], "total": total, "estimate_total": rec["total"],
+        "paid": paid, "waived": waived, "balance": balance, "invoice": invoice,
+        "pending": sum(1 for li in main if li.approval == "pending"),
+        # Items the customer still has to answer anywhere on the job ($0 lines need no answer), and the $0 ones.
+        "to_answer": customer_estimate.waiting_count(ro),
+        # $0 work the shop lists (warranty swaps, free parts): reads "No charge", never "$0.00" or "waiting".
+        "no_charge_ids": {li.id for li in ro.line_items if li.approval != "declined" and money_rules.no_charge(li)},
+        # The split the approval page works from: what's approved so far, and what the waiting items add.
+        "approved_total": est["approved_total"], "to_answer_total": est["to_answer_total"],
+        "has_options": bool(est["options"]),
+    }
+
+
+def recommended(ro) -> dict:
+    """Optional work (lines starting OPTIONAL), each priced, with the add-on total including tax."""
+    from app import estimate_pdf
+    from app import shop_supplies
+    sums = estimate_pdf.totals(ro)
+    lines = [li for li in estimate_pdf.lines(ro)["optional"] if not shop_supplies.is_auto(li)]
+    # A supplies line the shop typed is already a row; the sum row shows only the share not listed.
+    listed_misc = sum(li.total for li in lines if li.item_type == "misc")
+    return {"lines": lines, "total": sums["optional"]["total"], "tax": sums["optional"]["tax"],
+            "supplies": round(max(sums["optional"]["other"] - listed_misc, 0), 2)}
+
+
+def display_name(line) -> str:
+    """A line as the customer reads it: without the shop's OPTIONAL prefix."""
+    from app import estimate_pdf
+    return estimate_pdf.plain_name(line)
+
+
+def photos(db: Session, ro, notes: dict) -> dict:
+    """Customer-visible photos, placed where they belong: under a finding, under a line, or in the rest."""
+    from app.routes import ro_evidence
+    shared = [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True) if not ro_evidence.is_document(f)]
+    by_area, by_line, rest = {}, {}, []
+    areas = {r.area.casefold(): r.area for r in ro_evidence.inspection_for(db, ro.id)}
+    for f in shared:
+        note = notes.get(str(f.id)) or {}
+        item = {"file": f, "caption": note.get("caption") or ""}
+        area = areas.get((note.get("area") or "").casefold())
+        if area:
+            by_area.setdefault(area, []).append(item)
+        elif f.line_item_id:
+            by_line.setdefault(f.line_item_id, []).append(item)
+        else:
+            rest.append(item)
+    return {"all": shared, "by_area": by_area, "by_line": by_line, "rest": rest}
+
+
+def pay_options(link_settings: dict) -> dict:
+    from app import business_settings, payment_options
+    snap = ""
+    if link_settings["shows"].get("snap"):
+        snap = (business_settings.raw("snap_apply_link") or "").strip()
+        snap = snap if snap.startswith("https://") else ""
+    return {"card_link": link_settings["pay_link"], "zelle": payment_options.zelle_to(),
+            "apple_pay": payment_options.apple_pay_to(), "snap": snap}
+
+
+def page(db: Session, ro) -> dict:
+    """Everything the customer page needs, as one dict."""
+    from app.routes import ro_evidence
+    link = settings(db, ro.id)
+    return {"link": link, "shows": link["shows"], "bill": bill(ro), "recommended": recommended(ro),
+            "photos": photos(db, ro, link["photo_notes"]), "pay": pay_options(link),
+            "inspection": ro_evidence.inspection_for(db, ro.id)}

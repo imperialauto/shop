@@ -58,27 +58,51 @@ def closed_for_approval(ro) -> bool:
     return any(inv.status not in ("void", "draft") for inv in ro.invoices)
 
 
+def _display_name(line) -> str:
+    from app import customer_links
+    return customer_links.display_name(line)
+
+
+def _optional(line) -> bool:
+    return (line.description or "").strip().upper().startswith("OPTIONAL")
+
+
 def _sign_page(request, ro, error=None, status=200):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
     from app.routes.invoices import SHOP_TAX_RATE
     # Same math as the deposit text and the invoice: tax on parts not marked no tax, one option counted.
-    shown = money_rules.one_option([li for li in ro.line_items if li.approval in ("approved", "pending")])
+    # Shop discounts and credits always count (money_rules), even one added without a yes recorded,
+    # so the running total matches the bill (found Dec 5: a $18.80 discount was on the bill, not here).
+    rows = [li for li in ro.line_items if li.approval in ("approved", "pending")
+            or (money_rules.is_shop_credit(li) and li.approval != "declined")]
+    shown = money_rules.one_option(rows)
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
-    fixed = [li for li in ro.line_items if li.approval == "approved"]
+    fixed = [li for li in rows if li.approval != "pending"]
     from app import security_controls
     terms = None
     if security_controls.value("terms_on_approval_page"):
         terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
     line_photos, job_photos = _customer_photos(ro)
+    from app import shop_supplies
+    # The automatic shop supplies line is 8% of the labor done: when the customer turns labor down, the
+    # running total takes its supplies off too, the same way the job's line is lowered once they submit.
+    supplies = next((li for li in pending if shop_supplies.is_auto(li)), None)
+    asked = [li for li in ro.line_items if li.approval in ("approved", "pending") and li.item_type == "labor"]
+    supplies_info = None
+    if supplies is not None and sum(li.total for li in asked) > 0:
+        supplies_info = {"id": supplies.id, "full": round(supplies.total, 2),
+                         "labor_all": round(sum(li.total for li in asked), 2),
+                         "labor_fixed": round(sum(li.total for li in fixed if li.item_type == "labor"), 2)}
     return templates.TemplateResponse("sign_ro.html", {
-        "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
+        "request": request, "ro": ro, "rows": rows, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
         "no_charge_ids": {li.id for li in pending if money_rules.no_charge(li)},
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
-        "fixed_taxable": money_rules.taxed_amount(fixed),
+        "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
+        "display_name": _display_name, "is_optional": _optional,
     }, status_code=status, headers=PRIVATE_PAGE)
 
 

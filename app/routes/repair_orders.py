@@ -255,6 +255,8 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "open_invoice": next((i for i in ro.invoices if i.status != "void"), None),
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
+        "customer_link": __import__("app.routes.customer_link", fromlist=["card"]).card(db, ro, user.role)
+        if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
         **_checklist_context(ro),
         "conditions": _evidence().CONDITIONS,

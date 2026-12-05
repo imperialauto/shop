@@ -152,22 +152,22 @@
     {% endif %}
     <table>
       <tbody>
-        {% for li in ro.line_items if li.approval in ['approved', 'pending'] %}
+        {% for li in rows %}
         <tr>
           <td class="td-desc">
-            {{ li.description }}
-            <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed %} ({{ c.was.description }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
-            {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ li.description) }}</div>{% endif %}
+            {{ display_name(li) }}
+            <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed %} ({{ c.was.description }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
+            {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ display_name(li)) }}</div>{% endif %}
             {% if li.approval == 'pending' and li.id in no_charge_ids %}
             <div class="no-charge-note" style="font-size:12.5px; color:var(--imp-ok); margin-top:6px;">No charge to you. Nothing to approve.</div>
             {% elif li.approval == 'pending' %}
             <div style="display:flex; gap:8px; margin-top:8px;">
-              <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="approved" data-amount="{{ '%.2f'|format(li.total) }}" data-taxable="{{ 1 if li.item_type == 'part' and li.taxable is not false else 0 }}" data-line="{{ li.id }}" required> Approve</label>
+              <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="approved" data-amount="{{ '%.2f'|format(li.total) }}" data-taxable="{{ 1 if li.item_type == 'part' and li.taxable is not false else 0 }}" data-line="{{ li.id }}"{% if li.item_type == 'labor' %} data-labor="1"{% endif %} required> Approve</label>
               <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="declined"> Decline</label>
             </div>
             {% endif %}
           </td>
-          <td class="td-right">{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
+          <td class="td-right"{% if supplies and li.id == supplies.id %} id="supplies-amt"{% endif %}>{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -290,9 +290,23 @@
     if (!label || !radios.length) return;
     var optional = {{ '{' }}{% for li in pending if li.description and li.description.strip().upper().startswith('OPTIONAL') %}"{{ li.id }}": true{% if not loop.last %}, {% endif %}{% endfor %}{{ '}' }};
     var fixed = {{ '%.2f'|format(fixed_total) }}, fixedTaxable = {{ '%.2f'|format(fixed_taxable) }}, rate = {{ tax_rate }};
+    var supplies = {{ (supplies or {})|tojson }};
+    function suppliesNow() {
+      // Shop supplies are 8% of the labor actually approved, so they follow the labor choices.
+      var labor = supplies.labor_fixed;
+      document.querySelectorAll('input[type=radio][value=approved][data-labor="1"]:checked').forEach(function (r) {
+        labor += parseFloat(r.dataset.amount);
+      });
+      return Math.round(supplies.full * labor / supplies.labor_all * 100) / 100;
+    }
     function update() {
       var sum = fixed, taxable = fixedTaxable;
+      if (supplies.id) {
+        var cell = document.getElementById('supplies-amt');
+        if (cell) cell.textContent = '$' + suppliesNow().toFixed(2);
+      }
       document.querySelectorAll('input[type=radio][value=approved]:checked').forEach(function (r) {
+        if (supplies.id && r.dataset.line === String(supplies.id)) { sum += suppliesNow(); return; }
         sum += parseFloat(r.dataset.amount);
         if (r.dataset.taxable === '1') taxable += parseFloat(r.dataset.amount);
       });
