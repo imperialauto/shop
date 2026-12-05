@@ -20,6 +20,7 @@ from sqlalchemy import Column, ForeignKey, Integer, event
 from sqlalchemy.orm import Session, declared_attr, with_loader_criteria
 
 DEFAULT_SHOP_ID = 1
+SITE_PREFIX = "/site"  # public website pages, including booking and instant price
 _current: ContextVar = ContextVar("imperial_shop_id", default=None)
 _unscoped: ContextVar = ContextVar("imperial_all_shops", default=False)
 
@@ -99,6 +100,8 @@ class ShopMiddleware:
             return await self.app(scope, receive, send)
         session = scope.get("session") or {}
         shop_id = session.get("shop_id") if enabled() else None
+        if enabled() and session.get("site_shop") and str(scope.get("path", "")).startswith(SITE_PREFIX):
+            shop_id = session.get("site_shop")  # the public site of the shop chosen at /s/<slug>
         token = _current.set(int(shop_id) if shop_id else None)
         try:
             await self.app(scope, receive, send)

@@ -58,6 +58,9 @@ def add_reminder(db, appointment, actor: str):
     """Create (or reopen and re-time) the owner's task for a confirmed appointment."""
     if not _enabled():
         return None
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:
+        return None  # owner tasks (imperial_tasks) are Imperial's alone for now
     order = db.get(RepairOrder, appointment.repair_order_id)
     title = title_for(appointment, order)  # before adding: loading names would flush a half-made row
     now = datetime.now(timezone.utc)

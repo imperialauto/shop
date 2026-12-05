@@ -95,6 +95,9 @@ def from_website(db: Session, customer: Customer, code: str | None) -> str:
     and returns a note for the job. The website never says whether a code worked."""
     if not enabled() or not clean(code or ""):
         return ""
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:  # Imperial's referral codes only
+        return ""
     given = clean(code)[:16]
     with db.begin_nested():
         referral, problem = record(db, customer, given, "website")

@@ -18,6 +18,8 @@ from app.routes import owner_questions_page
 from app.routes import suggestions_page
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import instant_quote as instant_quote_routes
+from app.routes import instant_quote_page
 from app.routes import uhaul as uhaul_routes
 from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
@@ -81,6 +83,7 @@ app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(instant_quote_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
@@ -107,6 +110,7 @@ app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
 app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(shop_board.router, tags=["shop_board"])
+app.include_router(instant_quote_routes.router, tags=["public_site"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
@@ -938,7 +942,9 @@ PRIVATE_PAGE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"
 def _status_order(db: Session, token: str):
     from app.models import RepairOrder
     from app.security_controls import link_expired
-    ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first() if token else None
+    # The private link is the access, so it is found whichever shop the job belongs to; the page then runs as that shop.
+    with _all_shops():
+        ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first() if token else None
     if not ro or link_expired(ro):
         raise HTTPException(status_code=404, detail="Not found")
     return ro
@@ -952,49 +958,57 @@ def _next_visit(db: Session, ro):
 
 @app.get("/status/{token}", response_class=HTMLResponse)
 def public_status(request: Request, token: str, db: Session = Depends(get_db)):
+    from app import shop_settings, tenancy
+    from app.public_site import business_for
     from app.routes.live import phoenix_label
     ro = _status_order(db, token)
     # A private status URL already authorizes read access. Keep this reference
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
-    visit = _next_visit(db, ro)
-    return templates.TemplateResponse("public_status.html", {
-        "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
-        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
-        "status_url": public_links.public_url(f"/status/{token}"),
-        "shared_files": [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True)
-                         if not ro_evidence.is_document(f)],
-        "customer_docs": ro_evidence.customer_documents(db, ro.id),
-        "inspection": ro_evidence.inspection_for(db, ro.id),
-        "estimate": customer_estimate.summary(ro),
-        "estimate_updated": line_changes.has_changes(ro),
-        "invoice_card": invoice_signoff.status_card(db, ro),
-    }, headers=PRIVATE_PAGE)
+    with tenancy.use_shop(ro.shop_id):  # the job's own shop: its name, phone, time zone and files
+        visit = _next_visit(db, ro)
+        return templates.TemplateResponse("public_status.html", {
+            "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
+            "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
+            "status_url": public_links.public_url(f"/status/{token}"),
+            "shared_files": [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True)
+                             if not ro_evidence.is_document(f)],
+            "customer_docs": ro_evidence.customer_documents(db, ro.id),
+            "inspection": ro_evidence.inspection_for(db, ro.id),
+            "estimate": customer_estimate.summary(ro),
+            "estimate_updated": line_changes.has_changes(ro),
+            "invoice_card": invoice_signoff.status_card(db, ro),
+        }, headers=PRIVATE_PAGE)
 
 
 @app.get("/status/{token}/visit.ics")
 def public_status_calendar(request: Request, token: str, db: Session = Depends(get_db)):
     """Saves the booking, its reference and the status link to the customer's own calendar."""
-    from app.public_site import BUSINESS
+    import re as _re
+    from app import tenancy
+    from app.public_site import business_for
     ro = _status_order(db, token)
-    visit = _next_visit(db, ro)
+    with tenancy.use_shop(ro.shop_id):
+        visit = _next_visit(db, ro)
     if visit is None:
         raise HTTPException(status_code=404, detail="Not found")
+    shop = business_for(ro.shop_id)
+    file_name = "imperial" if shop["imperial"] else (_re.sub(r"[^a-z0-9]+", "-", shop["name"].lower()).strip("-")[:40] or "shop")
     from app.routes.live import utc
     stamp = lambda d: utc(d).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     esc = lambda t: str(t).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
     link = public_links.public_url(f"/status/{token}")
-    where = (f"{BUSINESS['street']}, {BUSINESS['city']}, {BUSINESS['region']} {BUSINESS['postal']}"
-             if visit.location == "shop" else "Mobile visit at your location")
+    street_line = ", ".join(p for p in (shop["street"], shop["city"], " ".join(p for p in (shop["region"], shop["postal"]) if p)) if p)
+    where = street_line if visit.location == "shop" else "Mobile visit at your location"
     body = "\r\n".join([
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Imperial Auto Care//Booking//EN", "BEGIN:VEVENT",
+        "BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:-//{esc(shop['name'])}//Booking//EN", "BEGIN:VEVENT",
         f"UID:visit-{visit.id}@imperialautocare", f"DTSTAMP:{stamp(datetime.now(timezone.utc))}",
         f"DTSTART:{stamp(visit.starts_at)}", f"DTEND:{stamp(visit.ends_at)}",
-        f"SUMMARY:{esc('Imperial Auto Care visit, WEB-' + str(ro.id))}",
+        f"SUMMARY:{esc(shop['name'] + ' visit, WEB-' + str(ro.id))}",
         f"LOCATION:{esc(where)}",
         f"DESCRIPTION:{esc(f'Reference WEB-{ro.id}. Check status: {link}')}",
         f"URL:{link}", "END:VEVENT", "END:VCALENDAR", ""])
     return Response(body, media_type="text/calendar",
-                    headers={**PRIVATE_PAGE, "Content-Disposition": f'attachment; filename="imperial-WEB-{ro.id}.ics"'})
+                    headers={**PRIVATE_PAGE, "Content-Disposition": f'attachment; filename="{file_name}-WEB-{ro.id}.ics"'})
 
 
