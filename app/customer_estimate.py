@@ -5,8 +5,11 @@ from app import approval_options, money_rules
 
 
 def summary(ro) -> dict:
-    lines = [li for li in ro.line_items if li.approval in ("approved", "pending")]
-    approved = [li for li in lines if li.approval == "approved"]
+    # A shop credit (discount) counts unless declined, even with no recorded yes: the bill and the
+    # approval page count it the same way, so all three show one total.
+    lines = [li for li in ro.line_items if li.approval in ("approved", "pending")
+             or (money_rules.is_shop_credit(li) and li.approval != "declined")]
+    approved = [li for li in lines if li.approval != "pending"]
     pending = [li for li in lines if li.approval == "pending"]
     to_answer = [li for li in pending if not money_rules.no_charge(li)]
     no_charge = [li for li in pending if money_rules.no_charge(li)]

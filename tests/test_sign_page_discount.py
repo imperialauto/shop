@@ -70,6 +70,14 @@ class SignPageDiscountTests(unittest.TestCase):
         self.assertNotIn("OPTIONAL:", " ".join(rows))
         self.assertIn("Optional · Part", page)
 
+    def test_status_page_approved_so_far_matches_the_bill(self):
+        from app import customer_estimate
+        with self.Session() as db:
+            ro = db.query(RepairOrder).filter_by(public_token="disc-token-1234").one()
+            est = customer_estimate.summary(ro)
+        self.assertEqual(est["approved_total"], 220.00)  # 79.99 + 158.81 - 18.80, not 238.80
+        self.assertEqual(est["to_answer_total"], 54.61)  # filter 50.01 + 4.60 tax
+
 
 if __name__ == "__main__":
     unittest.main()
