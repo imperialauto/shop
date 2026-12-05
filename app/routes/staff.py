@@ -22,6 +22,10 @@ MESSAGES = {
     "reset": "Password reset. Two-step login was cleared, and they'll set a new password at next sign-in.",
     "off": "Login turned off.",
     "on": "Login turned back on.",
+    "tech": "Tech added. They're in the Tech dropdown on every job, and job links text to their cell.",
+    "name": "Name saved.",
+    "saved": "Saved.",
+    "links_only": "Saved. Their login is off now; job links text to their cell.",
 }
 ERRORS = {
     "username": "Use 3 or more lowercase letters or numbers for the username.",
@@ -29,6 +33,7 @@ ERRORS = {
     "password": f"Passwords need at least {MIN_PASSWORD} characters.",
     "role": "Choose a role.",
     "missing": "That login could not be found.",
+    "techs_off": "Adding techs by cell isn't switched on yet.",
 }
 
 
@@ -37,7 +42,13 @@ def password_ok(password: str) -> bool:
 
 
 def _back(key: str, error: bool = False):
-    return RedirectResponse(f"/settings?{'user_error' if error else 'user_saved'}={key}", status_code=303)
+    return RedirectResponse(f"/settings?{'user_error' if error else 'user_saved'}={key}#team", status_code=303)
+
+
+def _said(request: Request, text: str):
+    """A message that isn't one of the fixed ones (a tech form's own problem), shown once on Settings."""
+    request.session["team_note"] = text[:200]
+    return RedirectResponse("/settings?user_error=note#team", status_code=303)
 
 
 def _owner(request: Request, db: Session) -> User:
@@ -84,6 +95,8 @@ def reset_password(user_id: int, request: Request, new_password: str = Form(...)
     if not password_ok(new_password):
         return _back("password", True)
     target.password_hash, target.must_change_password = hash_password(new_password), True
+    from app import tech_links
+    tech_links.give_back_login(db, target)  # a reset turns a links-only tech back into a login
     mfa = db.get(UserMfa, target.id)
     if mfa is not None:  # the usual reason for a reset is a lost phone
         db.delete(mfa)
@@ -111,3 +124,46 @@ def turn_off(user_id: int, request: Request, db: Session = Depends(get_db)):
 @router.post("/settings/users/{user_id}/activate")
 def turn_on(user_id: int, request: Request, db: Session = Depends(get_db)):
     return _set_active(request, db, user_id, True)
+
+
+@router.post("/settings/users/add-tech")
+def add_tech(request: Request, full_name: str = Form(""), phone: str = Form(""), company: str = Form(""),
+             db: Session = Depends(get_db)):
+    """A tech who gets jobs by text (an outside tech, or one who doesn't need a login)."""
+    from app import tech_links
+    owner = _owner(request, db)
+    if not tech_links.ready(db):
+        return _back("techs_off", True)
+    try:
+        user = tech_links.add_tech(db, full_name, phone, company, owner.username)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        return _said(request, str(exc))
+    log.info("tech_added by=%s user=%s", owner.id, user.id)
+    return _back("tech")
+
+
+@router.post("/settings/users/{user_id}/edit")
+def edit(user_id: int, request: Request, full_name: str = Form(""), phone: str = Form(""), company: str = Form(""),
+         links_only: str = Form(""), db: Session = Depends(get_db)):
+    """The owner fixes a name (their own too) and a tech's cell, company and links-only switch."""
+    from app import tech_links
+    owner = _owner(request, db)
+    target = db.get(User, user_id)
+    if target is None:
+        return _back("missing", True)
+    try:
+        if target.role == "tech" and tech_links.ready(db):
+            said = tech_links.edit(db, target, full_name, phone, company, links_only == "on", owner.username)
+        else:
+            name = " ".join(full_name.split())[:128]
+            if not name:
+                raise ValueError("Type a name.")
+            target.full_name, said = name, "name"
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        return _said(request, str(exc))
+    log.info("staff_edited by=%s user=%s change=%s", owner.id, target.id, said)
+    return _back(said)

@@ -199,7 +199,7 @@ class MultiShopTests(unittest.TestCase):
             self.add_test_shop(self.sign_in())
             other = self.second_shop_owner()
             taken = other.post("/settings/users/create", data={"username": "owner", "password": PASSWORD, "role": "tech"})
-            self.assertEqual(taken.headers["location"], "/settings?user_error=taken")
+            self.assertEqual(taken.headers["location"], "/settings?user_error=taken#team")
 
     def test_the_orm_filter_covers_lookups_by_id_and_bulk_changes(self):
         with self.Session() as db:

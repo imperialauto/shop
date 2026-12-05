@@ -10,6 +10,8 @@ BASE = "http://127.0.0.1:8099"
 OUT = Path("walkthrough-output")
 OUT.mkdir(exist_ok=True)
 results = []
+# A real 1x1 PNG for photo uploads.
+ITEM_PNG = __import__("base64").b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urgent"), ("repair-orders", "/ro/"), ("board", "/ro/board"),
          ("ro-new", "/ro/new"), ("ro-detail", "/ro/1"), ("estimates", "/estimates/"), ("invoices", "/invoices/"), ("invoice-detail", "/invoices/1"),
          ("finance", "/finance/"), ("customers", "/customers/"), ("fleet", "/customers/?type_filter=fleet"), ("missing-page", "/ro/99999"), ("customer-new", "/customers/new"),
@@ -298,6 +300,56 @@ def flows(page, device):
         opened = page.request.get(BASE + page.locator("#shop-documents a.doc-open").first.get_attribute("href"))
         assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
+
+    def tech_job_link():
+        # Add a tech with a cell (no login), pick them on a job, text the job link, then open it as the tech.
+        job = 2 if device == "phone" else 4
+        name = "Walk Tech " + device.title()
+        page.goto(BASE + "/settings")
+        form = page.locator("form[action='/settings/users/add-tech']")
+        form.locator("[name=full_name]").fill(name)
+        form.locator("[name=phone]").fill("602-555-019" + ("1" if device == "phone" else "2"))
+        form.locator("[name=company]").fill("Sample Mobile")
+        with page.expect_navigation():
+            form.locator("button[type=submit]").click()
+        page.wait_for_load_state("networkidle")
+        assert name in page.inner_text("#team"), "added tech not in Team"
+        page.goto(f"{BASE}/ro/{job}")
+        option = page.locator("#assign-tech option", has_text=name)
+        assert option.count() == 1, "added tech not in the dropdown"
+        assert "Sample Mobile" in option.inner_text(), "company missing from the dropdown"
+        with page.expect_navigation():
+            page.select_option("#assign-tech", option.get_attribute("value"))
+        page.wait_for_load_state("networkidle")
+        with page.expect_navigation():
+            page.locator(f"form[action='/ro/{job}/text-tech-link'] button").click()
+        page.wait_for_load_state("networkidle")
+        box = page.locator("[data-tech-link]")
+        assert "queued to text Walk" in box.inner_text(), box.inner_text()
+        url = page.locator("[data-tech-url]").inner_text().strip()
+        assert "/t/" in url, url
+        measure(page, "ro-tech-link-sent", device, 200, [])
+        tech = page.context.browser.new_context(**page_options).new_page()  # the tech is not signed in
+        errors = []
+        tech.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        opened = tech.goto(BASE + "/t/" + url.split("/t/", 1)[1])
+        assert opened.status == 200, opened.status
+        body = tech.inner_text("body")
+        assert f"job #{job} for walk" in body.lower(), "wrong job or tech on the link"  # the label is shown in capitals
+        assert "Ford Fusion" in body and f"Sample concern number {job}" in body, "vehicle or concern missing"
+        assert "$" not in body and "Sample part" not in body, "prices or lines shown to the tech"
+        measure(tech, "tech-link", device, 200, errors)
+        # A shop job (not a mobile visit) shows the shop address and no trip buttons.
+        assert "at the shop" in body.lower() and "Glen Harbor" in body, "shop address missing on a shop job"
+        assert tech.locator("form[action$='/step']").count() == 0, "trip buttons on a shop job"
+        tech.fill("#note", "Sample reading 12.4V")
+        with tech.expect_navigation():
+            tech.locator("#found button[type=submit]").click()
+        tech.wait_for_load_state("networkidle")
+        assert "Sample reading 12.4V" in tech.inner_text("body"), "note not saved"
+        tech.context.close()
+        page.goto(f"{BASE}/ro/{job}")
+        assert "Sample reading 12.4V" in page.locator("textarea[name=tech_notes]").input_value(), "tech note not on the job"
 
     def wrong_password():
         page.goto(BASE + "/login")
@@ -778,7 +830,7 @@ def flows(page, device):
 
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
-                         ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
+                         ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
                          ("no duplicate invoice", duplicate_invoice), ("record payment", payment),
                          ("book appointment", booking), ("search customers", search),
@@ -812,6 +864,35 @@ def flows(page, device):
         assert page.url.endswith("/customers/new"), page.url
         assert page.input_value("input[name='first_name']") == "Halfway"
     step("report keeps the form", device, report_keeps_form)
+
+    def item_photo_shows_in_photos_card():
+        # Dec 5 live check: a photo added with + Photo on an inspection item didn't show in
+        # Photos & files until the page was reloaded. It should show there at once, with its controls.
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/{context['ro']}", wait_until="networkidle")
+        page.evaluate("window.__stayed = 1")
+        button = page.locator("[data-area-photo]").first
+        area = button.get_attribute("data-area-photo")
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        assert box and box["x"] + box["width"] <= page.viewport_size["width"], "+ Photo is off the screen"
+        shown = page.locator("#evidence li[id^='file-']", has_text=area)
+        before = shown.count()
+        with page.expect_file_chooser() as chooser:
+            button.click()
+        chooser.value.set_files({"name": "walkthrough-item.png", "mimeType": "image/png", "buffer": ITEM_PNG})
+        expect(shown).to_have_count(before + 1, timeout=15000)
+        assert page.evaluate("window.__stayed") == 1, "the page reloaded instead of updating in place"
+        assert "No photos on this job yet" not in page.inner_text("#evidence")
+        latest = shown.last
+        assert latest.locator("select[name=place]").count() == 1, "new photo has no Move control"
+        assert "Hide from customer" in latest.inner_text(), "new photo has no Hide from customer button"
+        assert page.locator(f"[data-area-photos='{area}'] img").count() >= 1, "photo missing from its item row"
+        # The redrawn card's own upload script runs again: picking a file there still submits.
+        assert page.evaluate("document.getElementById('photo-form') !== null")
+        assert not errors, errors
+    step("item photo shows in Photos & files at once", device, item_photo_shows_in_photos_card)
 
     def assistant_key_boxes():
         # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.
