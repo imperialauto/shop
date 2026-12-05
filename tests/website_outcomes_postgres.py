@@ -117,7 +117,7 @@ class WebsiteOutcomes(unittest.TestCase):
     def test_a_returning_customer_is_not_made_twice(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8))))
+        self.book(self.form(self.slot(weekday_at(11, days=14))))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle'], counts['Appointment'], counts['RepairOrder']),
                          (1, 1, 2, 2))
@@ -125,14 +125,14 @@ class WebsiteOutcomes(unittest.TestCase):
     def test_a_returning_customer_with_a_different_car_gets_that_car_added(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8)), year='2019', make='Honda', model='Civic'))
+        self.book(self.form(self.slot(weekday_at(11, days=14)), year='2019', make='Honda', model='Civic'))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle']), (1, 2))
 
     def test_someone_else_with_the_same_phone_is_not_merged_into_the_customer(self):
         self.book(self.form(self.slot(weekday_at(11))))
         self.client.cookies.clear()
-        self.book(self.form(self.slot(weekday_at(11, days=8)), last_name='Stranger'))
+        self.book(self.form(self.slot(weekday_at(11, days=14)), last_name='Stranger'))
         counts = self.counts()
         self.assertEqual((counts['Customer'], counts['Vehicle']), (2, 2))  # no peeking at another person's car
 
