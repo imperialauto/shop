@@ -72,7 +72,7 @@
     </div>
   </form>
   <form method="post" action="/ro/{{ ro.id }}/customer-link/new" class="mt-2 text-right"
-        onsubmit="return confirm('Make a new link? The old link, and the approval and invoice links already sent with it, stop opening.');">
+        data-confirm="Make a new link? The old link, and the approval and invoice links already sent with it, stop opening.">
     <button type="submit" class="underline text-stone-400 text-sm" style="min-height:44px">Make a new link (old one stops)</button>
   </form>
   {% endif %}
