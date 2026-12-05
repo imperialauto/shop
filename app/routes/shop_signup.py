@@ -39,12 +39,17 @@ TIMEZONES = {
     "America/New_York": "Eastern",
 }
 STARTING_HOURS = {str(d): ["08:00", "17:00"] for d in range(5)}  # Monday to Friday, 8 to 5
+STARTING_AUTO_TIMES = {"resources": ["bay-1"], "step_minutes": 30}  # online booking offers times from the hours
+ADDRESS_FIELDS = {"street": 128, "city": 64, "region": 32, "postal": 10, "email": 128}
+EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 SIGNUPS_PER_HOUR = 5
 _recent: dict = defaultdict(deque)
 ERRORS = {
     "name": "Give your shop a name.",
     "kind": "Choose what kind of shop you run.",
     "timezone": "Choose your time zone.",
+    "terms": "Write your terms, or untick the box to leave them off the approval page.",
+    "brakes": "Give a brake package price for all three vehicle types, or leave all three blank.",
     "username": "Use 3 or more lowercase letters or numbers for your username.",
     "taken": "That username or shop name is already in use.",
     "password": "Your password needs at least 12 characters.",
@@ -53,6 +58,8 @@ ERRORS = {
     "tax": "Enter a sales tax rate between 0% and 20%.",
     "hours": "Each open day needs an opening time before its closing time.",
     "busy": "Too many sign-ups from here. Try again in an hour.",
+    "email": "Enter a full email address for your website, or leave it blank.",
+    "service": "Website prices must be between $0 and $100,000, and lengths between 15 and 480 minutes.",
 }
 
 
@@ -135,7 +142,8 @@ def signup(request: Request, name: str = Form(""), kind: str = Form(""), phone: 
         return back("busy")
     slug = SLUG.sub("-", name.lower()).strip("-")[:64] or "shop"
     settings = {"labor_rates": json.dumps(rates, sort_keys=True), "tax_rate": str(tax),
-                "shop_hours": json.dumps(STARTING_HOURS, sort_keys=True)}
+                "shop_hours": json.dumps(STARTING_HOURS, sort_keys=True),
+                "booking_auto_times": json.dumps(STARTING_AUTO_TIMES, sort_keys=True)}
     with tenancy.all_shops():
         if db.query(User).filter(User.username == username).first() or db.query(Shop).filter(Shop.slug == slug).first():
             return back("taken")
@@ -154,6 +162,23 @@ def signup(request: Request, name: str = Form(""), kind: str = Form(""), phone: 
     return RedirectResponse("/shop/setup?welcome=1", status_code=303)
 
 
+@router.get("/s/{slug}")
+def shop_site(slug: str, request: Request, db: Session = Depends(get_db)):
+    """A shop's own booking page. Opens the public site (/site) as that shop for this visitor:
+    its name, hours, prices and tax, and bookings that land on that shop's dashboard."""
+    if not tenancy.enabled():
+        raise HTTPException(404)
+    with tenancy.all_shops():
+        shop = db.query(Shop).filter(Shop.slug == slug.strip().lower()[:64], Shop.is_active.is_(True)).first()
+    if shop is None:
+        raise HTTPException(404)
+    if shop.id == tenancy.DEFAULT_SHOP_ID:
+        request.session.pop("site_shop", None)
+    else:
+        request.session["site_shop"] = shop.id
+    return RedirectResponse("/site/", status_code=303)
+
+
 def _shop_owner(request: Request, db: Session) -> tuple[User, Shop]:
     if not tenancy.enabled():
         raise HTTPException(404)
@@ -167,6 +192,45 @@ def _shop_owner(request: Request, db: Session) -> tuple[User, Shop]:
     if shop is None:
         raise HTTPException(404)
     return user, shop
+
+
+def _saved_json(key: str, default):
+    try:
+        value = json.loads(business_settings.raw(key) or "null")
+    except ValueError:
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def _service_rows(saved: dict) -> list[dict]:
+    """Every standard website service with a single price (packages priced by vehicle stay as they are)."""
+    from app.public_site import BOOKABLE_SERVICES
+    rows = []
+    for s in BOOKABLE_SERVICES:
+        if s.per:
+            continue
+        entry = saved.get(s.slug) if isinstance(saved.get(s.slug), dict) else {}
+        rows.append({"slug": s.slug, "name": s.name, "price": entry.get("price"), "minutes": entry.get("minutes", s.minutes),
+                     "mobile": bool(entry.get("mobile"))})
+    return rows
+
+
+BRAKE_SLUG = "brake-pads-rotors"
+
+
+def _vehicle_classes() -> dict:
+    from app.public_site import VEHICLE_CLASSES
+    return VEHICLE_CLASSES
+
+
+def _brake_row(saved: dict) -> dict:
+    """The brake pads and rotors package: a starting price per axle for each type of vehicle."""
+    from app.public_site import BOOKABLE_SERVICES
+    service = next(s for s in BOOKABLE_SERVICES if s.slug == BRAKE_SLUG)
+    entry = saved.get(BRAKE_SLUG) if isinstance(saved.get(BRAKE_SLUG), dict) else {}
+    tiers = entry.get("tiers") if isinstance(entry.get("tiers"), dict) else {}
+    return {"slug": BRAKE_SLUG, "name": service.name, "minutes": entry.get("minutes", service.minutes),
+            "mobile": bool(entry.get("mobile")), "tiers": {k: tiers.get(k) for k in _vehicle_classes()}}
 
 
 def _hours_rows(hours: dict) -> list[dict]:
@@ -187,6 +251,10 @@ def setup_page(request: Request, saved: str = "", welcome: str = "", error: str 
         "rates": [{"key": k, "label": label, "value": v} for k, label in pricing.RATE_LABELS.items()
                   for v in [pricing.rates()[k]]],
         "tax_percent": round(tax * 100, 3), "hours": _hours_rows(hours if isinstance(hours, dict) else {}),
+        "address": _saved_json("site_address", {}), "services": _service_rows(_saved_json("booking_services", {})),
+        "brakes": _brake_row(_saved_json("booking_services", {})), "vehicle_classes": _vehicle_classes(),
+        "terms": _saved_json("approval_terms", {}), "terms_max": shop_settings.TERMS_MAX,
+        "site_link": f"/s/{shop.slug}",
         "saved": saved, "welcome": welcome, "error": ERRORS.get(error, "")})
 
 
@@ -222,6 +290,57 @@ async def save_setup(request: Request, db: Session = Depends(get_db)):
         if not re.fullmatch(r"\d\d:\d\d", opens) or not re.fullmatch(r"\d\d:\d\d", closes) or opens >= closes:
             return back("hours")
         hours[str(i)] = [opens, closes]
+    address = {}
+    for key, size in ADDRESS_FIELDS.items():
+        value = " ".join(str(form.get(f"site_{key}", "")).split())[:size]
+        if value:
+            address[key] = value
+    if address.get("email") and not EMAIL.fullmatch(address["email"]):
+        return back("email")
+    services = _saved_json("booking_services", {})
+    services_before = json.dumps(services, sort_keys=True)
+    from app.public_site import BOOKABLE_SERVICES
+    for s in BOOKABLE_SERVICES:
+        if s.per or f"minutes_{s.slug}" not in form:
+            continue
+        price_text = str(form.get(f"price_{s.slug}", "")).strip().lstrip("$").replace(",", "")
+        try:
+            minutes = int(str(form.get(f"minutes_{s.slug}", "")).strip())
+            price = round(float(price_text), 2) if price_text else None
+        except ValueError:
+            return back("service")
+        if not 15 <= minutes <= 480 or (price is not None and not 0 <= price <= 100000):
+            return back("service")
+        entry = {"minutes": minutes, "price_type": "exact", "mobile": form.get(f"mobile_{s.slug}") == "on" and kind != "shop"}
+        if price is not None:
+            entry["price"] = price
+        services[s.slug] = entry
+    if f"minutes_{BRAKE_SLUG}" in form:
+        tiers = {}
+        try:
+            minutes = int(str(form.get(f"minutes_{BRAKE_SLUG}", "")).strip())
+            for key in _vehicle_classes():
+                text = str(form.get(f"brake_{key}", "")).strip().lstrip("$").replace(",", "")
+                if text:
+                    tiers[key] = round(float(text), 2)
+        except ValueError:
+            return back("brakes")
+        if not 15 <= minutes <= 480 or tiers and (len(tiers) != len(_vehicle_classes())
+                                                  or not all(0 < v <= 100000 for v in tiers.values())):
+            return back("brakes")
+        entry = {"minutes": minutes, "price_type": "starting",
+                 "mobile": form.get(f"mobile_{BRAKE_SLUG}") == "on" and kind != "shop"}
+        if tiers:
+            entry["tiers"] = tiers
+        services[BRAKE_SLUG] = entry
+    terms_before = _saved_json("approval_terms", {})
+    terms = terms_before
+    if "terms_text" in form:  # only from a form that shows the terms
+        text = str(form.get("terms_text", "")).replace("\r\n", "\n").strip()[:shop_settings.TERMS_MAX]
+        on = form.get("terms_on") == "on"
+        if on and not text:
+            return back("terms")
+        terms = {"on": on, "text": text}
     shop.name, shop.kind, shop.timezone = name, kind, timezone
     shop.phone = str(form.get("phone", "")).strip()[:32] or None
     shop.track_arrivals = form.get("track_arrivals") == "on" and kind != "shop"
@@ -230,6 +349,12 @@ async def save_setup(request: Request, db: Session = Depends(get_db)):
     business_settings.save(db, "labor_rates", rates, actor)
     business_settings.save(db, "tax_rate", str(tax), actor)
     business_settings.save(db, "shop_hours", hours, actor)
+    if any(f"site_{key}" in form for key in ADDRESS_FIELDS):  # only from a form that shows the address
+        business_settings.save(db, "site_address", address, actor)
+    if json.dumps(services, sort_keys=True) != services_before:
+        business_settings.save(db, "booking_services", services, actor)
+    if terms != terms_before:
+        business_settings.save(db, "approval_terms", terms, actor)
     db.commit()
     business_settings.clear_cache()
     log.info("shop_setup_saved shop=%s by=%s", shop.id, user.id)

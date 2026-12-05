@@ -99,7 +99,9 @@ def packages() -> list[dict]:
     """The owner's saved packages, else the defaults. Never raises."""
     text = business_settings.raw(SETTING)
     if text is None:
-        return clean(DEFAULTS)
+        from app import shop_settings
+        # Another shop starts with no packages: DEFAULTS are Imperial's own prices.
+        return [] if shop_settings.other_shop_id() is not None else clean(DEFAULTS)
     try:
         return clean(json.loads(text))
     except ValueError:
