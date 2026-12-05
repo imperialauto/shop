@@ -143,9 +143,12 @@ def label(user, contact: TechContact | None = None) -> str:
 def _username(db: Session, name: str) -> str:
     from app.models import User
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "tech"
+    from app.tenancy import all_shops
     for _ in range(20):
         candidate = f"tech-{base}-{secrets.token_hex(2)}"
-        if not db.query(User).filter(User.username == candidate).first():
+        with all_shops():  # user names are unique across every shop
+            taken = db.query(User).filter(User.username == candidate).first()
+        if not taken:
             return candidate
     raise ValueError("Couldn't make a username. Try again.")
 
@@ -309,8 +312,12 @@ def why_not(db: Session, ro, tech) -> str | None:
     """Why a job link can't be texted to this tech right now, or None when it can."""
     from app.config import OWNER_PHONE
     from app.ro_status_policy import CLOSED_STATUSES
+    from app import tenancy
     if not ready(db):
         return "Texting job links to techs isn't switched on yet."
+    if tenancy.enabled() and (getattr(ro, "shop_id", None) or tenancy.DEFAULT_SHOP_ID) != tenancy.DEFAULT_SHOP_ID:
+        # Job links go out from Imperial's shop line, signed Jae: never for another shop's job.
+        return "Your shop doesn't have its own text line yet, so job links can't be texted from here."
     if tech is None or tech.role != "tech" or tech.is_active is False:
         return "Pick a tech who's turned on."
     if ro.assigned_tech_id != tech.id:
