@@ -809,6 +809,25 @@ def flows(page, device):
         page.goto(BASE + "/customers/")
         assert "Pat Sample" in page.inner_text("body"), "Imperial lost its own customers"
 
+    def shop_signup():
+        # A new shop signs itself up, then lands on its own setup page.
+        visitor = page.context.browser.new_context(**page_options).new_page()
+        response = visitor.goto(BASE + "/start-shop")
+        assert response.status == 200, response.status
+        measure(visitor, "start-shop", device, 200, [])
+        visitor.fill("#name", "Walkthrough Signup " + device)
+        visitor.select_option("#kind", "mobile")
+        visitor.fill("#shop_rate", "120")
+        visitor.fill("#tax_percent", "8.6")
+        visitor.fill("#username", "signup" + device[0])
+        visitor.fill("#password", "signup-walkthrough-pass")
+        visitor.fill("#password_again", "signup-walkthrough-pass")
+        visitor.click("form[action='/start-shop'] button[type=submit]")
+        visitor.wait_for_url("**/shop/setup?welcome=1")
+        measure(visitor, "shop-setup", device, 200, [])
+        assert "Pat Sample" not in visitor.goto(BASE + "/customers/").text(), "new shop sees Imperial customers"
+        visitor.context.close()
+
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
@@ -817,7 +836,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("new shop sign-up", shop_signup), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 

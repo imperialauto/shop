@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Start your shop — Imperial Operations</title>
+  <link rel="stylesheet" href="/static/imperial.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; padding: 20px; font-family: var(--imp-sans);
+           background: radial-gradient(120% 80% at 50% 0%, #3A2650 0%, var(--imp-paper) 55%, var(--imp-header) 100%); color: var(--imp-ink); }
+    .wrap { width: 100%; max-width: 480px; margin: 0 auto; }
+    h1 { font-family: var(--imp-serif); color: var(--imp-gold); font-size: 30px; margin: 8px 0 4px; text-align: center; }
+    .lead { text-align: center; color: #D9CDE3; font-size: 14px; margin: 0 0 18px; }
+    .panel { background: var(--imp-surface); border-radius: var(--imp-radius-card); padding: 22px; border: 1px solid var(--imp-line); }
+    h2 { font-size: 15px; margin: 18px 0 10px; color: var(--imp-gold); }
+    label { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--imp-muted); margin-bottom: 6px; }
+    input, select { width: 100%; min-height: 48px; padding: 10px 12px; font-size: 16px; border: 1.5px solid var(--imp-line); border-radius: var(--imp-radius); color: var(--imp-ink); background: var(--imp-header); }
+    .field { margin-bottom: 14px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .check { display: flex; align-items: center; gap: 10px; min-height: 44px; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--imp-ink); }
+    .check input { width: 22px; height: 22px; min-height: 0; }
+    .hint { font-size: 13px; color: var(--imp-muted); margin: -8px 0 14px; }
+    .trap { position: absolute; left: -9999px; }
+    button { width: 100%; min-height: 50px; border: 0; border-radius: var(--imp-radius); background: var(--imp-gold); color: var(--imp-on-gold); font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 8px; }
+    .error { background: var(--imp-danger-tint); color: var(--imp-danger); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Start your shop</h1>
+    <p class="lead">For repair shops and mobile mechanics. Your customers, jobs and money stay yours alone.</p>
+    <div class="panel">
+      {% if error %}<div class="error" role="alert">{{ error }} Nothing was saved.</div>{% endif %}
+      <form method="post" action="/start-shop">
+        <h2>Your shop</h2>
+        <div class="field"><label for="name">Shop name</label><input id="name" name="name" maxlength="128" required></div>
+        <div class="field"><label for="kind">How you work</label>
+          <select id="kind" name="kind" required>{% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="row">
+          <div class="field"><label for="phone">Shop phone</label><input id="phone" name="phone" type="tel" maxlength="32"></div>
+          <div class="field"><label for="timezone">Time zone</label>
+            <select id="timezone" name="timezone">{% for key, label in timezones.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></div>
+        </div>
+        <label class="check"><input type="checkbox" name="track_arrivals"> Log leave and arrival times from my phone on mobile jobs</label>
+        <h2>Rates</h2>
+        <div class="row">
+          <div class="field"><label for="shop_rate">Shop labor ($/hr)</label><input id="shop_rate" name="shop_rate" inputmode="decimal" required placeholder="{{ '%g' % defaults.shop }}"></div>
+          <div class="field"><label for="mobile_rate">Mobile labor ($/hr)</label><input id="mobile_rate" name="mobile_rate" inputmode="decimal" placeholder="Same as shop"></div>
+        </div>
+        <div class="field"><label for="tax_percent">Sales tax on parts (%)</label><input id="tax_percent" name="tax_percent" inputmode="decimal" required placeholder="8.6"></div>
+        <p class="hint">Look up your rate with your state. You can change rates and hours later.</p>
+        <h2>Your login</h2>
+        <div class="field"><label for="owner_name">Your name</label><input id="owner_name" name="owner_name" maxlength="128" autocomplete="name"></div>
+        <div class="field"><label for="username">Username</label><input id="username" name="username" maxlength="64" required autocomplete="username" autocapitalize="none"></div>
+        <div class="field"><label for="password">Password (12 or more characters)</label><input id="password" name="password" type="password" minlength="12" required autocomplete="new-password"></div>
+        <div class="field"><label for="password_again">Password again</label><input id="password_again" name="password_again" type="password" minlength="12" required autocomplete="new-password"></div>
+        <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
+        <button type="submit">Start my shop</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>
