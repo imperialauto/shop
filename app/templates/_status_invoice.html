@@ -1,0 +1,28 @@
+{# The newest sent or paid invoice at the top of the customer's status page: what is owed, the button to
+   review and sign it, and once paid, the receipt. The quick look (view_only) shows no amounts or links. #}
+{% set inv = invoice_card.invoice %}
+<div class="card" id="invoice-summary" style="border-color: rgba(203,176,107,0.45);">
+  <div class="label">{% if invoice_card.paid_in_full %}Paid{% else %}Your invoice{% endif %}</div>
+  <div style="font-size:16px; font-weight:700; color:var(--imp-ink); margin:4px 0 6px;">{{ invoice_card.label }}</div>
+  {% if view_only %}
+    <div style="font-size:13px; color:var(--imp-ink);">Open the link we texted you to see it{% if not invoice_card.signed %} and sign it{% endif %}.</div>
+  {% else %}
+    <table style="width:100%; font-size:14px; border-collapse:collapse; margin-bottom:10px;">
+      <tr><td style="color:var(--imp-muted); padding:3px 0;">Invoice total</td><td id="status-invoice-total" style="text-align:right; font-weight:700; color:var(--imp-ink);">${{ "{:,.2f}".format(inv.total or 0) }}</td></tr>
+      <tr><td style="color:var(--imp-muted); padding:3px 0;">Paid</td><td style="text-align:right; color:var(--imp-ink);">${{ "{:,.2f}".format(invoice_card.paid) }}</td></tr>
+      <tr><td style="color:var(--imp-muted); padding:3px 0;">Balance due</td><td id="status-invoice-balance" style="text-align:right; font-weight:700; color:var(--imp-ink);">${{ "{:,.2f}".format(invoice_card.balance) }}</td></tr>
+    </table>
+    {% if invoice_card.signed %}
+      <div class="signed-badge" style="margin-bottom:10px;">✓ Signed by {{ invoice_card.signed_by }}</div>
+    {% endif %}
+    {% if invoice_card.paid_in_full %}
+      <a id="status-receipt" href="/sign/invoice/{{ inv.id }}/receipt.pdf?token={{ ro.public_token }}" class="sign-btn">Download your receipt →</a>
+      <a href="/sign/invoice/{{ inv.id }}?token={{ ro.public_token }}" style="display:block; text-align:center; margin-top:10px; font-size:13px; color:var(--imp-ink);">See the invoice</a>
+    {% elif invoice_card.signed %}
+      <a href="/sign/invoice/{{ inv.id }}?token={{ ro.public_token }}" class="sign-btn">See your invoice →</a>
+    {% else %}
+      <div style="font-size:13px; color:var(--imp-muted); margin-bottom:12px;">Please review the work and the total, then sign. It takes about a minute.</div>
+      <a id="status-sign-invoice" href="/sign/invoice/{{ inv.id }}?token={{ ro.public_token }}" class="sign-btn">Review and sign {{ invoice_card.label }} →</a>
+    {% endif %}
+  {% endif %}
+</div>
