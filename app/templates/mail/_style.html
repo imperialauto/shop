@@ -133,8 +133,7 @@
   .ml-cc summary::-webkit-details-marker { display: none; }
   .ml-cc[open] summary { display: none; }
   .ml-compose-body { padding: 12px 18px 4px; }
-  .ml-starters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 10px; }
-  .ml-starters::-webkit-scrollbar { display: none; }
+  .ml-starters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }  /* wraps so every quick start shows on a phone */
   .ml-shell textarea.ml-text { width: 100%; min-height: 200px; border: 0; background: transparent; color: var(--imp-ink); font-size: 15.5px; line-height: 1.55; resize: vertical; outline: none; padding: 0; font-family: inherit; }
   .ml-compose-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 18px; border-top: 1px solid var(--imp-line); background: var(--imp-header); }
   .ml-toggle { display: inline-flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--imp-ink); cursor: pointer; min-height: 40px; }
