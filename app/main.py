@@ -954,14 +954,22 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
     owner = _assistant_owner(request, db)
     form = await request.form()
+    wants_json = "application/json" in request.headers.get("accept", "")  # the boxes save as they're ticked
     try:
         key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
         return _settings(request, db, owner, agent_error=str(exc))
     if key is None:
-        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+        message = "That key is revoked or expired. Create a new one."
+        if wants_json:
+            return JSONResponse({"saved": False, "error": message}, status_code=409)
+        return _settings(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
+    if wants_json:
+        return JSONResponse({"saved": True, "scopes": key.scope_list})
     return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
@@ -1019,8 +1027,13 @@ def _status_order(db: Session, token: str):
 
 
 def _next_visit(db: Session, ro):
+    """The job's next booked visit: today's or later. A visit that already passed is history, not a booking
+    (found Dec 5: Michaela's page still said "Booked Thu Dec 3, 11:00 AM" two days later)."""
     from app.appointment_model import Appointment
-    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")))
+    from app.appointments import PHOENIX
+    today = datetime.now(PHOENIX).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")),
+                                         Appointment.ends_at >= today)
             .order_by(Appointment.starts_at).first())
 
 
@@ -1049,25 +1062,34 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         visit = _next_visit(db, ro)
         if not staff:  # the job page shows when the customer opened it; staff previews don't count
             customer_links.record_open(db, ro.id)
-        # The job page's pay and contact details are Imperial's own (Zelle, Apple Pay, phone), so another
-        # shop's customers get the plain status page until that shop has its own.
-        own_page = ro.shop_id in (None, tenancy.DEFAULT_SHOP_ID) or not tenancy.enabled()
-        return templates.TemplateResponse("public_status.html", {
-            "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
-            "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
-            "status_url": public_links.public_url(f"/status/{token}"),
-            **_status_photos(db, ro.id),
-            "customer_docs": ro_evidence.customer_documents(db, ro.id),
-            "cl": customer_links.page(db, ro) if own_page else None, "display_name": customer_links.display_name,
-            "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
-            # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
-            "status_words": ("Booked" if visit and ro.status == "intake"
-                             else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
-            "staff_preview": staff,
-            "estimate": customer_estimate.summary(ro),
-            "estimate_updated": line_changes.has_changes(ro),
-            "invoice_card": invoice_signoff.status_card(db, ro),
-        }, headers=PRIVATE_PAGE)
+        # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+        with customer_links.as_sent(db, ro, on=staff) as previewing:
+            return _status_response(request, db, ro, token, visit, staff, previewing)
+
+
+def _status_response(request, db, ro, token, visit, staff, previewing):
+    from app import customer_links, shop_settings, tenancy
+    from app.public_site import business_for
+    from app.routes.live import phoenix_label
+    # The job page's pay and contact details are Imperial's own (Zelle, Apple Pay, phone), so another
+    # shop's customers get the plain status page until that shop has its own.
+    own_page = ro.shop_id in (None, tenancy.DEFAULT_SHOP_ID) or not tenancy.enabled()
+    return templates.TemplateResponse("public_status.html", {
+        "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
+        "status_url": public_links.public_url(f"/status/{token}"),
+        **_status_photos(db, ro.id),
+        "customer_docs": ro_evidence.customer_documents(db, ro.id),
+        "cl": customer_links.page(db, ro) if own_page else None, "display_name": customer_links.display_name,
+        "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+        # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
+        "status_words": ("Booked" if visit and ro.status == "intake"
+                         else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
+        "staff_preview": staff, "as_sent_preview": previewing,
+        "estimate": customer_estimate.summary(ro),
+        "estimate_updated": line_changes.has_changes(ro),
+        "invoice_card": invoice_signoff.status_card(db, ro),
+    }, headers=PRIVATE_PAGE)
 
 
 @app.get("/status/{token}/bill.pdf")

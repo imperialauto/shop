@@ -72,6 +72,8 @@
 <link rel="stylesheet" href="/static/imperial-brand-public.css">
 </head>
 <body>
+{% if as_sent_preview %}<div role="note" style="background:#3A0A5A; color:#F1EDF4; border-bottom:2px solid var(--imp-gold); padding:8px 16px; font-size:13px; text-align:center;">Staff preview: shown as the customer will see it once the approval text goes out. Only you see this line.</div>{% endif %}
+
 
 <div class="top-bar">
   <div class="logo" aria-hidden="true">{{ business.name[:1] }}</div>
@@ -115,7 +117,7 @@
   <div class="card">
     <div class="section-title">Vehicle</div>
     <div class="vehicle-line">{{ ro.vehicle.label }}</div>
-    {% if ro.vehicle.engine %}<div class="vehicle-sub">{{ ro.vehicle.engine }}</div>{% endif %}
+    {% if ro.vehicle.engine_label %}<div class="vehicle-sub">{{ ro.vehicle.engine_label }}</div>{% endif %}
   </div>
 
   {% if job_photos %}
@@ -148,11 +150,11 @@
     {% if changes and (changes.changed or changes.new or changes.removed) %}
     <div style="font-size:13px; color:var(--imp-ink); background:var(--imp-surface); border-radius:8px; padding:10px 12px; margin:8px 0 12px;">
       We updated your estimate. Only the changed or new items need your answer.{% if changes.kept %} Items you already approved stay approved.{% endif %}
-      {% if changes.removed %}<div style="margin-top:6px; color:var(--imp-muted);">Taken off: {% for r in changes.removed %}{{ r.description }} ({{ r.total|money }}){% if not loop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
+      {% if changes.removed %}<div style="margin-top:6px; color:var(--imp-muted);">Taken off: {% for r in changes.removed %}{{ show_description(r.description) }} ({{ r.total|money }}){% if not loop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
     </div>
     {% endif %}
     {% macro line_meta(li) -%}
-    <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed %} ({{ show_description(c.was.description) }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
+    <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed and li.id not in no_charge_ids and show_description(c.was.description) != display_name(li) %} ({{ show_description(c.was.description) }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
     {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ display_name(li)) }}</div>{% endif %}
     {%- endmacro %}
     {% set choice_style = "flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;" %}

@@ -99,6 +99,16 @@ def _display_name(line) -> str:
     return customer_links.display_name(line)
 
 
+def _shop_only(line) -> bool:
+    from app import customer_links
+    return customer_links.shop_only(line)
+
+
+def _customer_text(description) -> str:
+    from app import customer_links
+    return customer_links.customer_text(description)
+
+
 def _optional(line) -> bool:
     return (line.description or "").strip().upper().startswith("OPTIONAL")
 
@@ -112,6 +122,8 @@ def _sections(ro, pending, no_charge_ids):
     for li in ro.line_items:
         # Shop discounts and credits always show, like on the bill, even one added without a yes recorded.
         if li.approval not in ("approved", "pending") and not (money_rules.is_shop_credit(li) and li.approval != "declined"):
+            continue
+        if _shop_only(li):  # the shop's own working notes never reach the customer
             continue
         name = approval_jobs.job_of(li.description)
         if not name:
@@ -141,7 +153,7 @@ def _already_paid(ro) -> float:
     return round(on_invoice + job_deposits.unapplied_total(ro), 2)
 
 
-def _sign_page(request, ro, error=None, status=200):
+def _sign_page(request, ro, error=None, status=200, preview=False):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
     rate = money_rules.tax_rate(getattr(ro, "shop_id", None))
@@ -175,12 +187,12 @@ def _sign_page(request, ro, error=None, status=200):
         # How many Approve or Decline choices the customer makes: one per job, one per loose item.
         "choice_count": sum(1 for x in sections if (x["key"] if x["job"] else
                                                      x["lines"][0].approval == "pending" and x["lines"][0].id not in no_charge_ids)),
-        "show_description": approval_jobs.display,
+        "show_description": _customer_text,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
         "display_name": _display_name, "is_optional": _optional,
-        "already_paid": _already_paid(ro),
+        "already_paid": _already_paid(ro), "as_sent_preview": preview,
     }, status_code=status, headers=PRIVATE_PAGE)
 
 
@@ -190,7 +202,12 @@ def sign_ro_page(request: Request, token: str, db: Session = Depends(get_db)):
     with tenancy.use_shop(ro.shop_id):  # the job's own shop: its name, tax, photos
         if closed_for_approval(ro) and any(li.approval == "pending" for li in ro.line_items):
             return _sign_page(request, ro, CLOSED_NOTE)
-        return _sign_page(request, ro)
+        # Signed-in staff see the page as the customer will once the approval text goes out (nothing is saved).
+        from app import customer_links
+        from app.routes.repair_orders import require_user
+        staff = require_user(request, db) is not None
+        with customer_links.as_sent(db, ro, on=staff) as previewing:
+            return _sign_page(request, ro, preview=previewing)
 
 
 @router.post("/ro/{token}", response_class=HTMLResponse)

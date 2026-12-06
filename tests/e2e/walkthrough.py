@@ -1018,15 +1018,20 @@ def flows(page, device):
         box = card.locator("input[name=scopes][value='settings:prices']")
         box.scroll_into_view_if_needed()
         assert box.is_visible(), "price box hidden"
+        # Dec 5: flipping a switch saves it on its own (Jae ticked two and they never saved).
+        assert not card.get_by_role("button", name="Save changes").is_visible(), "Save button still shown"
         box.check()
-        save = card.get_by_role("button", name="Save changes")
-        save.scroll_into_view_if_needed()
-        right = save.bounding_box()["x"] + save.bounding_box()["width"]
-        assert right <= page.viewport_size["width"], "Save changes is off the screen"
-        save.click()
-        page.wait_for_selector("text=Saved.")
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()  # the real outcome: still on after coming back
         card = page.locator("#assistant-key-list > div", has_text="Claude connector")
-        assert card.locator("input[value='settings:prices']").is_checked()
+        assert card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay on"
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        box.uncheck()
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert not card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay off"
         measure(page, "settings-key-saved", device, 200, [])
         extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
         revoke = extra.get_by_role("button", name="Revoke")

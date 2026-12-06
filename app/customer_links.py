@@ -10,7 +10,9 @@ photo belongs under) and when the customer opened the page live in one small tab
 page says the database update is still waiting, so deploying the code alone breaks nothing.
 """
 import json
+import re
 import secrets
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -243,9 +245,12 @@ def bill(ro) -> dict:
         balance = round(max(total - paid, 0), 2)
     finished = ro.status in FINISHED or invoice is not None
     est = customer_estimate.summary(ro)
+    notes = [n for n in notes if not shop_only(n)]
+    no_charge_ids = {li.id for li in ro.line_items if li.approval != "declined" and money_rules.no_charge(li)}
     return {
         "title": "Your bill" if finished else "Your estimate",
-        "finished": finished, "lines": lines, "notes": notes,
+        "finished": finished, "lines": lines, "notes": notes, "sections": sections(lines),
+        **choices(ro, no_charge_ids),
         "parts": rec["parts"], "labor": rec["labor"], "other": rec["other"], "discount": rec["discount"],
         "tax": rec["tax"], "tax_rate": sums["tax_rate"], "total": total, "estimate_total": rec["total"],
         "paid": paid, "waived": waived, "balance": balance, "invoice": invoice,
@@ -253,7 +258,7 @@ def bill(ro) -> dict:
         # Items the customer still has to answer anywhere on the job ($0 lines need no answer), and the $0 ones.
         "to_answer": customer_estimate.waiting_count(ro),
         # $0 work the shop lists (warranty swaps, free parts): reads "No charge", never "$0.00" or "waiting".
-        "no_charge_ids": {li.id for li in ro.line_items if li.approval != "declined" and money_rules.no_charge(li)},
+        "no_charge_ids": no_charge_ids,
         # The split the approval page works from: what's approved so far, and what the waiting items add.
         "approved_total": est["approved_total"], "to_answer_total": est["to_answer_total"],
         "has_options": bool(est["options"]),
@@ -274,12 +279,93 @@ def recommended(ro) -> dict:
 
 def display_name(line) -> str:
     """A line as the customer reads it: without the shop's OPTIONAL prefix, and without a "[Job name] " prefix,
-    which the approval page shows once as the job's heading (#324)."""
+    which the approval page shows once as the job's heading (#324). Once the customer has picked between
+    options, the shop's "OPTION 2 (Detroit Axle kit, in place of ...):" label goes too: it only meant something
+    while they were choosing (found Dec 5 on Michaela's link)."""
     from app import approval_jobs
     text = approval_jobs.display(line.description).strip()
     if text.upper().startswith("OPTIONAL"):
         text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
+    if getattr(line, "approval", None) != "pending":
+        text = _OPTION_LABEL.sub("", text, count=1).strip() or text
     return text
+
+
+# "OPTION 2 (Detroit Axle kit, in place of the 6 OPTION 1 lines): " at the start of a line.
+_OPTION_LABEL = re.compile(r"^\s*option\s*#?\s*\d+\b\s*(?:\([^)]*\))?\s*[:,\-\u2013\u2014]?\s*", re.I)
+# Shop working notes in brackets: "(confirm truck is not Autoride electronic before ordering)".
+_SHOP_ASIDE = re.compile(r"\s*\((?=[^)]*\b(?:confirm|before order|budget|our cost|cost \$|PO\b|invoice)\b)[^)]*\)", re.I)
+
+
+def customer_text(description: str | None) -> str:
+    """An old or removed line's description as the customer reads it ("was ..." and "Taken off ..." on the
+    approval page): no job, OPTIONAL or OPTION labels, and no shop working notes in brackets."""
+    from app import approval_jobs
+    text = approval_jobs.display(description or "").strip()
+    if text.upper().startswith("OPTIONAL"):
+        text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
+    text = _OPTION_LABEL.sub("", text, count=1).strip() or text
+    return _SHOP_ASIDE.sub("", text).strip()
+
+
+SHOP_NOTE = re.compile(r"^\s*(?:shop\s+)?(?:note|internal)\s*[:\-]", re.I)
+
+
+def shop_only(line) -> bool:
+    """A $0 note the shop writes for itself ("Note: labor overlap deducted ..."): on the job page, never on
+    anything the customer sees (status page, approval page, estimate PDF). Found Dec 5 on Michaela's link."""
+    return (line.item_type or "") == "misc" and not (line.unit_price or 0) and bool(SHOP_NOTE.match(line.description or ""))
+
+
+def sections(lines) -> list[dict]:
+    """The bill's lines grouped the way the customer approves them: one block per job ("[Job name] ..."
+    lines, with their parts, labor and supplies), then everything else. [{"job", "lines", "total"}].
+    "job" is None when the estimate has no jobs, so a plain bill reads as before."""
+    from app import approval_jobs
+    found, order, loose = {}, [], []
+    for li in lines:
+        name = approval_jobs.job_of(li.description)
+        if not name:
+            loose.append(li)
+            continue
+        block = found.get(name.casefold())
+        if block is None:
+            block = found[name.casefold()] = {"job": name, "lines": [], "total": 0.0}
+            order.append(block)
+        block["lines"].append(li)
+        block["total"] = round(block["total"] + (li.total or 0), 2)
+    if loose:
+        order.append({"job": "Other work" if order else None, "lines": loose,
+                      "total": round(sum(li.total or 0 for li in loose), 2)})
+    return order
+
+
+def choices(ro, no_charge_ids) -> dict:
+    """What the customer still decides: one answer per job, one per loose item ($0 lines need none)."""
+    from app import approval_jobs
+    waiting = [li for li in ro.line_items if li.approval == "pending" and li.id not in no_charge_ids]
+    jobs = approval_jobs.groups(waiting, no_charge_ids)
+    in_jobs = {i for g in jobs for i in g["ids"]}
+    return {"jobs_to_answer": len(jobs), "items_to_answer": sum(1 for li in waiting if li.id not in in_jobs)}
+
+
+@contextmanager
+def as_sent(db: Session, ro, on: bool = True):
+    """Staff preview of the customer's pages as they read once the approval text goes out: lines not sent
+    yet show as waiting on the customer (sending marks them so). Nothing is saved: the lines go back as
+    they were and nothing is flushed while the page is drawn. Yields True when anything was unsent."""
+    fresh = [li for li in ro.line_items if li.approval is None] if on else []
+    if not fresh:
+        yield False
+        return
+    with db.no_autoflush:
+        for li in fresh:
+            li.approval = "pending"
+        try:
+            yield True
+        finally:
+            for li in fresh:
+                li.approval = None
 
 
 def photos(db: Session, ro, notes: dict) -> dict:

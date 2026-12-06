@@ -80,6 +80,12 @@ class Vehicle(ShopScoped, Base):
         parts = [p for p in parts if p and p.lower() not in ("none", "unknown")]
         return " ".join(parts) or "Vehicle details not given yet"
 
+    @property
+    def engine_label(self):
+        """The engine for customer pages, or "" when blank, "None" or "Unknown" (found Dec 5: a page read "None")."""
+        text = str(self.engine or "").strip()
+        return "" if text.lower() in ("", "none", "unknown") else text
+
 
 class RepairOrder(ShopScoped, Base):
     __tablename__ = "repair_orders"
