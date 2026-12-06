@@ -187,11 +187,13 @@
     <p class="quick-note" style="margin:0 0 10px;">Each job's parts and labor go together, so you approve or decline the whole job.</p>
     {% endif %}
     {% for section in sections %}
-    {% if section.job %}
+    {% if section.divider %}
+    <div class="section-title" style="margin:18px 0 8px;">Already approved</div>
+    {% elif section.job %}
     <div class="job-group" data-job="{{ section.job }}" style="border:1px solid var(--imp-line); border-radius:10px; padding:12px; margin-bottom:12px;">
       <div style="display:flex; justify-content:space-between; gap:10px; align-items:baseline;">
         <div style="font-size:15px; font-weight:700; color:var(--imp-ink);">{{ section.job }}</div>
-        {% if section.key %}<div style="font-weight:700; color:var(--imp-heading); white-space:nowrap;">{{ section.total|money }}</div>{% endif %}
+        {% if section.key %}<div style="font-weight:700; color:var(--imp-heading); white-space:nowrap;">{{ (section.shown_total if section.shown_total is defined else section.total)|money }}</div>{% endif %}
       </div>
       {% set jk = job_key(section.job) %}
       {% if job_notes.get(jk) %}<div class="job-why" data-job-why="{{ section.job }}">{{ job_notes[jk] }}</div>{% endif %}

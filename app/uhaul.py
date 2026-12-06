@@ -170,7 +170,9 @@ def ready(db: Session) -> bool:
     if ok or (at and time.monotonic() - at < 60):
         return ok
     try:
-        checker = inspect(bind)
+        # The session's own connection: checking through the engine would hand a shared connection back to
+        # the pool mid-transaction (mail filing calls this after the mail is flushed, not yet committed).
+        checker = inspect(db.connection())
         ok = all(checker.has_table(t) for t in TABLES)
     except SQLAlchemyError:
         ok = False
@@ -863,3 +865,66 @@ def record_payment(db: Session, rpo_number: str, amount: float, paid_on: date | 
 
 def unmatched_payments(db: Session) -> list:
     return db.query(UhaulPayment).filter(UhaulPayment.request_id.is_(None)).order_by(UhaulPayment.id.desc()).limit(30).all()
+
+
+# ---------------------------------------------------------------- from the dashboard's own inbox
+
+MAIL_LOOKBACK_DAYS = 30
+
+
+def _mail_payload(msg, gmail_thread_id: str | None) -> dict:
+    from app import mail_parse
+    body = msg.body_text or (mail_parse.html_to_text(msg.body_html) if msg.body_html else "") or msg.snippet or ""
+    return {"from": msg.from_address, "subject": msg.subject, "body": body,
+            "message_id": msg.rfc_message_id or f"gmail:{msg.gmail_message_id}",
+            "thread_id": gmail_thread_id, "date": msg.sent_at.isoformat() if msg.sent_at else None}
+
+
+def file_mail(db: Session, msg, gmail_thread_id: str | None) -> tuple[str, UhaulRequest | None]:
+    """Files one email the dashboard's inbox just stored. Same rules as the mailbox script: only mail from
+    U-Haul's own domain, never acts at U-Haul, texts nobody. A failure here never stops the mail check."""
+    if msg is None or msg.outgoing or not from_uhaul(msg.from_address):
+        return "ignored", None
+    if not ready(db):
+        return "off", None
+    try:
+        with db.begin_nested():
+            return receive(db, _mail_payload(msg, gmail_thread_id))
+    except SQLAlchemyError:
+        import logging
+        logging.getLogger("uvicorn.error").exception("uhaul: couldn't file email %s", msg.gmail_message_id)
+        return "error", None
+
+
+def import_mail(db: Session, days: int = MAIL_LOOKBACK_DAYS, now: datetime | None = None) -> dict:
+    """History import: files U-Haul emails already in the dashboard's inbox from the last few days.
+    Safe to run again: an email already filed counts as already here."""
+    from app.mail_model import MailMessage, MailThread
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=days)
+    rows = (db.query(MailMessage, MailThread.gmail_thread_id)
+            .join(MailThread, MailThread.id == MailMessage.thread_id)
+            .filter(MailMessage.outgoing.is_(False), MailMessage.sent_at >= since,
+                    MailMessage.from_address.ilike("%uhaul.com"))
+            .order_by(MailMessage.sent_at.asc(), MailMessage.id.asc()).all())
+    counts = {"checked": 0, "new": 0, "resend": 0, "duplicate": 0, "ignored": 0, "error": 0, "off": 0}
+    for msg, gmail_thread_id in rows:
+        counts["checked"] += 1
+        outcome, _ = file_mail(db, msg, gmail_thread_id)
+        counts[outcome] = counts.get(outcome, 0) + 1
+    db.flush()
+    return counts
+
+
+def email_for(db: Session, req: UhaulRequest):
+    """The inbox thread an emailed request came from, when the dashboard's inbox has it."""
+    if not req.message_id:
+        return None
+    from app.mail_model import MailMessage
+    try:
+        if req.message_id.startswith("gmail:"):
+            return db.query(MailMessage).filter_by(gmail_message_id=req.message_id[6:]).first()
+        return db.query(MailMessage).filter_by(rfc_message_id=req.message_id).first()
+    except SQLAlchemyError:
+        db.rollback()
+        return None
