@@ -413,7 +413,7 @@ def flows(page, device):
         office.fill("#ask-owner textarea[name=question]", words)
         office.check("#ask-owner input[name=customer_waiting]")
         office.click("#ask-owner button[type=submit]")
-        office.wait_for_load_state()
+        settle(office)
         assert "Sent to Test." in office.inner_text("#ask-owner"), office.inner_text("#ask-owner")
         page.goto(BASE + "/questions")
         item = page.locator(".q-item", has_text=words)
@@ -425,7 +425,7 @@ def flows(page, device):
         mine = office.locator(".q-item", has_text=words)
         assert f"Yes, 5 works ({device})" in mine.inner_text(), mine.inner_text()
         mine.locator("button", has_text="Got it, clear").click()
-        office.wait_for_load_state()
+        settle(office)
         assert words not in office.inner_text("body")
         office.context.close()
 
