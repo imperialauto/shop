@@ -34,7 +34,7 @@
           <input type="file" name="files" accept="image/*,video/*" multiple class="sr-only" style="position:absolute; width:1px; height:1px; opacity:0;" aria-label="Add photos or videos to {{ job.name }}">
         </label>
         {% if office %}
-        <label class="text-xs text-stone-300 inline-flex items-center gap-1" style="min-height:44px;"><input type="checkbox" name="visibility" value="customer" checked> Customer sees it</label>
+        <label class="text-xs text-stone-300 inline-flex items-center gap-2" style="min-height:44px;"><input type="checkbox" name="visibility" value="customer" checked> Customer sees it</label>
         {% endif %}
         <input name="caption" class="form-input" style="min-height:44px; flex:1 1 180px;" maxlength="140" placeholder="What it shows (optional)" aria-label="What the {{ job.name }} photos show">
         <noscript><button type="submit" class="btn-primary" style="min-height:44px">Upload</button></noscript>
