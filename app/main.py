@@ -83,6 +83,7 @@ app.include_router(live.router, prefix="/live", tags=["live"])
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -1041,18 +1042,51 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     # A private status URL already authorizes read access. Keep this reference
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
+    from app import customer_links
+    from app.routes.repair_orders import require_user
+    staff = require_user(request, db) is not None
     with tenancy.use_shop(ro.shop_id):  # the job's own shop: its name, phone, time zone and files
         visit = _next_visit(db, ro)
+        if not staff:  # the job page shows when the customer opened it; staff previews don't count
+            customer_links.record_open(db, ro.id)
+        # The job page's pay and contact details are Imperial's own (Zelle, Apple Pay, phone), so another
+        # shop's customers get the plain status page until that shop has its own.
+        own_page = ro.shop_id in (None, tenancy.DEFAULT_SHOP_ID) or not tenancy.enabled()
         return templates.TemplateResponse("public_status.html", {
             "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
             "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
             "status_url": public_links.public_url(f"/status/{token}"),
             **_status_photos(db, ro.id),
             "customer_docs": ro_evidence.customer_documents(db, ro.id),
+            "cl": customer_links.page(db, ro) if own_page else None, "display_name": customer_links.display_name,
+            "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+            # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
+            "status_words": ("Booked" if visit and ro.status == "intake"
+                             else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
+            "staff_preview": staff,
             "estimate": customer_estimate.summary(ro),
             "estimate_updated": line_changes.has_changes(ro),
             "invoice_card": invoice_signoff.status_card(db, ro),
         }, headers=PRIVATE_PAGE)
+
+
+@app.get("/status/{token}/bill.pdf")
+def public_bill_pdf(token: str, db: Session = Depends(get_db)):
+    """The customer's estimate, or their invoice once the job is finished, as a PDF. Only when the shop left
+    the PDF switch on for this job."""
+    from app import customer_links, estimate_pdf, tenancy
+    ro = _status_order(db, token)
+    if tenancy.enabled() and ro.shop_id not in (None, tenancy.DEFAULT_SHOP_ID):
+        raise HTTPException(status_code=404, detail="Not found")  # the PDF letterhead is Imperial's own
+    if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
+        raise HTTPException(status_code=404, detail="Not found")
+    bill = customer_links.bill(ro)
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    name = estimate_pdf.filename(ro)
+    if bill["finished"]:
+        name = name.replace("Estimate_", "Invoice_", 1)
+    return Response(pdf, media_type="application/pdf", headers={
+        **PRIVATE_PAGE, "Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/status/{token}/visit.ics")
