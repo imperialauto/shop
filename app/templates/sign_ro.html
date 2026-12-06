@@ -366,6 +366,25 @@
     var optional = {{ '{' }}{% for li in pending if li.description and li.description.strip().upper().startswith('OPTIONAL') %}"{{ li.id }}": true{% if not loop.last %}, {% endif %}{% endfor %}{{ '}' }};
     var fixed = {{ '%.2f'|format(fixed_total) }}, fixedTaxable = {{ '%.2f'|format(fixed_taxable) }}, rate = {{ tax_rate }};
     var supplies = {{ (supplies or {})|tojson }};
+    // Discounts that count only when the jobs they name are approved (discount_conditions.for_page).
+    var conditional = {{ (conditional_discounts or [])|tojson }};
+    function jobAnswer(j) {
+      if (j.state) return j.state;
+      var r = document.querySelector('input[type=radio][name="' + j.field + '"]:checked');
+      return r ? r.value : 'pending';
+    }
+    function discountsNow() {
+      var off = 0;
+      conditional.forEach(function (d) {
+        var met = d.clauses.every(function (c) {
+          var answers = c.jobs.map(jobAnswer);
+          return c.mode === 'any' ? answers.indexOf('approved') !== -1
+                                  : answers.every(function (a) { return a === 'approved'; });
+        });
+        if (met) off += d.amount;
+      });
+      return off;
+    }
     function usd(n) {  // $1,028.32, the way the page prints amounts
       return '$' + n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     }
@@ -388,6 +407,7 @@
         sum += parseFloat(r.dataset.amount);
         taxable += parseFloat(r.dataset.taxAmount || '0');
       });
+      sum += discountsNow();
       sum += Math.round(taxable * rate * 100) / 100;
       label.textContent = usd(sum);
       var paidEl = document.getElementById('already-paid'), leftEl = document.getElementById('left-to-pay');

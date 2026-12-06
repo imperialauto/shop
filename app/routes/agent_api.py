@@ -562,7 +562,7 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
     return data
 
 
-def _editable_line(db: Session, ro_id: int, line_id: int) -> LineItem:
+def _editable_line(db: Session, ro_id: int, line_id: int, removing: bool = False) -> LineItem:
     """Same rules as the job page's line editor: any line on an open job with no invoice, except
     discount lines and lines marked done. A line the customer was already asked about goes back to
     waiting on them when it changes (see app.line_changes); nothing is texted from here."""
@@ -572,7 +572,7 @@ def _editable_line(db: Session, ro_id: int, line_id: int) -> LineItem:
     ro = li.repair_order
     if ro.status in ("complete", "delivered", "cancelled"):
         raise HTTPException(409, "This job is finished or closed. Staff must review charges.")
-    problem = line_changes.edit_problem(li)
+    problem = line_changes.edit_problem(li, removing=removing)
     if problem:
         raise HTTPException(problem.status, problem.message)
     return li
@@ -618,7 +618,7 @@ def remove_line(ro_id: int, line_id: int, db: Session = Depends(get_db),
                 key: AgentKey = Depends(agent("estimates:write"))):
     """Take a line off. A line the customer was asked about shows to them as removed until they next
     answer. Totals come back recalculated. Nothing is sent to anyone."""
-    li = _editable_line(db, ro_id, line_id)
+    li = _editable_line(db, ro_id, line_id, removing=True)
     ro = li.repair_order
     removed = line_json(li)
     agent_keys.record(db, key, "estimate.remove_line", "repair_order", ro_id, f"line {li.id}: {_line_brief(li)}"[:500])
