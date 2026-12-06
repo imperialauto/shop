@@ -404,6 +404,76 @@ def flows(page, device):
         assert office.goto(BASE + "/live/control").status == 403
         office.context.close()
 
+    def office_guide():
+        """Julie's guided tips: pill, panel, a ringed control per page, real actions tick lessons off, off switch."""
+        # The owner turns her tips (back) on from Settings, Team, so both screen sizes start with tips on.
+        r = page.request.post(BASE + "/settings/users/3/guide", form={"on": "1"}, max_redirects=0)
+        assert r.status == 303 and "user_saved=tips_on" in r.headers["location"], (r.status, r.headers.get("location"))
+        ctx = page.context.browser.new_context(viewport=page.viewport_size)
+        office = ctx.new_page()
+        errors = []
+        office.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        office.goto(BASE + "/login")
+        office.fill("[name=username]", "office")
+        office.fill("[name=password]", "walkthrough-only-pass")
+        office.click("button[type=submit]")
+        office.wait_for_load_state()
+
+        def guide_state():
+            return json.loads(office.locator("#sg-state").text_content())
+
+        office.goto(BASE + "/dashboard", wait_until="networkidle")
+        before = guide_state()
+        pill = office.locator("[data-guide-open]:visible").first
+        expect(pill).to_be_visible()
+        assert f"{before['count']}" in pill.inner_text(), pill.inner_text()
+        tip = office.locator("#sg-tip")
+        expect(tip).to_be_visible()
+        page_w = office.viewport_size["width"]
+        box = tip.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= page_w + 1, box
+        office.screenshot(path=str(OUT / f"{device}-guide-tip.png"))
+        pill.click()
+        panel = office.locator("#sg-panel")
+        expect(panel).to_be_visible()
+        assert office.locator("#sg-list li").count() == 5
+        office.screenshot(path=str(OUT / f"{device}-guide-panel.png"))
+
+        # Pick "Look up a customer": Customers rings the search box; opening a file ticks it off.
+        office.locator("[data-lesson=lookup]").click()
+        office.goto(BASE + "/customers/", wait_until="networkidle")
+        if "lookup" not in before["done"]:
+            expect(office.locator("input[name=search].sg-ring")).to_be_visible()
+            assert "step 1 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-customers.png"))
+        office.goto(BASE + "/customers/1", wait_until="networkidle")
+        office.goto(BASE + "/invoices/", wait_until="networkidle")
+        after = guide_state()
+        assert "lookup" in after["done"] and "payment" in after["done"], after
+        assert after["count"] == len(set(before["done"]) | {"lookup", "payment"}), (before, after)
+
+        # Pick "Send a quote for approval" on a job: the line items get the ring, and nothing is ticked by browsing.
+        office.goto(BASE + "/ro/1", wait_until="networkidle")
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("[data-lesson=quote]").click()
+        if "quote" not in after["done"]:
+            expect(office.locator("#line-items.sg-ring")).to_be_visible()
+            office.locator("#sg-next").click()
+            assert "step 2 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-job.png"))
+        assert guide_state()["count"] == after["count"]
+
+        # "Hide tips for now" hides the card; she turns tips off and the Guide goes away.
+        office.locator("#sg-hide").click()
+        expect(tip).to_be_hidden()
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("#sg-panel .sg-switch").click()
+        office.wait_for_load_state("networkidle")
+        expect(office.locator("#sg-panel")).to_have_count(0)
+        expect(office.locator("[data-guide-open]")).to_have_count(0)
+        assert not errors, errors
+        ctx.close()
+
     def office_asks_owner():
         # Julie's login asks from a job, the owner answers on Questions, the answer comes back to her.
         office = sign_in("office")
@@ -814,7 +884,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("office limits", office_limits), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 
