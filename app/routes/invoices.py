@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from app import staff_guide
 from app.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Invoice, LineItem, RepairOrder, Payment
-from app import next_visit, referrals
+from app import invoice_signoff, next_visit, referrals
 from app.auth import get_current_user
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -116,6 +117,7 @@ def list_invoices(request: Request, db: Session = Depends(get_db)):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
+    staff_guide.mark_done(db, user, "payment")
     show_void = request.query_params.get("void") == "1"
     return templates.TemplateResponse("invoices/list.html", {
         "request": request, "user": user, "show_void": show_void, **invoice_board(db, show_void)})
@@ -321,7 +323,39 @@ def view_invoice(request: Request, invoice_id: int, db: Session = Depends(get_db
         "can_waive": user.role in ("owner", "admin"),
         "methods": [(m, METHOD_LABELS[m]) for m in enabled_methods()], "method_labels": METHOD_LABELS,
         "payment_error": request.query_params.get("error"),
+        "signoff": invoice_signoff.for_invoice(db, invoice),
+        "signoff_note": request.query_params.get("signoff"),
     })
+
+
+@router.post("/{invoice_id}/signoff")
+def save_signoff(request: Request, invoice_id: int, reference: str = Form(""), statements: str = Form(""),
+                 receipt_note: str = Form(""), db: Session = Depends(get_db)):
+    """The statements the customer reads and signs on the website with this invoice. Owner and admin only.
+    Once the customer has signed, what they signed never changes: write a new invoice instead."""
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in ("owner", "admin"):
+        raise HTTPException(403, "Only the owner can write a customer sign-off.")
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None or invoice.status == "void":
+        raise HTTPException(404)
+    current = invoice_signoff.for_invoice(db, invoice)
+    if current is not None and current.signed_at:
+        return RedirectResponse(f"/invoices/{invoice_id}?signoff=already-signed", status_code=303)
+    lines = invoice_signoff.statement_lines(statements)
+    if not lines:
+        return RedirectResponse(f"/invoices/{invoice_id}?signoff=empty", status_code=303)
+    row = current or invoice_signoff.InvoiceSignoff(invoice_id=invoice.id)
+    row.reference = reference.strip()[:40] or None
+    row.statements = "\n".join(lines)
+    row.receipt_note = receipt_note.strip() or None
+    row.created_by = user.username
+    if current is None:
+        db.add(row)
+    db.commit()
+    return RedirectResponse(f"/invoices/{invoice_id}?signoff=saved", status_code=303)
 
 
 def _settle(invoice, picked_up=False):

@@ -5,6 +5,7 @@ GET  /app/push/key         the VAPID public key, or 404 while phone alerts are o
 POST /app/push/subscribe   JSON from PushSubscription.toJSON(), saved for the signed-in person
 POST /app/push/unsubscribe JSON {"endpoint": ...}
 POST /app/push/test        sends a test alert to the signed-in person's own devices
+POST /app/push/setup       owner only: the dashboard makes and keeps its own alert signing key (form post)
 
 Signed-in staff only. Writes go through the app's same-origin and read-only checks like every other POST.
 The pulse is async and never touches the database on the event loop: each read runs in a worker thread with
@@ -17,7 +18,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -86,8 +87,8 @@ def _user(request: Request, db: Session):
 def _ready():
     state = web_push.state()
     if state != "on":
-        raise HTTPException(404, "Phone alerts are not switched on." if state == "off"
-                            else "Phone alerts are waiting on a database update.")
+        raise HTTPException(404, "Phone alerts are waiting on a database update." if state == "no_table"
+                            else "Phone alerts are not switched on.")
 
 
 async def _json(request: Request) -> dict:
@@ -172,3 +173,14 @@ def push_test(request: Request, db: Session = Depends(get_db)):
     counts = web_push.send_test(db, user.id)
     db.commit()
     return counts
+
+
+@router.post("/app/push/setup")
+def push_setup(request: Request, db: Session = Depends(get_db)):
+    """The owner's Set Up button: the server makes its own signing key and keeps it. Nothing to copy or paste."""
+    user = _user(request, db)
+    if (user.role or "") != "owner":
+        raise HTTPException(403, "Only the owner can switch phone alerts on.")
+    if web_push.state() == "setup":
+        web_push.make_server_key(db)
+    return RedirectResponse("/settings#phone-alerts", status_code=303)

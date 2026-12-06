@@ -2,6 +2,7 @@ import math
 from html import escape
 from fastapi import APIRouter, Request, Depends, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from app import staff_guide
 from app import job_stage
 from app.ro_status_policy import CLOSED_STATUSES
 from app.templating import Jinja2Templates
@@ -236,7 +237,11 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     from app import part_images
     part_pics = part_images.for_job(db, ro, sourced_parts)
     from app import port_times  # Port to port card on mobile jobs
+    from app import tech_links  # techs' companies in the dropdown, and the Text job link button
+    tech_contacts = tech_links.contacts(db)
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "tech_contacts": tech_contacts, "tech_label": tech_links.label, "tech_link_on": tech_links.ready(db),
+        "tech_link": _tech_link_card(db, request, ro, user, tech_contacts),
         "uhaul_job": uhaul_job,
         "trip": port_times.card(db, ro) if uhaul_job is None else None,
         "trip_note": _trip_note(request, ro.id),
@@ -255,8 +260,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "open_invoice": next((i for i in ro.invoices if i.status != "void"), None),
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
+        "customer_link": __import__("app.routes.customer_link", fromlist=["card"]).card(db, ro, user.role)
+        if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
+        "job_media": _evidence().job_media(db, ro) if uhaul_job is None else [],
         **_checklist_context(ro),
+        "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
@@ -430,6 +439,7 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
                                        offer_snap=snap_offer.checked(offer_snap))
             db.commit()
             link = f"queued{item.id}"
+    staff_guide.mark_done(db, user, "quote")
     return RedirectResponse(f"/ro/{ro_id}?asked={len(fresh)}&link={link}", status_code=302)
 
 
@@ -587,6 +597,52 @@ def set_estimate_location(request: Request, ro_id: int, offsite: str = Form(""),
     return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)
 
 
+TECH_LINK_SENDERS = ("owner", "admin", "office")
+
+
+def _tech_link_card(db: Session, request: Request, ro: RepairOrder, user, contacts: dict) -> dict | None:
+    """The job page's "Text job link" line under the Tech dropdown, or None when it doesn't apply."""
+    from app import tech_links
+    if user.role not in TECH_LINK_SENDERS or not tech_links.ready(db) or ro.assigned_tech is None:
+        return None
+    tech = ro.assigned_tech
+    if tech.role != "tech":
+        return None
+    note = request.session.get("tech_link_note")
+    if isinstance(note, dict) and note.get("ro") == ro.id:
+        request.session.pop("tech_link_note", None)
+    else:
+        note = None
+    return {"name": tech_links.first_name(tech), "problem": tech_links.why_not(db, ro, tech),
+            "has_cell": bool(contacts.get(tech.id) and contacts[tech.id].phone),
+            "latest": tech_links.latest(db, ro), "note": note, "paused": is_paused(db)}
+
+
+@router.post("/{ro_id}/text-tech-link")
+def text_tech_link(request: Request, ro_id: int, db: Session = Depends(get_db)):
+    """Texts the job's tech a private link to this one job, from the shop line. Pressing it is the yes."""
+    from app import tech_links
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in TECH_LINK_SENDERS:
+        raise HTTPException(403, "Only the office can text a tech from here.")
+    ro = db.get(RepairOrder, ro_id)
+    if not ro:
+        raise HTTPException(status_code=404)
+    tech = ro.assigned_tech
+    try:
+        link, url = tech_links.queue_text(db, ro, tech, user.username)
+        db.commit()
+        note = {"ro": ro.id, "ok": True, "url": url,
+                "said": f"Job link queued to text {tech_links.first_name(tech)} from the shop line."}
+    except ValueError as exc:
+        db.rollback()
+        note = {"ro": ro.id, "ok": False, "said": str(exc)[:200]}
+    request.session["tech_link_note"] = note
+    return RedirectResponse(f"/ro/{ro_id}#tech", status_code=303)
+
+
 @router.post("/{ro_id}/assign")
 def assign(request: Request, ro_id: int, db: Session = Depends(get_db), assigned_tech_id: str = Form("")):
     user = require_user(request, db)
@@ -595,6 +651,8 @@ def assign(request: Request, ro_id: int, db: Session = Depends(get_db), assigned
     ro = db.get(RepairOrder, ro_id)
     if not ro:
         raise HTTPException(status_code=404)
+    if assigned_tech_id == "add":  # "+ Add a tech" in the dropdown
+        return RedirectResponse("/settings#team" if user.role == "owner" else f"/ro/{ro_id}", status_code=303)
     if assigned_tech_id:
         worker = db.get(User, int(assigned_tech_id)) if assigned_tech_id.isdigit() else None
         if worker is None or worker not in workers(db):

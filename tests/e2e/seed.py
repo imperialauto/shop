@@ -70,6 +70,68 @@ assist.start_estimate(db, db.get(RepairOrder, 1), "Front brakes grinding: pads a
 agent_keys.issue(db, 1, "Claude connector", ["customers:read", "estimates:read"], 90)
 for size in ("phone", "desktop"):
     agent_keys.issue(db, 1, f"Extra {size}", ["customers:read"], 30)
+# A made-up RV starter job with the Dec 4 2026 amounts, so the customer's link is checked at phone and
+# desktop size: job 7 still waiting on approval (with $0 no-charge lines), jobs 8 and 9 (phone, desktop) with
+# invoice 1030 for $1,100.00 and a sign-off to sign, job 10 paid in full with its receipt.
+from app.invoice_signoff import InvoiceSignoff
+from app.routes.invoices import totals_for
+RV_APPROVED = [("Mobile diesel diagnostic", "labor", 1, 150.0), ("Starter motor, new", "part", 1, 517.49),
+               ("Remove and replace starter (mobile, diesel)", "labor", 2, 175.0),
+               ("Clean battery and starter cable terminals", "labor", 0.5, 175.0), ("Shop supplies", "misc", 1, 43.75),
+               ("Diagnostic fee waived", "discount", 1, -150.0)]
+RV_DIAG = ("Starting circuit diagnosis Nov 30 (0.5 hr, diesel rate)", "labor", 0.5, 175.0)
+RV_OPTION = [("OPTIONAL, Option 1 Temporary push-button start: push button switch", "part", 1, 15.43),
+             ("OPTIONAL, Option 1 Temporary push-button start: install (2.0 hr)", "labor", 2, 175.0)]
+RV_FREE = [("NO CHARGE: Warranty starter swap", "labor", 1, 0.0), ("NO CHARGE: Both rear start relays replaced", "misc", 1, 0.0)]
+RV_STATEMENTS = ("I authorized the work on this invoice, and the starter work is done.\n"
+                 "These were at no charge to me: warranty starter swap and both rear start relays.\n"
+                 "$1,100.00 is the full amount I owe for this work.\n"
+                 "At my request the shop installs my own push-button as a temporary get-by. There is no warranty on it.")
+db.add(Customer(id=5, first_name="Rory", last_name="Sample", phone="6025550105", email="rory@example.com"))
+db.add(Vehicle(id=5, customer_id=5, year=2001, make="Damon", model="Escaper", vin="TESTVIN0000000005"))
+for ro_id, token in ((7, "walkthrough-rv-estimate-token"), (8, "walkthrough-rv-invoice-phone"),
+                     (9, "walkthrough-rv-invoice-desktop"), (10, "walkthrough-rv-receipt-token")):
+    db.add(RepairOrder(id=ro_id, customer_id=5, vehicle_id=5, status="in_progress", concern="No crank, no start", public_token=token))
+    db.flush()
+    invoiced = ro_id != 7
+    for group, approval in ((RV_APPROVED, "approved"), ([RV_DIAG], "approved" if invoiced else "pending"),
+                            (RV_OPTION, "declined" if invoiced else "pending"), (RV_FREE, "approved" if invoiced else "pending")):
+        for d, kind, qty, price in group:
+            db.add(LineItem(repair_order_id=ro_id, description=d, item_type=kind, quantity=qty, unit_price=price,
+                            approval=approval, taxable=kind == "part"))
+    if invoiced:
+        db.add(LineItem(repair_order_id=ro_id, description="Courtesy adjustment to the agreed $1,100.00", item_type="discount",
+                        quantity=1, unit_price=-33.85, approval="approved", taxable=False))
+        db.flush()
+        ro = db.get(RepairOrder, ro_id)
+        db.refresh(ro)
+        subtotal, rate, tax, total = totals_for([li for li in ro.line_items if li.billable])
+        assert total == 1100.00, total
+        inv = Invoice(id=ro_id, repair_order_id=ro_id, subtotal=subtotal, tax_rate=rate, tax_amount=tax, total=total,
+                      status="paid" if ro_id == 10 else "sent")
+        db.add(inv)
+        db.flush()
+        db.add(InvoiceSignoff(invoice_id=inv.id, reference="1030", statements=RV_STATEMENTS,
+                              receipt_note="Push-button start: customer's own part, no warranty.", created_by="walkthrough"))
+        if ro_id == 10:
+            db.add(Payment(invoice_id=inv.id, amount=1100.00, method="zelle", reference="sample"))
+db.add(RoAttachment(repair_order_id=7, filename="starter.jpg", content_type="image/png", size=68, visibility="customer",
+                    uploaded_by="walkthrough", data=bytes.fromhex(
+                        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                        "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d8e1b30000000049454e44ae426082")))
+db.commit()
+# A made-up estimate shaped like the Dec 5 Escalade (job 14): two jobs, each approved or declined whole, so photos
+# and videos on each job are uploaded and played on the customer's link and approval page at phone and desktop size.
+db.add(Customer(id=6, first_name="Robin", last_name="Sample", phone="6025550106", email="robin@example.com"))
+db.add(Vehicle(id=6, customer_id=6, year=2012, make="Cadillac", model="Escalade", vin="TESTVIN0000000006"))
+db.add(RepairOrder(id=11, customer_id=6, vehicle_id=6, status="waiting_approval", concern="Truck sits low, front clunk",
+                   public_token="walkthrough-job-media-token"))
+db.flush()
+for d, kind, qty, price in (("[Front air struts] Shock kit", "part", 1, 400.0), ("[Front air struts] Labor", "labor", 2, 150.0),
+                            ("[Front wheel bearings] Hub bearings", "part", 1, 180.0), ("[Front wheel bearings] Labor", "labor", 1.5, 150.0)):
+    db.add(LineItem(repair_order_id=11, description=d, item_type=kind, quantity=qty, unit_price=price, approval="pending",
+                    taxable=kind == "part"))
+db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):

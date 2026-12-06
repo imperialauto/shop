@@ -25,6 +25,8 @@ STATUS = {"sent": "Sent via Quo (delivery unconfirmed)", "failed": "Failed — r
 
 def recipient_for(kind: str) -> str:
     """Separate owner alerts from customer replies in the same outbound log."""
+    if kind == "tech_link":
+        return "Tech"
     return "Customer" if kind in ("customer", "dashboard_reply", "cust_followup", "review_request") else "Owner"
 
 

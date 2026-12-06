@@ -151,7 +151,7 @@ class CustomerDocuments(unittest.TestCase):
 
     def test_job_page_offers_pdf_and_its_switch_is_not_squashed(self):
         page = self.owner.get(f"/ro/{self.pat}").text
-        self.assertIn("Add photos or PDF", page)
+        self.assertIn("Add photos, videos or PDF", page)
         self.assertNotRegex(page, r'name="visibility" value="customer"[^>]*style="[^"]*width')
 
 
