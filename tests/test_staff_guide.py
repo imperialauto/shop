@@ -2,6 +2,7 @@
 off until the staff_guide table exists, she can turn them off, and only the owner can turn them back on.
 Made-up people in a private database; nothing is texted."""
 import json
+import os
 import re
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import customer_file, database, staff_guide
+from app import business_settings, customer_file, database, staff_guide
 from app.auth import hash_password
 from app.database import Base, get_db
 from app.dispatch_model import DispatchOutbound
@@ -147,14 +148,24 @@ class StaffGuideTests(unittest.TestCase):
             self.assertEqual(db.query(DispatchOutbound).count(), 0)
 
     def test_saving_a_visit_ticks_book(self):
-        day = datetime.now(timezone.utc).date() + timedelta(days=8)
-        while day.weekday() != 1:  # a Tuesday, never a Monday morning
-            day += timedelta(days=1)
-        start = datetime(day.year, day.month, day.day, 18, 0, tzinfo=timezone.utc)  # 11 AM Phoenix
-        made = self.julie.post("/appointments/", json={"repair_order_id": 23, "resource_id": "bay 1",
-                                                       "starts_at": start.isoformat(),
-                                                       "ends_at": (start + timedelta(hours=1)).isoformat(),
-                                                       "location": "shop", "travel_minutes": 0})
+        hours = json.dumps({str(d): ["08:00", "18:00"] for d in range(7)})
+        with patch.dict(os.environ, {"SHOP_HOURS_JSON": hours, "SHOP_BUFFER_MINUTES": "60"}):
+            business_settings.clear_cache()
+            self.addCleanup(business_settings.clear_cache)
+            day = datetime.now(timezone.utc).date() + timedelta(days=8)
+            while day.weekday() != 1:  # a Tuesday, never a Monday morning
+                day += timedelta(days=1)
+            start = datetime(day.year, day.month, day.day, 18, 0, tzinfo=timezone.utc)  # 11 AM Phoenix
+            # The booking API takes PostgreSQL's advisory lock; stand it in on SQLite, as the calendar tests do.
+            raw = self.engine.raw_connection()
+            raw.driver_connection.create_function("hashtext", 1, lambda value: 0)
+            raw.driver_connection.create_function("pg_advisory_xact_lock", 1, lambda value: None)
+            raw.close()
+            with patch.object(self.engine.dialect, "name", "postgresql"):
+                made = self.julie.post("/appointments/", json={"repair_order_id": 23, "resource_id": "bay 1",
+                                                               "starts_at": start.isoformat(),
+                                                               "ends_at": (start + timedelta(hours=1)).isoformat(),
+                                                               "location": "shop", "travel_minutes": 0})
         self.assertEqual(made.status_code, 201, made.text)
         self.assertEqual(made.json()["status"], "tentative")
         self.assertEqual(self.done(), ["book"])
