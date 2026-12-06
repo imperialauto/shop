@@ -65,6 +65,12 @@
     .photo-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; display: block; }
     .photo-file { display: flex; align-items: center; justify-content: center; min-height: 72px; border: 1px solid var(--imp-line); border-radius: 6px; padding: 6px; text-align: center; }
     .line-photos { margin-top: 8px; }
+    .photo-grid .vid { grid-column: 1 / -1; }
+    .photo-grid video { width: 100%; max-height: 70vh; border-radius: 8px; display: block; background: #000; }
+    .job-why { font-size: 13.5px; line-height: 1.45; white-space: pre-line; color: var(--imp-ink); margin-top: 6px; }
+    .job-media { margin-top: 8px; }
+    .job-media figure { margin: 0; }
+    .job-media figcaption { font-size: 12px; color: var(--imp-muted); margin-top: 3px; }
 
     .auth-notice { font-size: 11.5px; color: var(--imp-muted); line-height: 1.5; margin-top: 8px; }
   </style>
@@ -72,6 +78,8 @@
 <link rel="stylesheet" href="/static/imperial-brand-public.css">
 </head>
 <body>
+{% if as_sent_preview %}<div role="note" style="background:#3A0A5A; color:#F1EDF4; border-bottom:2px solid var(--imp-gold); padding:8px 16px; font-size:13px; text-align:center;">Staff preview: shown as the customer will see it once the approval text goes out. Only you see this line.</div>{% endif %}
+
 
 <div class="top-bar">
   <div class="logo" aria-hidden="true">I</div>
@@ -81,13 +89,33 @@
   </div>
 </div>
 
+{% macro video_player(f, caption) -%}
+<video controls playsinline preload="metadata" src="/status/{{ ro.public_token }}/files/{{ f.id }}#t=0.1" aria-label="{{ caption or 'Video from the shop' }}">
+  <a href="/status/{{ ro.public_token }}/files/{{ f.id }}">Watch the video</a>
+</video>
+{%- endmacro %}
+
+{% macro job_media_grid(items, label) -%}
+<div class="photo-grid job-media" role="list" aria-label="{{ label }}">
+  {% for it in items %}{% set f = it.file %}
+  <figure role="listitem" class="{{ 'vid' if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') }}">
+    {% if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}{{ video_player(f, it.caption) }}
+    {% else %}<a href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener">{% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="{{ it.caption or 'Photo from the shop' }}" loading="lazy">{% else %}<span class="photo-file">Photo · tap to open</span>{% endif %}</a>{% endif %}
+    {% if it.caption %}<figcaption>{{ it.caption }}</figcaption>{% endif %}
+  </figure>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
 {% macro photo_grid(files, label) -%}
 <div class="photo-grid" role="list" aria-label="{{ label }}">
   {% for f in files %}
+  {% if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}<div role="listitem" class="vid">{{ video_player(f, '') }}{% if f.inspection_area and not f.line_item_id %}<span style="display:block; margin-top:3px; font-size:12px; color:var(--imp-muted);">{{ f.inspection_area }}</span>{% endif %}</div>{% else %}
   <a role="listitem" href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener">
     {% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="Photo from the shop" loading="lazy">
     {% else %}<span class="photo-file">{{ 'PDF' if f.content_type == 'application/pdf' else 'Photo' }} · tap to open</span>{% endif %}
-  </a>
+    {% if f.inspection_area and not f.line_item_id %}<span style="display:block; margin-top:3px;">{{ f.inspection_area }}</span>{% endif %}
+  </a>{% endif %}
   {% endfor %}
 </div>
 {%- endmacro %}
@@ -114,12 +142,12 @@
   <div class="card">
     <div class="section-title">Vehicle</div>
     <div class="vehicle-line">{{ ro.vehicle.label }}</div>
-    {% if ro.vehicle.engine %}<div class="vehicle-sub">{{ ro.vehicle.engine }}</div>{% endif %}
+    {% if ro.vehicle.engine_label %}<div class="vehicle-sub">{{ ro.vehicle.engine_label }}</div>{% endif %}
   </div>
 
   {% if job_photos %}
   <div class="card" id="inspection-photos">
-    <div class="section-title">Photos from the inspection</div>
+    <div class="section-title">{{ 'More photos from the shop' if job_media else 'Photos from the inspection' }}</div>
     {{ photo_grid(job_photos, "Photos from the inspection") }}
     <p style="font-size:12px; color:var(--imp-muted); margin-top:8px;">Tap a photo to see it full size.</p>
   </div>
@@ -130,8 +158,8 @@
 
   <!-- Line Items -->
   <div class="card">
-    <div class="section-title">Approve or decline each item</div>
-    {% if (pending|length - no_charge_ids|length) > 1 %}
+    <div class="section-title">Approve or decline each {% if has_jobs %}job{% else %}item{% endif %}</div>
+    {% if choice_count > 1 %}
     <div class="quick-picks" role="group" aria-label="Quick choices">
       {% if options %}
       <p class="quick-note">This estimate has {{ options|length }} options. Pick one and we'll fill in the items for you. You can still change any item below.</p>
@@ -147,35 +175,82 @@
     {% if changes and (changes.changed or changes.new or changes.removed) %}
     <div style="font-size:13px; color:var(--imp-ink); background:var(--imp-surface); border-radius:8px; padding:10px 12px; margin:8px 0 12px;">
       We updated your estimate. Only the changed or new items need your answer.{% if changes.kept %} Items you already approved stay approved.{% endif %}
-      {% if changes.removed %}<div style="margin-top:6px; color:var(--imp-muted);">Taken off: {% for r in changes.removed %}{{ r.description }} ({{ r.total|money }}){% if not loop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
+      {% if changes.removed %}<div style="margin-top:6px; color:var(--imp-muted);">Taken off: {% for r in changes.removed %}{{ show_description(r.description) }} ({{ r.total|money }}){% if not loop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
     </div>
     {% endif %}
-    <table>
+    {% macro line_meta(li) -%}
+    <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id and c.price_changed %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
+    {% if line_photos.get(li.id) %}<div class="line-photos">{{ job_media_grid(line_photos[li.id], "Photos for " ~ display_name(li)) }}</div>{% endif %}
+    {%- endmacro %}
+    {% set choice_style = "flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;" %}
+    {% if has_jobs %}
+    <p class="quick-note" style="margin:0 0 10px;">Each job's parts and labor go together, so you approve or decline the whole job.</p>
+    {% endif %}
+    {% for section in sections %}
+    {% if section.job %}
+    <div class="job-group" data-job="{{ section.job }}" style="border:1px solid var(--imp-line); border-radius:10px; padding:12px; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; gap:10px; align-items:baseline;">
+        <div style="font-size:15px; font-weight:700; color:var(--imp-ink);">{{ section.job }}</div>
+        {% if section.key %}<div style="font-weight:700; color:var(--imp-heading); white-space:nowrap;">{{ section.total|money }}</div>{% endif %}
+      </div>
+      {% set jk = job_key(section.job) %}
+      {% if job_notes.get(jk) %}<div class="job-why" data-job-why="{{ section.job }}">{{ job_notes[jk] }}</div>{% endif %}
+      {% if job_media.get(jk) %}{{ job_media_grid(job_media[jk], "Photos and videos for " ~ section.job) }}{% endif %}
+      <table style="margin-top:6px;">
+        <tbody>
+          {% for li in section.lines %}
+          <tr>
+            <td class="td-desc">{{ display_name(li) }}{{ line_meta(li) }}</td>
+            <td class="td-right">{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if section.key %}
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <label style="{{ choice_style }}"><input type="radio" name="job_{{ section.key }}" value="approved" data-amount="{{ '%.2f'|format(section.total) }}" data-tax-amount="{{ '%.2f'|format(section.taxable) }}" data-field="job_{{ section.key }}" data-ids="{{ section.ids|join(',') }}" data-labor-amount="{{ '%.2f'|format(section.labor) }}" required> Approve job</label>
+        <label style="{{ choice_style }}"><input type="radio" name="job_{{ section.key }}" value="declined"> Decline job</label>
+      </div>
+      {% elif section.lines|selectattr('approval', 'equalto', 'pending')|list %}
+      <div class="no-charge-note" style="font-size:12.5px; color:var(--imp-ok); margin-top:6px;">No charge to you. Nothing to approve.</div>
+      {% endif %}
+    </div>
+    {% else %}{% set li = section.lines[0] %}
+    <table style="border-bottom:1px solid var(--imp-line);">
       <tbody>
-        {% for li in ro.line_items if li.approval in ['approved', 'pending'] %}
         <tr>
           <td class="td-desc">
-            {{ li.description }}
-            <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed %} ({{ c.was.description }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
-            {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ li.description) }}</div>{% endif %}
+            {{ display_name(li) }}
+            {{ line_meta(li) }}
             {% if li.approval == 'pending' and li.id in no_charge_ids %}
             <div class="no-charge-note" style="font-size:12.5px; color:var(--imp-ok); margin-top:6px;">No charge to you. Nothing to approve.</div>
             {% elif li.approval == 'pending' %}
             <div style="display:flex; gap:8px; margin-top:8px;">
-              <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="approved" data-amount="{{ '%.2f'|format(li.total) }}" data-taxable="{{ 1 if li.item_type == 'part' and li.taxable is not false else 0 }}" data-line="{{ li.id }}" required> Approve</label>
-              <label style="flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;"><input type="radio" name="line_{{ li.id }}" value="declined"> Decline</label>
+              <label style="{{ choice_style }}"><input type="radio" name="line_{{ li.id }}" value="approved" data-amount="{{ '%.2f'|format(li.total) }}" data-taxable="{{ 1 if li.item_type == 'part' and li.taxable is not false else 0 }}" data-tax-amount="{{ '%.2f'|format(li.total if li.item_type == 'part' and li.taxable is not false else 0) }}" data-line="{{ li.id }}" data-field="line_{{ li.id }}" data-ids="{{ li.id }}" data-labor-amount="{{ '%.2f'|format(li.total if li.item_type == 'labor' else 0) }}" required> Approve</label>
+              <label style="{{ choice_style }}"><input type="radio" name="line_{{ li.id }}" value="declined"> Decline</label>
             </div>
             {% endif %}
           </td>
-          <td class="td-right">{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
+          <td class="td-right"{% if supplies and li.id == supplies.id %} id="supplies-amt"{% endif %}>{% if li.id in no_charge_ids %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
         </tr>
-        {% endfor %}
       </tbody>
     </table>
+    {% endif %}
+    {% endfor %}
     <div class="total-row">
       <span class="total-label">Total you approve{% if tax_rate %}, with tax{% endif %}</span>
-      <span class="total-amount" id="approved-total">${{ "%.2f"|format(subtotal) }}</span>
+      <span class="total-amount" id="approved-total">{{ subtotal|money }}</span>
     </div>
+    {% if already_paid > 0 %}
+    <div class="total-row" style="border-top:none; padding-top:4px; margin-top:0;">
+      <span class="total-label">Already paid (your deposit)</span>
+      <span style="font-weight:600; color:var(--imp-heading);" id="already-paid" data-paid="{{ '%.2f'|format(already_paid) }}">{{ (-already_paid)|money }}</span>
+    </div>
+    <div class="total-row" style="border-top:none; padding-top:4px; margin-top:0;">
+      <span class="total-label">Left to pay after your deposit</span>
+      <span style="font-weight:700; color:var(--imp-heading);" id="left-to-pay">{{ ([subtotal - already_paid, 0]|max)|money }}</span>
+    </div>
+    {% endif %}
     <p style="font-size:12px; color:var(--imp-muted); margin-top:8px;">{% if tax_rate %}Includes {{ '%g'|format(tax_rate * 100) }}% sales tax on parts. {% endif %}Review the itemized charges before authorizing. Declined items are not performed or charged.</p>
   </div>
 
@@ -286,36 +361,62 @@
 <script>
   (function () {
     var label = document.getElementById('approved-total');
-    var radios = document.querySelectorAll('input[type=radio][name^="line_"]');
+    var radios = document.querySelectorAll('input[type=radio][name^="line_"], input[type=radio][name^="job_"]');
     if (!label || !radios.length) return;
     var optional = {{ '{' }}{% for li in pending if li.description and li.description.strip().upper().startswith('OPTIONAL') %}"{{ li.id }}": true{% if not loop.last %}, {% endif %}{% endfor %}{{ '}' }};
     var fixed = {{ '%.2f'|format(fixed_total) }}, fixedTaxable = {{ '%.2f'|format(fixed_taxable) }}, rate = {{ tax_rate }};
+    var supplies = {{ (supplies or {})|tojson }};
+    function usd(n) {  // $1,028.32, the way the page prints amounts
+      return '$' + n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    }
+    function suppliesNow() {
+      // Shop supplies are 8% of the labor actually approved, so they follow the labor choices.
+      var labor = supplies.labor_fixed;
+      document.querySelectorAll('input[type=radio][value=approved][data-labor-amount]:checked').forEach(function (r) {
+        labor += parseFloat(r.dataset.laborAmount);
+      });
+      return Math.round(supplies.full * labor / supplies.labor_all * 100) / 100;
+    }
     function update() {
       var sum = fixed, taxable = fixedTaxable;
+      if (supplies.id) {
+        var cell = document.getElementById('supplies-amt');
+        if (cell) cell.textContent = usd(suppliesNow());
+      }
       document.querySelectorAll('input[type=radio][value=approved]:checked').forEach(function (r) {
+        if (supplies.id && r.dataset.line === String(supplies.id)) { sum += suppliesNow(); return; }
         sum += parseFloat(r.dataset.amount);
-        if (r.dataset.taxable === '1') taxable += parseFloat(r.dataset.amount);
+        taxable += parseFloat(r.dataset.taxAmount || '0');
       });
       sum += Math.round(taxable * rate * 100) / 100;
-      label.textContent = '$' + sum.toFixed(2);
+      label.textContent = usd(sum);
+      var paidEl = document.getElementById('already-paid'), leftEl = document.getElementById('left-to-pay');
+      if (paidEl && leftEl) leftEl.textContent = usd(Math.max(sum - parseFloat(paidEl.dataset.paid), 0));
     }
     radios.forEach(function (r) { r.addEventListener('change', update); });
     update();
 
-    // Quick choices: they only tick the boxes below; the customer can still change any item before signing.
-    function set(lineId, choice) {
-      var r = document.querySelector('input[type=radio][name="line_' + lineId + '"][value="' + choice + '"]');
+    // Quick choices: they only tick the boxes below; the customer can still change any job or item before signing.
+    // A line in a job is set through its job's one choice.
+    var fieldOf = {};
+    var fields = Array.prototype.map.call(document.querySelectorAll('input[type=radio][value=approved][data-field]'), function (r) {
+      r.dataset.ids.split(',').forEach(function (id) { fieldOf[id] = r.dataset.field; });
+      return r.dataset.field;
+    });
+    function setField(field, choice) {
+      var r = document.querySelector('input[type=radio][name="' + field + '"][value="' + choice + '"]');
       if (r) r.checked = true;
     }
-    var all = Array.prototype.map.call(document.querySelectorAll('input[type=radio][value=approved]'), function (r) { return r.dataset.line; });
+    function set(lineId, choice) { if (fieldOf[lineId]) setField(fieldOf[lineId], choice); }
+    var all = Object.keys(fieldOf);
     var optionIds = {};
     document.querySelectorAll('[data-option]').forEach(function (b) { optionIds[b.dataset.option] = b.dataset.ids.split(','); });
     var inAnyOption = {};
     Object.keys(optionIds).forEach(function (k) { optionIds[k].forEach(function (id) { inAnyOption[id] = true; }); });
     var approveAll = document.getElementById('approve-all');
-    if (approveAll) approveAll.addEventListener('click', function () { all.forEach(function (id) { set(id, 'approved'); }); update(); });
+    if (approveAll) approveAll.addEventListener('click', function () { fields.forEach(function (f) { setField(f, 'approved'); }); update(); });
     var declineAll = document.getElementById('decline-all');
-    if (declineAll) declineAll.addEventListener('click', function () { all.forEach(function (id) { set(id, 'declined'); }); update(); });
+    if (declineAll) declineAll.addEventListener('click', function () { fields.forEach(function (f) { setField(f, 'declined'); }); update(); });
     document.querySelectorAll('[data-option]').forEach(function (b) {
       b.addEventListener('click', function () {
         var mine = {};

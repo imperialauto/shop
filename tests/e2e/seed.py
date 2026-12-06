@@ -117,6 +117,18 @@ db.add(RoAttachment(repair_order_id=7, filename="starter.jpg", content_type="ima
                         "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
                         "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d8e1b30000000049454e44ae426082")))
 db.commit()
+# A made-up estimate shaped like the Dec 5 Escalade (job 14): two jobs, each approved or declined whole, so photos
+# and videos on each job are uploaded and played on the customer's link and approval page at phone and desktop size.
+db.add(Customer(id=6, first_name="Robin", last_name="Sample", phone="6025550106", email="robin@example.com"))
+db.add(Vehicle(id=6, customer_id=6, year=2012, make="Cadillac", model="Escalade", vin="TESTVIN0000000006"))
+db.add(RepairOrder(id=11, customer_id=6, vehicle_id=6, status="waiting_approval", concern="Truck sits low, front clunk",
+                   public_token="walkthrough-job-media-token"))
+db.flush()
+for d, kind, qty, price in (("[Front air struts] Shock kit", "part", 1, 400.0), ("[Front air struts] Labor", "labor", 2, 150.0),
+                            ("[Front wheel bearings] Hub bearings", "part", 1, 180.0), ("[Front wheel bearings] Labor", "labor", 1.5, 150.0)):
+    db.add(LineItem(repair_order_id=11, description=d, item_type=kind, quantity=qty, unit_price=price, approval="pending",
+                    taxable=kind == "part"))
+db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):

@@ -26,20 +26,45 @@ function authHeaders() {
   return { Authorization: apiKey, "Content-Type": "application/json" };
 }
 
-async function quoFetch(path, options = {}) {
-  const res = await fetch(`${QUO_API_BASE}${path}`, {
-    ...options,
-    headers: { ...authHeaders(), ...(options.headers || {}) },
-  });
-  const json = await res.json().catch(() => null);
-  if (!res.ok) {
-    const err = new Error(json?.message || `Quo API error ${res.status}`);
-    err.status = res.status;
-    err.code = json?.code;
-    err.body = json;
-    throw err;
+// Quo answers 429 when the shop's key makes too many calls at once (the contact refresh and recovery
+// jobs share it). A 429 means Quo did nothing with the request, so it is safe to try again, a send too:
+// wait as long as Quo asks (Retry-After), a few times, before giving up. Any other error is not retried.
+const RATE_LIMIT_TRIES = 4;
+const MAX_WAIT_MS = 30000;
+let sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function retryAfterMs(res, attempt) {
+  const header = res.headers && typeof res.headers.get === "function" ? res.headers.get("retry-after") : null;
+  let ms = null;
+  if (header) {
+    const secs = Number(header);
+    ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(header) - Date.now();
   }
-  return json;
+  if (!Number.isFinite(ms) || ms <= 0) ms = 1000 * 2 ** attempt;
+  return Math.min(ms, MAX_WAIT_MS);
+}
+
+async function quoFetch(path, options = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await fetch(`${QUO_API_BASE}${path}`, {
+      ...options,
+      headers: { ...authHeaders(), ...(options.headers || {}) },
+    });
+    if (res.status === 429 && attempt < RATE_LIMIT_TRIES - 1) {
+      await sleep(retryAfterMs(res, attempt));
+      continue;
+    }
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const err = new Error(json?.message || `Quo API error ${res.status}`);
+      err.status = res.status;
+      err.code = json?.code;
+      err.body = json;
+      err.rateLimited = res.status === 429;
+      throw err;
+    }
+    return json;
+  }
 }
 
 /**
@@ -252,4 +277,6 @@ module.exports = {
   markConversationRead,
   markConversationDone,
   markConversationOpen,
+  // Tests only: skip the real wait between rate-limit tries.
+  _setSleepForTests(fn) { sleep = fn; },
 };

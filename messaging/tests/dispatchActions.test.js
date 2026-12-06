@@ -220,3 +220,21 @@ test("a distinct approved selling price can still be sent after private-cost scr
   assert.equal(sent[0].to, PHONE);
   assert.equal(outcomes[0].status, "sent");
 });
+
+test("an approved reply Quo was too busy for tells the owner to press Send again", async () => {
+  process.env.OWNER_TEXTS_ENABLED = "true";
+  const f = fixture();
+  const busy = Object.assign(new Error("Rate limit exceeded."), { status: 429, rateLimited: true });
+  const notices = [];
+  f.quo.sendMessage = async (m) => {
+    if (m.to === OWNER) { notices.push(m.content); return { id: "N1" }; }
+    throw busy;
+  };
+  f.shopClient.dispatchTick = async () => ({
+    ownerPhone: OWNER,
+    customerReplies: [{ key: "approval:14:m1", itemId: 9, phone: PHONE, text: "Your link", messageId: "m1" }],
+  });
+  await deliverOwnerMessages({ quo: f.quo, shopClient: f.shopClient });
+  assert.deepEqual(f.outcomes, [{ key: "approval:14:m1", status: "failed" }]);
+  assert.match(notices[0], /#9 NOT sent: Quo was too busy/);
+});
