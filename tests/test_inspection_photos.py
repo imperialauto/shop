@@ -115,6 +115,20 @@ class InspectionPhotoTests(unittest.TestCase):
         self.assertIn('data-area-photo="Brakes"', page)
         self.assertIn('value="area:Brakes"', page)  # also pickable from Photos & files
 
+    def test_photos_card_redraws_after_an_item_upload(self):
+        # Dec 5: Photos & files kept saying "No photos on this job yet" after + Photo until a reload.
+        page = self.owner.get("/ro/8").text
+        self.assertIn("refreshPhotosCard()", page)
+        self.assertEqual(page.count('id="evidence"'), 1)  # the card the page swaps in place
+        self.area_upload(self.owner, "Brakes", visibility="customer")
+        fresh = self.owner.get("/ro/8").text  # what the redraw fetches
+        card = fresh[fresh.index('id="evidence"'):]
+        self.assertIn('id="file-1"', card)
+        self.assertIn("Brakes · owner", card)
+        self.assertIn("/ro/8/attachments/1/place", card)
+        self.assertIn("Hide from customer", card)
+        self.assertNotIn("No photos on this job yet", card)
+
     def test_photos_follow_the_item_when_the_checklist_is_saved_again(self):
         self.save_inspection(cond_1="now")
         self.area_upload(self.owner, "Brakes", visibility="customer")
@@ -136,7 +150,9 @@ class InspectionPhotoTests(unittest.TestCase):
         item = status[brakes:status.index("</li>", brakes)]
         self.assertIn("/status/synthetic-8/files/1", item)
         self.assertNotIn("/status/synthetic-8/files/2", item)
-        gallery = status[status.index("More photos from the shop"):brakes]
+        start = status.index("More photos from the shop")
+        # The gallery sits above the checklist on the plain page and below it on the customer link page.
+        gallery = status[start:brakes] if start < brakes else status[start:]
         self.assertIn("/status/synthetic-8/files/2", gallery)
         self.assertIn("/status/synthetic-8/files/3", gallery)  # Exhaust isn't on the checklist, so nothing hides
         self.assertNotIn("/status/synthetic-8/files/1", gallery)
