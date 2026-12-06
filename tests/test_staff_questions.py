@@ -59,7 +59,7 @@ class StaffQuestionTests(_Flow):
         r = client.post("/questions/ask", data={"question": question, "about": about, "back": back or "/questions",
                                                 "customer_waiting": "1" if waiting else ""})
         self.assertEqual(r.status_code, 303, r.text)
-        return r, int(r.headers["location"].split("asked=")[1].split("#")[0])
+        return r, int(r.headers["location"].split("sent_q=")[1].split("#")[0])
 
     def test_ask_button_shows_for_office_only_on_job_and_customer_file(self):
         julie, owner, tech = self.sign_in("office"), self.sign_in(), self.sign_in("wrench")
@@ -81,8 +81,10 @@ class StaffQuestionTests(_Flow):
         claude_q = self.tool("ask_owner_question", question="Should I order the Bilstein kit today?")[0]
         r, qid = self.julie_asks(julie, "Can I tell Pat the Focus is ready Monday at 9?", back=f"/ro/{self.job}",
                                  about=f"Job #{self.job} · Pat Sample", waiting=True)
-        self.assertTrue(r.headers["location"].startswith(f"/ro/{self.job}?asked="))
-        self.assertIn("Sent to Jae.", julie.get(r.headers["location"]).text)
+        self.assertTrue(r.headers["location"].startswith(f"/ro/{self.job}?sent_q="))
+        job_page = julie.get(r.headers["location"]).text
+        self.assertIn("Sent to Jae.", job_page)
+        self.assertNotIn("marked as waiting on the customer", job_page)  # not the estimate-sent note
 
         page = owner.get("/questions").text  # customer-waiting first, ahead of Claude's older question
         self.assertLess(page.index("Focus is ready Monday"), page.index("Bilstein kit"))
@@ -150,8 +152,8 @@ class StaffQuestionTests(_Flow):
         julie = self.sign_in("office")
         self.assertEqual(julie.post("/questions/ask", data={"question": "?"}).status_code, 422)
         r, qid = self.julie_asks(julie, "Where do the spare keys go?", back="https://evil.example/ro/1")
-        self.assertTrue(r.headers["location"].startswith("/questions?asked="))
+        self.assertTrue(r.headers["location"].startswith("/questions?sent_q="))
         r, qid = self.julie_asks(julie, "Is the lift free at 2?", back="//evil.example/x")
-        self.assertTrue(r.headers["location"].startswith("/questions?asked="))
+        self.assertTrue(r.headers["location"].startswith("/questions?sent_q="))
         with self.Session() as db:
             self.assertIsNone(owner_questions.info(db.get(ImperialTask, qid)).get("link"))

@@ -59,13 +59,13 @@ def _back(value: str | None) -> str:
 
 
 @router.get("/questions", response_class=HTMLResponse)
-def questions_page(request: Request, saved: int = 0, asked: int = 0, db: Session = Depends(get_db),
+def questions_page(request: Request, saved: int = 0, sent_q: int = 0, db: Session = Depends(get_db),
                    user: User = Depends(require_reader), _on: bool = Depends(require_tasks_enabled)):
     now = owner_questions.utc_now()
     if user.role != "owner":
         mine = owner_questions.staff_lists(db, user)
         return templates.TemplateResponse("questions_staff.html", {
-            "request": request, "user": user, "asked": asked, "owner_first": owner_questions.owner_first_name(),
+            "request": request, "user": user, "asked": sent_q, "owner_first": owner_questions.owner_first_name(),
             "answered": mine["answered"], "waiting": mine["waiting"],
             "done": request.query_params.get("done", ""),
         })
@@ -87,7 +87,7 @@ def ask_question(question: str = Form(""), about: str = Form(""), customer_waiti
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     anchor = "#ask-owner" if back != "/questions" else f"#mine-{task.id}"
-    return RedirectResponse(f"{back}?asked={task.id}{anchor}", status_code=303)
+    return RedirectResponse(f"{back}?sent_q={task.id}{anchor}", status_code=303)
 
 
 @router.post("/questions/{question_id}/take-back")
