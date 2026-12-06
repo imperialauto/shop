@@ -83,8 +83,16 @@ def row(db: Session, ro_id: int, create: bool = False) -> CustomerLink | None:
         return None
     found = db.get(CustomerLink, ro_id)
     if found is None and create:
-        found = CustomerLink(repair_order_id=ro_id, open_count=0)
-        db.add(found)
+        # Two requests can make the job's row at once (an upload's captions and a "why" note saved right
+        # after, or a customer opening the page): the second one picks up the row the first one made
+        # instead of failing with a duplicate key.
+        from sqlalchemy.exc import IntegrityError
+        try:
+            with db.begin_nested():
+                found = CustomerLink(repair_order_id=ro_id, open_count=0)
+                db.add(found)
+        except IntegrityError:
+            found = db.get(CustomerLink, ro_id, populate_existing=True)
     return found
 
 
