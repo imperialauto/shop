@@ -545,6 +545,8 @@
   {% include "repair_orders/_canned.html" %}
 </div>
 
+{% include "repair_orders/_job_media_card.html" %}
+
 {% include "repair_orders/_earlier_inspection.html" %}
 
 <div class="card mb-4" id="inspection">
@@ -642,6 +644,7 @@
           })
           .catch(function () {});
       }
+      window.refreshPhotosCard = refreshPhotosCard;
       pick.addEventListener('change', function () {
         if (!current || !pick.files || !pick.files.length) return;
         var area = current, note = find('data-area-note', area), list = find('data-area-photos', area);

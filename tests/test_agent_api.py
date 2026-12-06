@@ -353,6 +353,34 @@ class OwnerSettingsTests(_Setup):
         self.assertEqual(owner.post(f"/settings/users/assistant-keys/{key_id}/revoke").status_code, 303)
         self.assertEqual(self.client.get("/internal/agent/v1/customers", headers=headers).status_code, 401)
 
+    def test_key_boxes_save_as_they_are_flipped(self):
+        """Settings flips save on their own: the page posts the boxes and gets JSON back, no Save press."""
+        owner = self.sign_in()
+        owner.post("/settings/users/assistant-keys/create",
+                   data={"name": "Claude", "days": "90", "scopes": ["customers:read"]})
+        with self.Session() as db:
+            key_id = db.query(AgentKey).one().id
+        page = owner.get("/settings").text
+        self.assertIn("data-autosave", page)
+        self.assertIn("data-autosave-note", page)
+        saved = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes",
+                           data={"scopes": ["customers:read", "estimates:write"]},
+                           headers={"Accept": "application/json"})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json(), {"saved": True, "scopes": ["customers:read", "estimates:write"]})
+        with self.Session() as db:
+            self.assertEqual(db.get(AgentKey, key_id).scope_list, ["customers:read", "estimates:write"])
+        # Without the script, the button still posts and comes back to Settings with Saved.
+        plain = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes", data={"scopes": ["customers:read"]})
+        self.assertEqual(plain.status_code, 303)
+        with self.Session() as db:
+            self.assertEqual(db.get(AgentKey, key_id).scope_list, ["customers:read"])
+        owner.post(f"/settings/users/assistant-keys/{key_id}/revoke")
+        gone = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes", data={"scopes": ALL},
+                          headers={"Accept": "application/json"})
+        self.assertEqual(gone.status_code, 409)
+        self.assertFalse(gone.json()["saved"])
+
     def test_only_the_owner_manages_keys_and_section_hides_when_off(self):
         office = self.sign_in("office")
         self.assertEqual(office.post("/settings/users/assistant-keys/create",

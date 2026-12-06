@@ -22,22 +22,43 @@ templates = Jinja2Templates(
 
 # ── Estimate / RO approval signing ─────────────────────────────────────────
 
-def _customer_photos(ro):
-    """Only files the office marked for the customer. A photo tied to an item on this page shows under
-    that item; the rest (whole job, or a line not on this page) show together in one gallery."""
+def _customer_photos(ro, job_names=()):
+    """Only files the office marked for the customer. A photo or video on a job shown on this page sits inside
+    that job, where they approve or decline it; one tied to an item on this page shows under that item; the rest
+    (whole job, or a line or job not on this page) show together in one gallery. Returns (by_line, gallery,
+    by_job, job_notes): by_job and job_notes are keyed by the job's name, tidied and in lower case."""
     from sqlalchemy.orm import object_session
+    from app import customer_links
     from app.routes import ro_evidence
     db = object_session(ro)
     if db is None:
-        return {}, []
+        return {}, [], {}, {}
+    try:
+        link = customer_links.settings(db, ro.id)
+    except Exception:  # before the database update the page still shows, without captions or notes
+        db.rollback()
+        link = {"photo_notes": {}, "job_notes": {}}
+    jobs = {customer_links.job_key(n) for n in job_names}
     shown = {li.id for li in ro.line_items if li.approval in ("approved", "pending")}
-    by_line, gallery = {}, []
+    by_line, gallery, by_job = {}, [], {}
     for f in ro_evidence.attachments_for(db, ro.id, customer_only=True):
-        if f.line_item_id in shown:
+        if ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
+            continue
+        key = customer_links.job_key(getattr(f, "estimate_job", None))
+        if key and key in jobs and not f.line_item_id:
+            caption = (link["photo_notes"].get(str(f.id)) or {}).get("caption") or ""
+            by_job.setdefault(key, []).append({"file": f, "caption": caption})
+        elif f.line_item_id in shown:
             by_line.setdefault(f.line_item_id, []).append(f)
-        elif not ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
+        else:
             gallery.append(f)
-    return by_line, gallery
+    notes = {k: v for k, v in link["job_notes"].items() if k in jobs}
+    return by_line, gallery, by_job, notes
+
+
+def _job_key(name):
+    from app import customer_links
+    return customer_links.job_key(name)
 
 
 def _customer_docs(ro):
@@ -63,6 +84,16 @@ def _display_name(line) -> str:
     return customer_links.display_name(line)
 
 
+def _shop_only(line) -> bool:
+    from app import customer_links
+    return customer_links.shop_only(line)
+
+
+def _customer_text(description) -> str:
+    from app import customer_links
+    return customer_links.customer_text(description)
+
+
 def _optional(line) -> bool:
     return (line.description or "").strip().upper().startswith("OPTIONAL")
 
@@ -76,6 +107,8 @@ def _sections(ro, pending, no_charge_ids):
     for li in ro.line_items:
         # Shop discounts and credits always show, like on the bill, even one added without a yes recorded.
         if li.approval not in ("approved", "pending") and not (money_rules.is_shop_credit(li) and li.approval != "declined"):
+            continue
+        if _shop_only(li):  # the shop's own working notes never reach the customer
             continue
         name = approval_jobs.job_of(li.description)
         if not name:
@@ -105,7 +138,7 @@ def _already_paid(ro) -> float:
     return round(on_invoice + job_deposits.unapplied_total(ro), 2)
 
 
-def _sign_page(request, ro, error=None, status=200):
+def _sign_page(request, ro, error=None, status=200, preview=False):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
     from app.routes.invoices import SHOP_TAX_RATE
@@ -123,7 +156,8 @@ def _sign_page(request, ro, error=None, status=200):
     terms = None
     if security_controls.value("terms_on_approval_page"):
         terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
-    line_photos, job_photos = _customer_photos(ro)
+    line_photos, job_photos, job_media, job_notes = _customer_photos(
+        ro, [x["job"] for x in sections if x["job"] and x["job"] != "Other work"])
     from app import shop_supplies
     # The automatic shop supplies line is 8% of the labor done: when the customer turns labor down, the
     # running total takes its supplies off too, the same way the job's line is lowered once they submit.
@@ -137,17 +171,18 @@ def _sign_page(request, ro, error=None, status=200):
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "rows": rows, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
+        "job_media": job_media, "job_notes": job_notes, "job_key": _job_key,
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
         "no_charge_ids": no_charge_ids, "sections": sections, "has_jobs": any(x["job"] for x in sections),
         # How many Approve or Decline choices the customer makes: one per job, one per loose item.
         "choice_count": sum(1 for x in sections if (x["key"] if x["job"] else
                                                      x["lines"][0].approval == "pending" and x["lines"][0].id not in no_charge_ids)),
-        "show_description": approval_jobs.display,
+        "show_description": _customer_text,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
         "display_name": _display_name, "is_optional": _optional,
-        "already_paid": _already_paid(ro),
+        "already_paid": _already_paid(ro), "as_sent_preview": preview,
     }, status_code=status, headers=PRIVATE_PAGE)
 
 
@@ -158,7 +193,12 @@ def sign_ro_page(request: Request, token: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found")
     if closed_for_approval(ro) and any(li.approval == "pending" for li in ro.line_items):
         return _sign_page(request, ro, CLOSED_NOTE)
-    return _sign_page(request, ro)
+    # Signed-in staff see the page as the customer will once the approval text goes out (nothing is saved).
+    from app import customer_links
+    from app.routes.repair_orders import require_user
+    staff = require_user(request, db) is not None
+    with customer_links.as_sent(db, ro, on=staff) as previewing:
+        return _sign_page(request, ro, preview=previewing)
 
 
 @router.post("/ro/{token}", response_class=HTMLResponse)

@@ -56,10 +56,11 @@
       <ul class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); list-style:none; padding:0;">
         {% for a in shared %}{% set note = st.photo_notes.get(a.id|string, {}) %}
         <li class="text-xs">
-          {% if a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/ro/{{ ro.id }}/attachments/{{ a.id }}" alt="" loading="lazy" style="width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px;">{% endif %}
+          {% if a.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}<video src="/ro/{{ ro.id }}/attachments/{{ a.id }}#t=0.1" preload="metadata" muted playsinline aria-label="Video {{ loop.index }}" style="width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px; background:#000;"></video>
+          {% elif a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/ro/{{ ro.id }}/attachments/{{ a.id }}" alt="" loading="lazy" style="width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px;">{% endif %}
           <input name="caption_{{ a.id }}" class="form-input mt-1" style="min-height:44px" maxlength="140" value="{{ note.get('caption', '') }}" placeholder="Caption" aria-label="Caption for photo {{ loop.index }}">
           <select name="area_{{ a.id }}" class="form-select mt-1" style="min-height:44px" aria-label="Where photo {{ loop.index }} shows">
-            <option value="">{{ 'Under its line' if a.line_item_id else 'Photos section' }}</option>
+            <option value="">{{ 'Under its line' if a.line_item_id else (('Under its job: ' ~ a.estimate_job) if a.estimate_job else 'Photos section') }}</option>
             {% for r in inspection %}<option value="{{ r.area }}" {% if note.get('area', '')|lower == r.area|lower %}selected{% endif %}>Shows under: {{ r.area }}</option>{% endfor %}
           </select>
         </li>
