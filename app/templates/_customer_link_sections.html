@@ -1,15 +1,26 @@
 {# The customer link (app/customer_links.py): bill, ways to pay, what we found, photos and next work.
    Every file goes through the customer's own token. Nothing here sends anything. #}
 {% set b = cl.bill %}{% set sh = cl.shows %}{% set ph = cl.photos %}
-{% macro money(v) %}{{ '-$%.2f'|format(-v) if v < 0 else '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
+{% macro money(v) %}{{ '-$' ~ '{:,.2f}'.format(-v) if v < 0 else '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
 {% macro thumbs(items) %}{% if items and sh.photos %}<div class="thumbs">{% for it in items %}
+  {% if it.file.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}
+  <figure class="vid">
+    {# playsinline keeps it on the page on an iPhone; #t=0.1 shows the first frame before they tap play. #}
+    <video controls playsinline preload="metadata" src="/status/{{ ro.public_token }}/files/{{ it.file.id }}#t=0.1"
+           aria-label="{{ it.caption or 'Video from your repair' }}">
+      <a href="/status/{{ ro.public_token }}/files/{{ it.file.id }}">Watch the video</a>
+    </video>
+    {% if it.caption %}<figcaption>{{ it.caption }}</figcaption>{% endif %}
+  </figure>
+  {% else %}
   <figure>
     <a href="/status/{{ ro.public_token }}/files/{{ it.file.id }}" target="_blank" rel="noopener">
       {% if it.file.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ it.file.id }}" alt="{{ it.caption or 'Photo from your repair' }}" loading="lazy">
       {% else %}<span class="pay-opt" style="display:block;">Photo (tap to open)</span>{% endif %}
     </a>
     {% if it.caption %}<figcaption>{{ it.caption }}</figcaption>{% endif %}
-  </figure>{% endfor %}</div>{% endif %}{% endmacro %}
+  </figure>
+  {% endif %}{% endfor %}</div>{% endif %}{% endmacro %}
 
 <section class="hero full" aria-label="Your visit">
   <h1>Hi {{ first_name or 'there' }}, here's your visit</h1>
@@ -17,7 +28,7 @@
   <div class="status-pill status-{{ ro.status }}" style="margin-top:8px;">{{ status_words }}</div>
   {% if sh.bill %}
     {% if b.balance > 0 %}
-    <div class="due-label">{{ 'Balance due' if b.finished else 'Estimate total' }}</div>
+    <div class="due-label">{{ 'Balance due' if b.finished else ('Left to pay after your deposit' if b.paid else 'Estimate total') }}</div>
     <div class="due" data-balance="{{ '%.2f'|format(b.balance) }}">{{ money(b.balance) }}</div>
     {% elif b.total > 0 %}
     <div class="due-label">Balance</div>
@@ -55,6 +66,12 @@
     <tr class="job-head" data-job="{{ sec.job }}"><td style="font-weight:700; padding-top:12px;">{{ sec.job }}
       {% if job_waiting %}<div style="font-size:12px; font-weight:400; color:#facc15;">Waiting on your okay for the whole job</div>{% endif %}</td>
       <td class="amt" style="font-weight:700; padding-top:12px;">{% if sec.job != 'Other work' %}{{ money(sec.total) }}{% endif %}</td></tr>
+    {% set jk = cl.job_key(sec.job) %}{% set why = cl.link.job_notes.get(jk) %}{% set job_files = ph.by_job.get(jk) if sh.photos else none %}
+    {% if why or job_files %}
+    <tr class="job-why" data-job-why="{{ sec.job }}"><td colspan="2">
+      {% if why %}<div class="why">{{ why }}</div>{% endif %}
+      {{ thumbs(job_files) }}</td></tr>
+    {% endif %}
     {% endif %}
     {% for li in sec.lines %}
     <tr data-line="{{ li.id }}"><td{% if sec.job %} style="padding-left:12px;"{% endif %}>{{ display_name(li) }}{% if li.quantity and li.quantity != 1 %} <span style="color:var(--imp-muted);">× {{ '%g'|format(li.quantity) }}</span>{% endif %}
@@ -137,10 +154,12 @@
 </div>
 {% endif %}
 
-{% if sh.photos and ph.rest %}
+{# Job photos and videos sit under their job in the bill; if the bill is hidden they show here instead. #}
+{% set loose = ph.rest if (sh.bill and b.lines) else ph.rest + (ph.by_job.values()|sum(start=[])) %}
+{% if sh.photos and loose %}
 <div class="card" id="photos">
-  <div class="label">{{ 'More photos from the shop' if ph.by_area else 'Photos from the shop' }}</div>
-  {{ thumbs(ph.rest) }}
+  <div class="label">{{ 'More photos from the shop' if (ph.by_area or ph.by_job) else 'Photos from the shop' }}</div>
+  {{ thumbs(loose) }}
 </div>
 {% endif %}
 

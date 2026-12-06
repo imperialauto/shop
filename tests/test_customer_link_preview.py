@@ -130,3 +130,68 @@ class Preview(_Setup):
         self.assertNotIn('data-job="Air ride delete"', page)  # not sent to her yet
         self.assertIn('data-job="Oil pan gasket"', page)
         self.assertNotIn("labor overlap", page)
+
+    # Second pass (Dec 5, Jae: "Fix these too"): four display items found on her link once it was live.
+    def _second_pass_data(self):
+        with self.Session() as db:
+            db.add(JobDeposit(repair_order_id=14, amount=890, method="zelle", recorded_by="owner"))  # $1,040 paid
+            db.add(LineItem(id=250, repair_order_id=14, approval="approved", item_type="sublet", quantity=1,
+                            unit_price=150, taxable=False,
+                            description="Sublet: 4-wheel alignment after front end work (budget; outside shop, price set when booked)"))
+            gasket, labor = db.get(LineItem, 136), db.get(LineItem, 137)
+            gasket.changed_from = json.dumps({"description": "[Oil pan gasket] GM Genuine oil pan gasket 12612350",
+                                              "total": 73.78, "approval": "pending"})
+            labor.changed_from = json.dumps({"description": "oil pan gasket: labor from shop stock wording",
+                                             "total": round(labor.total, 2), "approval": "pending"})
+            db.commit()
+
+    def test_status_page_labels_what_is_left_and_prints_commas(self):
+        self._second_pass_data()
+        for client in (self.owner, self.public):
+            page = client.get(f"/status/{TOKEN}").text
+            self.assertIn("Left to pay after your deposit", page)
+            self.assertNotIn("Estimate total", page)
+            self.assertIn("-$1,040.00", page)
+            self.assertNotRegex(page, r"\$\d{4}\.\d\d")  # never $1040.00
+            total, paid = amount(page, "data-total"), amount(page, "data-paid")
+            self.assertEqual(paid, 1040.0)
+            self.assertAlmostEqual(amount(page, "data-balance"), round(total - paid, 2), places=2)
+
+    def test_no_deposit_still_says_estimate_total(self):
+        with self.Session() as db:
+            for d in db.query(JobDeposit).filter_by(repair_order_id=14):
+                db.delete(d)
+            db.commit()
+        self.assertIn("Estimate total", self.public.get(f"/status/{TOKEN}").text)
+
+    def test_shop_aside_on_a_line_stays_off_every_customer_page(self):
+        self._second_pass_data()
+        pages = [self.owner.get(f"/status/{TOKEN}").text, self.public.get(f"/status/{TOKEN}").text,
+                 self.owner.get(f"/sign/ro/{TOKEN}").text]
+        for page in pages:
+            self.assertIn("4-wheel alignment after front end work", page)
+            self.assertNotIn("budget", page)
+            self.assertNotIn("price set when booked", page)
+        # The estimate PDF too: catch every paragraph it writes.
+        from unittest import mock
+        import reportlab.platypus as platypus
+        written, real = [], platypus.Paragraph
+        def spy(text, *a, **k):
+            written.append(str(text))
+            return real(text, *a, **k)
+        with mock.patch.object(platypus, "Paragraph", spy):
+            pdf = self.public.get(f"/status/{TOKEN}/bill.pdf")
+        self.assertEqual(pdf.status_code, 200)
+        pdf_text = " ".join(written)
+        self.assertIn("4-wheel alignment after front end work", pdf_text)
+        self.assertNotIn("budget", pdf_text)
+
+    def test_approval_page_was_shows_old_price_only_when_price_changed(self):
+        self._second_pass_data()
+        page = self.owner.get(f"/sign/ro/{TOKEN}").text
+        self.assertIn("<strong>Changed</strong>, was $73.78", page)  # the gasket's price moved
+        self.assertNotIn("12612350", page)  # but not the shop's old wording
+        self.assertNotIn("shop stock", page)
+        self.assertEqual(page.count("<strong>Changed</strong>"), 1)  # same-price labor isn't marked
+        self.assertIn('-$1,040.00', page)
+        self.assertNotRegex(page, r">-?\$\d{4}\.\d\d<")

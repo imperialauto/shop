@@ -65,6 +65,10 @@
     .thumbs figure { margin: 0; }
     .thumbs img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; display: block; }
     .thumbs figcaption { font-size: 12px; color: var(--imp-muted); margin-top: 3px; }
+    .thumbs figure.vid { grid-column: 1 / -1; }
+    .thumbs video { width: 100%; max-height: 70vh; border-radius: 8px; display: block; background: #000; }
+    .job-why td { padding-top: 2px; }
+    .job-why .why { font-size: 13.5px; line-height: 1.45; white-space: pre-line; color: var(--imp-ink, inherit); }
     .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--imp-line); }
     .finding:first-child { border-top: 0; }
     @media (min-width: 900px) {

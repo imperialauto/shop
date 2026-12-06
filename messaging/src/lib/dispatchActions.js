@@ -150,7 +150,9 @@ Confirm the customer selling price and make a new draft.`;
     }
   } catch (err) {
     console.error("Approved reply failed:", err.message);
-    notice = `#${reply.itemId} NOT sent: the current customer or owner context could not be verified.`;
+    notice = err && err.rateLimited
+      ? `#${reply.itemId} NOT sent: Quo was too busy to take it. Press Send again on the job.`
+      : `#${reply.itemId} NOT sent: the current customer or owner context could not be verified.`;
   }
   await shopClient.dispatchOutbound(messageId ? { key: reply.key, status, messageId } : { key: reply.key, status });
   await quo.sendMessage({ to: ownerPhone, content: notice }).catch((err) => console.error("Owner notice failed:", err.message));

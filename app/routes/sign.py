@@ -58,22 +58,43 @@ def _terms_text(ro) -> str:
 
 # ── Estimate / RO approval signing ─────────────────────────────────────────
 
-def _customer_photos(ro):
-    """Only files the office marked for the customer. A photo tied to an item on this page shows under
-    that item; the rest (whole job, or a line not on this page) show together in one gallery."""
+def _customer_photos(ro, job_names=()):
+    """Only files the office marked for the customer. A photo or video on a job shown on this page sits inside
+    that job, where they approve or decline it; one tied to an item on this page shows under that item; the rest
+    (whole job, or a line or job not on this page) show together in one gallery. Returns (by_line, gallery,
+    by_job, job_notes): by_job and job_notes are keyed by the job's name, tidied and in lower case."""
     from sqlalchemy.orm import object_session
+    from app import customer_links
     from app.routes import ro_evidence
     db = object_session(ro)
     if db is None:
-        return {}, []
+        return {}, [], {}, {}
+    try:
+        link = customer_links.settings(db, ro.id)
+    except Exception:  # before the database update the page still shows, without captions or notes
+        db.rollback()
+        link = {"photo_notes": {}, "job_notes": {}}
+    jobs = {customer_links.job_key(n) for n in job_names}
     shown = {li.id for li in ro.line_items if li.approval in ("approved", "pending")}
-    by_line, gallery = {}, []
+    by_line, gallery, by_job = {}, [], {}
     for f in ro_evidence.attachments_for(db, ro.id, customer_only=True):
-        if f.line_item_id in shown:
+        if ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
+            continue
+        key = customer_links.job_key(getattr(f, "estimate_job", None))
+        if key and key in jobs and not f.line_item_id:
+            caption = (link["photo_notes"].get(str(f.id)) or {}).get("caption") or ""
+            by_job.setdefault(key, []).append({"file": f, "caption": caption})
+        elif f.line_item_id in shown:
             by_line.setdefault(f.line_item_id, []).append(f)
-        elif not ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
+        else:
             gallery.append(f)
-    return by_line, gallery
+    notes = {k: v for k, v in link["job_notes"].items() if k in jobs}
+    return by_line, gallery, by_job, notes
+
+
+def _job_key(name):
+    from app import customer_links
+    return customer_links.job_key(name)
 
 
 def _customer_docs(ro):
@@ -168,7 +189,8 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
     fixed = [li for li in rows if li.approval != "pending"]
     terms = [p.strip() for p in _terms_text(ro).split("\n\n") if p.strip()] or None
-    line_photos, job_photos = _customer_photos(ro)
+    line_photos, job_photos, job_media, job_notes = _customer_photos(
+        ro, [x["job"] for x in sections if x["job"] and x["job"] != "Other work"])
     from app import shop_supplies
     # The automatic shop supplies line is 8% of the labor done: when the customer turns labor down, the
     # running total takes its supplies off too, the same way the job's line is lowered once they submit.
@@ -182,6 +204,7 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
     return templates.TemplateResponse("sign_ro.html", {
         "request": request, "ro": ro, "rows": rows, "business": _shop_details(ro), "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
+        "job_media": job_media, "job_notes": job_notes, "job_key": _job_key,
         "options": approval_options.groups(pending), "tax_rate": rate,
         "no_charge_ids": no_charge_ids, "sections": sections, "has_jobs": any(x["job"] for x in sections),
         # How many Approve or Decline choices the customer makes: one per job, one per loose item.
