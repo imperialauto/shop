@@ -391,6 +391,38 @@ class LivePushRouteTests(unittest.TestCase):
         self.assertEqual(got[4]["url"], f"/ro/{self.job}")
         self.assertEqual(got[0]["tag"], got[5]["tag"])  # same item: the newer alert replaces the older one
 
+    def test_staff_question_alerts_owner_and_the_answer_alerts_only_the_asker(self):
+        owner, desk = self.login("owner"), self.login("desk")
+        with self.Session() as db:
+            db.get(User, 1).full_name, db.get(User, 2).full_name = "Jae Sample", "Julie Sample"
+            db.commit()
+        with mock.patch.dict(os.environ, dict(vapid_env(), IMPERIAL_TASKS_ENABLED="true")):
+            _, owner_device, owner_auth = self.subscribe(owner)
+            _, desk_device, desk_auth = self.subscribe(desk, "https://fcm.googleapis.com/fcm/send/desk-device")
+            asked = desk.post("/questions/ask", data={"question": "Can I tell her Monday at 9? Call 602-555-0100",
+                                                      "about": f"Job #{self.job} · Pat Sample",
+                                                      "customer_waiting": "1", "back": f"/ro/{self.job}"})
+            self.assertEqual(asked.status_code, 303)
+            self.assertEqual(len(self.sent), 1)
+            self.assertEqual(str(self.sent[0].url), "https://fcm.googleapis.com/fcm/send/made-up-1")
+            self.assertEqual(self.sent[0].headers["Urgency"], "high")
+            alert = json.loads(decrypt(self.sent[0].content, owner_device, owner_auth))
+            self.assertEqual(alert["title"], f"Julie asked: Job #{self.job} · Pat Sample, customer waiting")
+            self.assertIn("Monday at 9", alert["body"])
+            self.assertNotIn("555", alert["body"])
+            qid = int(asked.headers["location"].split("sent_q=")[1].split("#")[0])
+            self.assertEqual(alert["url"], f"/questions#question-{qid}")
+
+            self.assertEqual(owner.post(f"/questions/{qid}", data={"answer": "Yes, Monday 9 works"}).status_code, 303)
+            self.assertEqual(len(self.sent), 2)
+            self.assertEqual(str(self.sent[1].url), "https://fcm.googleapis.com/fcm/send/desk-device")
+            back = json.loads(decrypt(self.sent[1].content, desk_device, desk_auth))
+            self.assertEqual(back["title"], "Jae answered: Yes, Monday 9 works")
+            self.assertEqual(back["url"], f"/questions#mine-{qid}")
+
+            self.assertEqual(desk.post(f"/questions/{qid}/clear").status_code, 303)  # reading it sends nothing
+            self.assertEqual(len(self.sent), 2)
+
     def test_many_queue_items_at_once_make_one_alert(self):
         owner = self.login("owner")
         with mock.patch.dict(os.environ, vapid_env()):
