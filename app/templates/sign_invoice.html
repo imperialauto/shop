@@ -85,7 +85,7 @@
   <div class="card">
     <div class="section-title">Vehicle</div>
     <div class="vehicle-line">{{ ro.vehicle.label if ro.vehicle else "Your vehicle" }}</div>
-    {% if ro.vehicle and ro.vehicle.engine %}<div class="vehicle-sub">{{ ro.vehicle.engine }}</div>{% endif %}
+    {% if ro.vehicle and ro.vehicle.engine_label %}<div class="vehicle-sub">{{ ro.vehicle.engine_label }}</div>{% endif %}
     {% if ro.customer %}
     <div class="vehicle-sub" style="margin-top:6px;">{{ ro.customer.first_name }} {{ ro.customer.last_name }}</div>
     {% endif %}

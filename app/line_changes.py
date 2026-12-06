@@ -242,16 +242,15 @@ def revision_key(ro: RepairOrder) -> str:
 
 def message(ro: RepairOrder, offer_snap: bool = False) -> str:
     from app import approval_links, snap_offer
-    from app import money_rules
+    from app import customer_links
     s = summary(ro)
-    # The same count the customer sees on the page: every line still waiting on them, $0 lines left out.
-    count = sum(1 for li in ro.line_items if li.item_type != "discount" and li.approval in (None, "pending")
-                and not money_rules.no_charge(li))
+    # The same count the customer sees on the page: one per job, one per loose item, $0 lines left out.
+    words, count = customer_links.to_answer_words(ro)
     v = ro.vehicle
     car = " ".join(str(x) for x in (v.year, v.make, v.model) if x) if v else "vehicle"
     kept = (" Items you already approved stay approved." if s["kept"] else "")
     text = (f"Hi {approval_links.greeting_for(ro)}, we updated the estimate for your {car}. "
-            f"{count} item{'s' if count != 1 else ''} need{'s' if count == 1 else ''} your OK.{kept} "
+            f"{words} need{'s' if count == 1 else ''} your OK.{kept} "
             f"Review and approve here: {approval_links.base_url()}/status/{ro.public_token} "
             "Reply here with any questions. - Imperial Auto Care")
     return snap_offer.add(text, offer_snap)

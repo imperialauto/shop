@@ -108,7 +108,13 @@ def job_json(ro: RepairOrder) -> dict:
     return {"id": ro.id, "po_number": ro.po_number, "customer_id": ro.customer_id, "vehicle_id": ro.vehicle_id,
             "status": ro.status, "concern": ro.concern, "tech_notes": ro.tech_notes, "mileage_in": ro.mileage_in,
             "invoiced": bool(ro.invoices), "lines": [line_json(li) for li in ro.line_items],
-            "totals": estimate_pdf.totals(ro)}
+            "totals": estimate_pdf.totals(ro), "deposits_paid": _deposits_paid(ro)}
+
+
+def _deposits_paid(ro: RepairOrder) -> float:
+    """Deposits the customer already paid on the job (the same amount the approval page shows as paid)."""
+    from app import job_deposits
+    return job_deposits.total(ro)
 
 
 # ---------------------------------------------------------------- inputs
