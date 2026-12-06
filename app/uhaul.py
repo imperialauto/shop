@@ -13,7 +13,7 @@ step around the vendor portal and leaves the two steps that act at U-Haul to the
 2. Alert. A new request shows on Home and the U-Haul page. A roadside offer has an Open offer button to
    U-Haul's own page; accepting or passing there is the owner's tap. After 15 minutes with no answer
    it shows as missed (U-Haul gives it to someone else). Nothing here accepts, bids or declines at U-Haul.
-3. Job. "I took it" opens a fleet job for U-Haul with the job's PO (IAC-PO-...), and the request then
+3. Job. "We got it" (after a bid, once U-Haul awards it) opens a fleet job for U-Haul with the job's PO (IAC-PO-...), and the request then
    moves En route, On site, Done, Back at shop, each stamped with the time, for port-to-port billing.
 4. Bill-out sheet. Built from the job's lines, parts receipts and those times, in U-Haul's layout:
    line 1 travel (labor code 91, hours OR miles, never both), then on-site labor, then parts, plus
@@ -46,15 +46,18 @@ from app.database import Base
 OFFICE = ("owner", "admin", "office")
 STAFF = OFFICE + ("tech",)
 MISSED_AFTER = timedelta(minutes=15)  # an unanswered roadside offer has gone to another vendor by then
+BID_EXPIRES_AFTER = timedelta(hours=3)  # a bid U-Haul never answered has gone to another vendor by then
+ETA_MAX_MINUTES = 600
 RESEND_WINDOW = timedelta(hours=6)    # the same customer's offer again within this is a re-send
 MAX_BODY = 60_000
 
-STAGES = ("new", "accepted", "en_route", "on_site", "done", "back", "ready", "submitted", "paid")
-CLOSED = ("declined", "missed", "paid", "cancelled")
+STAGES = ("new", "bid", "accepted", "en_route", "on_site", "done", "back", "ready", "submitted", "paid")
+CLOSED = ("declined", "missed", "lost", "expired", "paid", "cancelled")
 STAGE_LABEL = {
-    "new": "New", "accepted": "Taken", "en_route": "En route", "on_site": "On site", "done": "Work done",
+    "new": "New", "bid": "Bid sent", "accepted": "Taken", "en_route": "En route", "on_site": "On site", "done": "Work done",
     "back": "Back at shop", "ready": "Ready to submit", "submitted": "Submitted", "paid": "Paid",
-    "declined": "Passed", "missed": "Missed", "cancelled": "Cancelled",
+    "declined": "Passed", "missed": "Missed", "lost": "Didn't get it", "expired": "Bid expired",
+    "cancelled": "Cancelled",
 }
 # The tap that moves a job on, from each stage. Done and Back at shop stamp the times U-Haul bills on.
 NEXT_STEP = {"accepted": ("en_route", "Leaving now"), "en_route": ("on_site", "On site"),
@@ -105,6 +108,11 @@ class UhaulRequest(Base):
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id", ondelete="SET NULL"), index=True)
     decided_at = Column(DateTime(timezone=True))
     decided_by = Column(String(64))
+    # The bid: U-Haul's portal asks for an ETA before it awards a roadside call. Kept here only; the bid itself
+    # is placed by the owner on U-Haul's page.
+    bid_at = Column(DateTime(timezone=True))
+    bid_eta_minutes = Column(Integer)
+    bid_by = Column(String(64))
     en_route_at = Column(DateTime(timezone=True))
     on_site_at = Column(DateTime(timezone=True))
     done_at = Column(DateTime(timezone=True))
@@ -411,12 +419,22 @@ def _parse_when(value) -> datetime | None:
 # ---------------------------------------------------------------- where each one stands
 
 def shown_status(req: UhaulRequest, now: datetime | None = None) -> str:
-    """A roadside offer nobody answered for 15 minutes reads as missed. Saved status stays new."""
+    """Saved status, except: a roadside offer nobody bid on for 15 minutes reads as missed, and a bid U-Haul
+    never answered for 3 hours reads as expired. Neither changes the saved status, so a late award still works."""
     now = now or datetime.now(timezone.utc)
     if (req.status == "new" and req.kind == "roadside"
             and now - (_aware(req.received_at) or now) > MISSED_AFTER):
         return "missed"
+    if req.status == "bid" and now - (_aware(req.bid_at) or now) > BID_EXPIRES_AFTER:
+        return "expired"
     return req.status
+
+
+def eta_at(req: UhaulRequest) -> datetime | None:
+    """When the bid said the tech would be there."""
+    if req.bid_at is None or not req.bid_eta_minutes:
+        return None
+    return _aware(req.bid_at) + timedelta(minutes=req.bid_eta_minutes)
 
 
 def is_open(req: UhaulRequest, now: datetime | None = None) -> bool:
@@ -427,11 +445,13 @@ def board(db: Session, now: datetime | None = None) -> dict:
     """What the U-Haul page and Home show: new requests, jobs under way, bill-outs to finish, money due."""
     now = now or datetime.now(timezone.utc)
     rows = db.query(UhaulRequest).order_by(UhaulRequest.id.desc()).limit(300).all()
-    groups = {"new": [], "working": [], "billing": [], "submitted": [], "closed": []}
+    groups = {"new": [], "bids": [], "working": [], "billing": [], "submitted": [], "closed": []}
     for r in rows:
         s = shown_status(r, now)
         if s == "new":
             groups["new"].append(r)
+        elif s == "bid":
+            groups["bids"].append(r)
         elif s in ("accepted", "en_route", "on_site"):
             groups["working"].append(r)
         elif s in ("done", "back", "ready"):
@@ -441,7 +461,8 @@ def board(db: Session, now: datetime | None = None) -> dict:
         else:
             groups["closed"].append(r)
     groups["closed"] = groups["closed"][:40]
-    groups["needs_review"] = [r for r in rows if r.review_reason and shown_status(r, now) not in ("paid", "declined", "cancelled")]
+    groups["needs_review"] = [r for r in rows if r.review_reason
+                              and shown_status(r, now) not in ("paid", "declined", "lost", "expired", "cancelled")]
     groups["owed"] = round(sum(owed(r) for r in groups["submitted"]), 2)
     groups["missed_month"] = sum(1 for r in rows if shown_status(r, now) == "missed"
                                  and now - (_aware(r.received_at) or now) <= timedelta(days=30))
@@ -457,9 +478,10 @@ def home_summary(db: Session, now: datetime | None = None) -> dict | None:
     except SQLAlchemyError:
         db.rollback()
         return None
-    if not (b["new"] or b["working"] or b["billing"] or b["needs_review"]):
+    if not (b["new"] or b["bids"] or b["working"] or b["billing"] or b["needs_review"]):
         return None
-    return {"new": b["new"][:3], "new_count": len(b["new"]), "working": b["working"][:3],
+    return {"new": b["new"][:3], "new_count": len(b["new"]), "bids": b["bids"][:3], "bid_count": len(b["bids"]),
+            "working": b["working"][:3],
             "billing_count": len(b["billing"]), "review_count": len(b["needs_review"])}
 
 
@@ -516,10 +538,11 @@ def _concern(req: UhaulRequest) -> str:
 
 
 def take(db: Session, req: UhaulRequest, who: str, now: datetime | None = None):
-    """The owner took it (on U-Haul's page for a roadside offer). Opens the fleet job. Acts nowhere else."""
+    """U-Haul gave it to us (awarded the bid, or sent the PO). Opens the fleet job, the only step that makes
+    a job or a bill. Acts nowhere else."""
     from app.models import RepairOrder
     import secrets
-    if req.status not in ("new",):
+    if req.status not in ("new", "bid"):
         raise ValueError("This one has already been answered.")
     now = now or datetime.now(timezone.utc)
     customer = _uhaul_customer(db)
@@ -543,11 +566,56 @@ def take(db: Session, req: UhaulRequest, who: str, now: datetime | None = None):
     return ro
 
 
+def bid(db: Session, req: UhaulRequest, who: str, eta_minutes, now: datetime | None = None) -> None:
+    """The owner bid on U-Haul's page with this ETA. Records it; makes no job and no bill. A second tap
+    while the bid is open fixes the ETA."""
+    if req.status not in ("new", "bid"):
+        raise ValueError("This one has already been answered.")
+    try:
+        minutes = int(str(eta_minutes).strip())
+    except (TypeError, ValueError):
+        raise ValueError("Type the ETA you gave U-Haul, in minutes.")
+    if not 1 <= minutes <= ETA_MAX_MINUTES:
+        raise ValueError(f"The ETA has to be between 1 and {ETA_MAX_MINUTES} minutes.")
+    now = now or datetime.now(timezone.utc)
+    if req.status == "new":
+        req.bid_at = now
+    req.status, req.bid_eta_minutes, req.bid_by = "bid", minutes, who[:64]
+    db.flush()
+
+
+def lost(db: Session, req: UhaulRequest, who: str, now: datetime | None = None) -> None:
+    """U-Haul gave it to another vendor. Closed for good: never a job, never a bill."""
+    if req.status not in ("new", "bid"):
+        raise ValueError("This one has already been answered.")
+    req.status = "lost"
+    req.decided_at, req.decided_by = now or datetime.now(timezone.utc), who[:64]
+    db.flush()
+
+
 def pass_on(db: Session, req: UhaulRequest, who: str, now: datetime | None = None) -> None:
     if req.status != "new":
         raise ValueError("This one has already been answered.")
     req.status = "declined"
     req.decided_at, req.decided_by = now or datetime.now(timezone.utc), who[:64]
+
+
+def close_alert(db: Session, req: UhaulRequest, reason: str) -> int:
+    """Clears the phone alert for the email this request came from once it's been answered. Marks it closed;
+    deletes nothing. Returns how many it closed."""
+    from app import mail_model
+    if not req.thread_id or not mail_model.enabled():
+        return 0
+    try:
+        from app import mail_sync
+        from app.mail_model import MailThread
+        with db.begin_nested():
+            closed = 0
+            for thread in db.query(MailThread).filter(MailThread.gmail_thread_id == req.thread_id).all():
+                closed += mail_sync.close_alert(db, thread, "uhaul", reason)
+            return closed
+    except SQLAlchemyError:
+        return 0
 
 
 # The job's own status while the U-Haul steps run. Only moves a job that hasn't started; never

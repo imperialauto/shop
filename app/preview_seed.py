@@ -169,7 +169,7 @@ def seed_uhaul_mail() -> int:
             return 0
         fill_uhaul_mailbox(db)
         db.commit()
-    return 4
+    return 5
 
 
 def fill_uhaul_mailbox(db) -> None:
@@ -192,6 +192,11 @@ def fill_uhaul_mailbox(db) -> None:
     ]
     for mid, sender, subject, text, when in older:
         mail_sync.store_message(db, acct, _raw_mail(mid, sender, subject, text, when), alert=False)
+    # An old U-Haul alert left open, like the ones from before bids were tracked: the U-Haul page closes it.
+    mail_sync.store_message(db, acct, _raw_mail(
+        "pv-stale", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Riley Placeholder needs roadside assistance!",
+        "Can you help? Made-up preview offer from yesterday, no link.", now - timedelta(hours=20),
+        labels=("INBOX", "UNREAD")), alert=True)
     mail_sync.store_message(db, acct, _raw_mail(
         "pv-live", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Jordan Sample needs roadside assistance!",
         "Can you help? Made-up preview offer that just came in, no link.", now - timedelta(minutes=2),

@@ -1,7 +1,7 @@
 """The U-Haul page: requests from U-Haul's emails, the jobs they become, the bill-out sheet and payments.
 
 Nothing on these pages acts at U-Haul. Accepting a roadside offer happens on U-Haul's own page (the Open
-offer button); "I took it" here records that and opens the job. Submitting the bill-out happens in the
+offer button). Bidding with an ETA also happens there; "I bid" here saves that ETA, and "We got it" opens the job once U-Haul awards it. Submitting the bill-out happens in the
 vendor portal; "I submitted it" here records that. Nothing texts, calls or emails anyone.
 """
 import json
@@ -25,6 +25,8 @@ templates = Jinja2Templates(directory="app/templates")
 
 NOTES = {
     "taken": "Job opened. Tap Leaving now when you head out.", "passed": "Marked as passed.",
+    "bid": "Bid saved. Tap We got it once U-Haul awards it, or Didn't get it if it goes to someone else.",
+    "lost": "Closed as lost. No job or bill was made.",
     "step": "Time saved.", "undone": "Last step undone.", "saved": "Bill-out details saved.",
     "ready": "Ready to submit. Type it into the portal's Vendor RPO form, then tap I submitted it.",
     "submitted": "Recorded as submitted.", "paid": "Payment recorded.", "added": "Request added.",
@@ -102,6 +104,8 @@ def list_page(request: Request, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     mail_on = _mail_on(db)
     mail_auto = mail_on and os.getenv("MAIL_SYNC_ENABLED", "").strip().lower() == "true"
+    if mail_on:
+        _clear_old_alerts(db)
     return templates.TemplateResponse("uhaul/list.html", {
         "request": request, "user": user, "ready": True, "b": uhaul.board(db, now), "now": now,
         "shown": lambda r: uhaul.shown_status(r, now), "label": uhaul.STAGE_LABEL, "kinds": uhaul.KIND_LABEL,
@@ -123,6 +127,18 @@ def _mail_on(db: Session) -> bool:
     except SQLAlchemyError:
         db.rollback()
         return False
+
+
+def _clear_old_alerts(db: Session) -> None:
+    """Old U-Haul email alerts close here too, not only on the mail check, so they're gone when the page opens."""
+    try:
+        from app import mail_sync
+        with db.begin_nested():
+            closed = mail_sync.close_stale_uhaul_alerts(db)
+        if closed:
+            db.commit()
+    except SQLAlchemyError:
+        db.rollback()
 
 
 def _imported(request: Request) -> str:
@@ -171,6 +187,7 @@ def detail_page(request, db, user, req, error="", status=200):
         "request": request, "user": user, "r": req, "shown": uhaul.shown_status(req, now), "label": uhaul.STAGE_LABEL,
         "kinds": uhaul.KIND_LABEL, "next_step": uhaul.NEXT_STEP.get(req.status), "sheet": sheet, "times": times,
         "local": lambda d: uhaul._local(d, "%a %b %d, %I:%M %p") if d else "", "age": age,
+        "clock": lambda d: uhaul._local(d, "%I:%M %p").lstrip("0") if d else "", "eta_at": uhaul.eta_at(req),
         "office": user.role in uhaul.OFFICE, "note": uhaul_note(request), "error": error,
         "email": uhaul.email_for(db, req) if user.role == "owner" else None,
         "paid": uhaul.paid_total(req), "short": uhaul.short_paid(req), "owed": uhaul.owed(req),
@@ -197,10 +214,13 @@ def take(req_id: int, request: Request, db: Session = Depends(get_db)):
     req = _get(db, req_id)
     try:
         uhaul.take(db, req, user.username)
+        uhaul.close_alert(db, req, "U-Haul awarded it")
         db.commit()
     except ValueError as exc:
         db.rollback()
         return _error(request, db, user, req, str(exc), 409)
+    if request.query_params.get("back") == "list":
+        return RedirectResponse(f"/uhaul?note=taken#req-{req_id}", status_code=303)
     return _back(req_id, "taken")
 
 
@@ -212,12 +232,50 @@ def pass_on(req_id: int, request: Request, db: Session = Depends(get_db)):
     req = _get(db, req_id)
     try:
         uhaul.pass_on(db, req, user.username)
+        uhaul.close_alert(db, req, "passed on it")
         db.commit()
     except ValueError as exc:
         db.rollback()
         return _error(request, db, user, req, str(exc), 409)
     back = request.query_params.get("back")
     return RedirectResponse("/uhaul?note=passed", status_code=303) if back == "list" else _back(req_id, "passed")
+
+
+@router.post("/{req_id}/bid")
+async def bid(req_id: int, request: Request, db: Session = Depends(get_db)):
+    """The owner bid on U-Haul's page. Saves the ETA they gave; makes no job and no bill."""
+    user = _user(request, db)
+    if user is None:
+        return RedirectResponse("/login", status_code=302)
+    req = _get(db, req_id)
+    form = await request.form()
+    try:
+        uhaul.bid(db, req, user.username, form.get("eta_minutes"))
+        uhaul.close_alert(db, req, "bid sent")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        return _error(request, db, user, req, str(exc), 409 if req.status not in ("new", "bid") else 422)
+    return _back(req_id, "bid")
+
+
+@router.post("/{req_id}/lost")
+def lost(req_id: int, request: Request, db: Session = Depends(get_db)):
+    """U-Haul gave it to another vendor. Closed: never a job, never a bill."""
+    user = _user(request, db)
+    if user is None:
+        return RedirectResponse("/login", status_code=302)
+    req = _get(db, req_id)
+    try:
+        uhaul.lost(db, req, user.username)
+        uhaul.close_alert(db, req, "went to another vendor")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        return _error(request, db, user, req, str(exc), 409)
+    if request.query_params.get("back") == "list":
+        return RedirectResponse("/uhaul?note=lost", status_code=303)
+    return _back(req_id, "lost")
 
 
 @router.post("/{req_id}/step")

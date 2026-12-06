@@ -44,7 +44,8 @@
       {% if office %}
       <div class="uh-acts">
         {% if r.offer_url %}<a class="btn-primary" href="{{ r.offer_url }}" target="_blank" rel="noopener noreferrer">Open offer ↗</a>{% endif %}
-        <form method="post" action="/uhaul/{{ r.id }}/take"><button class="{{ 'btn-secondary' if r.offer_url else 'btn-primary' }}" type="submit">{{ 'I took it' if r.kind == 'roadside' else 'Open job' }}</button></form>
+        {% if r.kind == 'roadside' %}<a class="btn-secondary" href="/uhaul/{{ r.id }}#decide" data-act="bid">I bid</a>
+        {% else %}<form method="post" action="/uhaul/{{ r.id }}/take"><button class="{{ 'btn-secondary' if r.offer_url else 'btn-primary' }}" type="submit">Open job</button></form>{% endif %}
         <form method="post" action="/uhaul/{{ r.id }}/pass?back=list"><button class="btn-secondary" type="submit">Pass</button></form>
       </div>
       {% endif %}
@@ -52,8 +53,29 @@
     {% else %}
     <p class="text-sm text-stone-500" style="margin:6px 0 0;">Nothing new.</p>
     {% endfor %}
-    {% if b.new and office %}<p class="text-xs text-stone-500" style="margin:8px 0 0;">Accept or pass on U-Haul's page first. A roadside offer reads as missed after 15 minutes.</p>{% endif %}
+    {% if b.new and office %}<p class="text-xs text-stone-500" style="margin:8px 0 0;">Bid with your ETA on U-Haul's page, then tap I bid here. An offer with no bid reads as missed after 15 minutes. Nothing becomes a job until U-Haul gives it to you.</p>{% endif %}
   </section>
+
+  {% if b.bids %}
+  <section class="card uh-new" id="bids" aria-label="Waiting on U-Haul">
+    <h2><span>Waiting on U-Haul · {{ b.bids|length }}</span></h2>
+    {% for r in b.bids %}
+    <div class="uh-row" id="req-{{ r.id }}">
+      <div class="uh-what">
+        <a class="t" href="/uhaul/{{ r.id }}">{{ r.customer_name or 'U-Haul customer' }}</a>
+        <div class="uh-sub">Bid {{ age(r.bid_at, now) }} · {{ r.bid_eta_minutes }} min ETA{% if r.equipment_number %} · {{ r.equipment_number }}{% endif %}</div>
+      </div>
+      {% if office %}
+      <div class="uh-acts">
+        <form method="post" action="/uhaul/{{ r.id }}/take?back=list"><button class="btn-primary" type="submit" data-act="take">We got it</button></form>
+        <form method="post" action="/uhaul/{{ r.id }}/lost?back=list"><button class="btn-secondary" type="submit" data-act="lost">Didn't get it</button></form>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% if office %}<p class="text-xs text-stone-500" style="margin:8px 0 0;">Tap We got it only once U-Haul awards it; that opens the job. A bid with no word in 3 hours moves to Closed.</p>{% endif %}
+  </section>
+  {% endif %}
 
   {% if b.needs_review %}
   <section class="card" style="border-color:rgba(248,113,113,.6);" aria-label="U-Haul wants these billed">
@@ -137,7 +159,7 @@
 
   {% if b.closed %}
   <section class="card" aria-label="Closed">
-    <details><summary class="text-sm text-stone-400 cursor-pointer" style="min-height:44px; display:flex; align-items:center;">Closed, passed and missed · {{ b.closed|length }}</summary>
+    <details><summary class="text-sm text-stone-400 cursor-pointer" style="min-height:44px; display:flex; align-items:center;">Closed, passed, missed and lost · {{ b.closed|length }}</summary>
     {% for r in b.closed %}
     <div class="uh-row"><div class="uh-what"><a href="/uhaul/{{ r.id }}" class="text-sm">{{ label[shown(r)] }} · {% if r.kind == 'roadside' %}{{ r.customer_name or 'Roadside' }}{% else %}{{ r.rpo_number }}{% endif %}</a><div class="uh-sub">{{ age(r.received_at, now) }}</div></div></div>
     {% endfor %}

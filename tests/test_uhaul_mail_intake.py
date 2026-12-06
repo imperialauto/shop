@@ -201,13 +201,13 @@ class PreviewMailSeedTests(_Intake):
             with patch.object(preview_seed, "preview_mode", return_value=False):
                 self.assertEqual(preview_seed.seed_uhaul_mail(), 0)
             with patch.object(preview_seed, "preview_mode", return_value=True):
-                self.assertEqual(preview_seed.seed_uhaul_mail(), 4)
+                self.assertEqual(preview_seed.seed_uhaul_mail(), 5)
                 self.assertEqual(preview_seed.seed_uhaul_mail(), 0)
-        self.assertEqual([r.customer_name for r in self.requests()], ["Jordan Sample"])
+        self.assertEqual(sorted(r.customer_name for r in self.requests()), ["Jordan Sample", "Riley Placeholder"])
         owner = self.sign_in("owner")
         r = owner.post("/uhaul/import-mail")
-        self.assertIn("Checked 4 U-Haul emails from the last 30 days: 2 new requests added, 1 already here.",
+        self.assertIn("Checked 5 U-Haul emails from the last 30 days: 2 new requests added, 2 already here.",
                       owner.get(r.headers["location"]).text)
         self.assertEqual(sorted(x.rpo_number or x.customer_name for x in self.requests()),
-                         ["478-00555CC", "Casey Example", "Jordan Sample"])
+                         ["478-00555CC", "Casey Example", "Jordan Sample", "Riley Placeholder"])
         self.assertEqual(self.fake.sent, [])

@@ -2,7 +2,7 @@
 {% if uhaul_home %}{% set u = uhaul_home %}
 <section class="card mb-4" id="uhaul-home" style="border-color:rgba(234,210,114,.6);" aria-label="U-Haul">
   <div style="display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin-bottom:4px;">
-    <p class="text-xs uppercase tracking-wide" style="margin:0; color:var(--imp-gold);">U-Haul{% if u.new_count %} · {{ u.new_count }} new{% endif %}{% if u.review_count %} · {{ u.review_count }} to bill out now{% endif %}</p>
+    <p class="text-xs uppercase tracking-wide" style="margin:0; color:var(--imp-gold);">U-Haul{% if u.new_count %} · {{ u.new_count }} new{% endif %}{% if u.bid_count %} · {{ u.bid_count }} waiting on U-Haul{% endif %}{% if u.review_count %} · {{ u.review_count }} to bill out now{% endif %}</p>
     <a href="/uhaul" class="text-xs text-stone-400">See all →</a>
   </div>
   {% for r in u.new %}
@@ -10,8 +10,14 @@
     <a href="/uhaul/{{ r.id }}" style="flex:1 1 200px; min-width:0; color:var(--imp-gold); font-weight:600;">{{ 'Roadside' if r.kind == 'roadside' else 'Repair PO' }}: {% if r.kind == 'roadside' %}{{ r.customer_name or 'U-Haul customer' }}{% else %}{{ r.rpo_number }}{% endif %}</a>
     {% if user.role != 'tech' %}
     {% if r.offer_url %}<a class="btn-primary" href="{{ r.offer_url }}" target="_blank" rel="noopener noreferrer" style="min-height:44px; display:inline-flex; align-items:center;">Open offer ↗</a>{% endif %}
-    <a class="btn-secondary" href="/uhaul/{{ r.id }}#decide" style="min-height:44px; display:inline-flex; align-items:center;">Answer</a>
+    <a class="btn-secondary" href="/uhaul/{{ r.id }}#decide" style="min-height:44px; display:inline-flex; align-items:center;">{{ 'Bid' if r.kind == 'roadside' else 'Answer' }}</a>
     {% endif %}
+  </div>
+  {% endfor %}
+  {% for r in u.bids %}
+  <div style="display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; padding:8px 0; border-top:1px solid rgba(255,255,255,.08);" data-bid="{{ r.id }}">
+    <a href="/uhaul/{{ r.id }}#decide" style="flex:1 1 200px; min-width:0;">{{ r.customer_name or 'U-Haul customer' }} · bid with {{ r.bid_eta_minutes }} min ETA, waiting on U-Haul</a>
+    {% if user.role != 'tech' %}<a class="btn-secondary" href="/uhaul/{{ r.id }}#decide" style="min-height:44px; display:inline-flex; align-items:center;">Update</a>{% endif %}
   </div>
   {% endfor %}
   {% for r in u.working %}{% set nx = {'accepted': ('en_route', 'Leaving now'), 'en_route': ('on_site', 'On site'), 'on_site': ('done', 'Work done')}.get(r.status) %}

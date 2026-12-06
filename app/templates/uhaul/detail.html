@@ -41,13 +41,52 @@
 {# ------------------------------------------------ what to do now #}
 {% if office and r.status == 'new' %}
 <section class="card" style="border-color:rgba(234,210,114,.6);" id="decide">
-  <h2>{% if shown == 'missed' %}No answer for 15 minutes. It has likely gone to another vendor.{% else %}Answer U-Haul{% endif %}</h2>
-  {% if r.kind == 'roadside' %}<p class="text-sm text-stone-400" style="margin:0 0 10px;">Accept or pass on U-Haul's page, then tap what you did here. Taking it opens the job.</p>{% endif %}
+  {% if r.kind == 'roadside' %}
+  <h2>{% if shown == 'missed' %}No bid for 15 minutes. It has likely gone to another vendor.{% else %}Bid on U-Haul's page{% endif %}</h2>
+  <p class="text-sm text-stone-400" style="margin:0 0 10px;">Send your bid and ETA on U-Haul's page, then save the same ETA here. No job is made until U-Haul gives it to you.</p>
   <div class="uh-acts">
     {% if r.offer_url %}<a class="btn-primary" href="{{ r.offer_url }}" target="_blank" rel="noopener noreferrer">Open offer on U-Haul ↗</a>{% endif %}
-    <form method="post" action="/uhaul/{{ r.id }}/take"><button class="{{ 'btn-secondary' if r.offer_url else 'btn-primary' }}" type="submit">{{ 'I took it' if r.kind == 'roadside' else 'Open the job' }}</button></form>
+  </div>
+  <form method="post" action="/uhaul/{{ r.id }}/bid" class="uh-acts" style="margin-top:10px; align-items:flex-end;">
+    <div style="flex:1 1 160px;"><label class="form-label" for="eta">ETA you gave (minutes)</label>
+      <input id="eta" name="eta_minutes" type="number" inputmode="numeric" min="1" max="600" step="1" required class="form-input" style="min-height:48px; width:100%;" placeholder="45"></div>
+    <button class="btn-primary" type="submit" data-act="bid">I bid</button>
+  </form>
+  <div class="uh-acts" style="margin-top:10px;">
+    <form method="post" action="/uhaul/{{ r.id }}/take"><button class="btn-secondary" type="submit" data-act="take">We got it</button></form>
+    <form method="post" action="/uhaul/{{ r.id }}/pass"><button class="btn-secondary" type="submit" data-act="pass">I passed</button></form>
+  </div>
+  {% else %}
+  <h2>Answer U-Haul</h2>
+  <div class="uh-acts">
+    {% if r.offer_url %}<a class="btn-primary" href="{{ r.offer_url }}" target="_blank" rel="noopener noreferrer">Open offer on U-Haul ↗</a>{% endif %}
+    <form method="post" action="/uhaul/{{ r.id }}/take"><button class="{{ 'btn-secondary' if r.offer_url else 'btn-primary' }}" type="submit">Open the job</button></form>
     <form method="post" action="/uhaul/{{ r.id }}/pass"><button class="btn-secondary" type="submit">I passed</button></form>
   </div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if office and r.status == 'bid' %}
+<section class="card" style="border-color:rgba(234,210,114,.6);" id="decide">
+  {% if shown == 'expired' %}
+  <h2>No word from U-Haul in 3 hours. It most likely went to another vendor.</h2>
+  {% else %}
+  <h2>Bid sent {{ clock(r.bid_at) }} with a {{ r.bid_eta_minutes }} min ETA. Waiting on U-Haul.</h2>
+  {% endif %}
+  <p class="text-sm text-stone-400" style="margin:0 0 10px;">Tap We got it once U-Haul awards it on their page; that opens the job. If it goes to someone else, tap Didn't get it and nothing is billed.{% if eta_at %} If you get it, you'd be due there by {{ clock(eta_at) }}.{% endif %}</p>
+  <div class="uh-acts">
+    {% if r.offer_url %}<a class="btn-secondary" href="{{ r.offer_url }}" target="_blank" rel="noopener noreferrer">Check U-Haul ↗</a>{% endif %}
+    <form method="post" action="/uhaul/{{ r.id }}/take"><button class="btn-primary" type="submit" data-act="take">We got it</button></form>
+    <form method="post" action="/uhaul/{{ r.id }}/lost"><button class="btn-secondary" type="submit" data-act="lost">Didn't get it</button></form>
+  </div>
+  <details style="margin-top:10px;"><summary class="text-sm text-stone-400" style="cursor:pointer;">Changed your ETA on U-Haul's page?</summary>
+    <form method="post" action="/uhaul/{{ r.id }}/bid" class="uh-acts" style="margin-top:8px; align-items:flex-end;">
+      <div style="flex:1 1 160px;"><label class="form-label" for="eta2">New ETA (minutes)</label>
+        <input id="eta2" name="eta_minutes" type="number" inputmode="numeric" min="1" max="600" step="1" required class="form-input" style="min-height:44px; width:100%;" value="{{ r.bid_eta_minutes or '' }}"></div>
+      <button class="btn-secondary" type="submit">Save ETA</button>
+    </form>
+  </details>
 </section>
 {% endif %}
 
