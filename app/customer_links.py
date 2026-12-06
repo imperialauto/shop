@@ -346,13 +346,29 @@ def sections(lines) -> list[dict]:
     return order
 
 
-def choices(ro, no_charge_ids) -> dict:
-    """What the customer still decides: one answer per job, one per loose item ($0 lines need none)."""
+def choices(ro, no_charge_ids, include_unsent: bool = False) -> dict:
+    """What the customer still decides: one answer per job, one per loose item ($0 lines need none).
+    include_unsent counts lines not sent yet too, as the page reads once the text marks them waiting."""
     from app import approval_jobs
-    waiting = [li for li in ro.line_items if li.approval == "pending" and li.id not in no_charge_ids]
+    states = ("pending", None) if include_unsent else ("pending",)
+    waiting = [li for li in ro.line_items if li.approval in states and li.id not in no_charge_ids]
     jobs = approval_jobs.groups(waiting, no_charge_ids)
     in_jobs = {i for g in jobs for i in g["ids"]}
     return {"jobs_to_answer": len(jobs), "items_to_answer": sum(1 for li in waiting if li.id not in in_jobs)}
+
+
+def to_answer_words(ro) -> tuple[str, int]:
+    """("4 jobs and 3 items", 7): the same count the customer's page shows once the text goes out."""
+    from app import money_rules
+    no_charge_ids = {li.id for li in ro.line_items if li.approval != "declined" and money_rules.no_charge(li)}
+    c = choices(ro, no_charge_ids, include_unsent=True)
+    jobs, items = c["jobs_to_answer"], c["items_to_answer"]
+    parts = []
+    if jobs:
+        parts.append(f"{jobs} job{'s' if jobs != 1 else ''}")
+    if items or not jobs:
+        parts.append(f"{items} item{'s' if items != 1 else ''}")
+    return " and ".join(parts), jobs + items
 
 
 @contextmanager
