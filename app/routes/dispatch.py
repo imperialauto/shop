@@ -1237,7 +1237,7 @@ def _owner_prepare_link(db: Session, request_: OwnerAction) -> dict:
         task = approval_links.queue(db, ro, request_.customerMessageId, "owner_sms")
     except ValueError:
         return {"ownerReply": "Couldn't prepare the approval link safely; review the RO in the dashboard."}
-    if ro.status in line_changes.REASK_FROM:
+    if line_changes.can_reask(ro.status):
         # Work already under way keeps its column while the customer answers the added lines.
         ro.status = "waiting_approval"
     # The pricing task is superseded by one actionable customer-approval item.

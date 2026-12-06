@@ -435,7 +435,7 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
         li.approval = "pending"
     if fresh:
         # Work already under way keeps its column; only a job still before approval moves.
-        if ro.status in line_changes.REASK_FROM:
+        if line_changes.can_reask(ro.status):
             ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, user.username, "approval requested")
     db.commit()

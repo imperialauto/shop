@@ -128,6 +128,24 @@ class AskForApprovalStageTests(unittest.TestCase):
                     self.assertEqual(state, "waiting_approval")
                     self.assertEqual(pending, {"Thermostat"})
 
+    def test_every_status_moves_or_stays_as_the_table_says(self):
+        """Before work starts (an unknown or empty status included) a job moves to Waiting approval;
+        work under way, picked up or closed keeps its column. Checked on the rule and through the page."""
+        from app import line_changes
+        moves = ("intake", "diagnosing", "approval_received", "waiting_approval", "estimate", None)
+        stays = ("waiting_parts", "in_progress", "complete", "delivered", "cancelled")
+        self.assertEqual(set(stays), set(line_changes.UNDER_WAY))
+        for status in moves + stays:
+            with self.subTest(status=status):
+                self.assertEqual(line_changes.can_reask(status), status in moves)
+                ro_id = self.job("intake", approved=False)
+                with self.Session() as db:
+                    db.get(RepairOrder, ro_id).status = status
+                    db.commit()
+                state, pending, _ = self.ask("office", ro_id)
+                self.assertEqual(state, "waiting_approval" if status in moves else status)
+                self.assertEqual(pending, {"Thermostat"})  # the line waits on the customer either way
+
     def test_owner_text_command_keeps_work_under_way_in_its_column(self):
         def prepare(ro_id, message_id):
             with self.Session() as db:

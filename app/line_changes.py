@@ -25,10 +25,16 @@ from app.models import LineItem, RepairOrder
 FIELDS = ("description", "item_type", "quantity", "unit_price", "taxable")
 EDITABLE_TYPES = ("labor", "part", "sublet", "misc")
 SENT = ("pending", "approved", "declined")
-# Board columns a job moves to "Waiting approval" from when an estimate, added lines or changes go
-# out: a job not yet started (an approved job gets asked again). Work under way (parts ordered, in
-# progress, complete) keeps its column; its new lines still wait on the customer.
-REASK_FROM = ("intake", "diagnosing", "approval_received", "waiting_approval")
+# When an estimate, added lines or changes go out, a job not yet started moves to "Waiting approval"
+# (an approved job gets asked again). Work under way (parts ordered, in progress, complete, picked up,
+# closed) keeps its column; its new lines still wait on the customer. Any other status, an unknown or
+# empty one included, counts as not under way and moves.
+UNDER_WAY = ("waiting_parts", "in_progress", "complete", "delivered", "cancelled")
+
+
+def can_reask(status) -> bool:
+    """True when asking the customer should move the job to Waiting approval."""
+    return status not in UNDER_WAY
 WAS_LABEL = {"approved": "approved", "pending": "waiting on customer", "declined": "declined"}
 
 
