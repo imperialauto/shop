@@ -126,15 +126,19 @@ def store_message(db: Session, acct: MailAccount, raw: dict, alert: bool) -> Mai
                              body=f"{data['subject']}\n{(data['body_text'] or data['snippet'])[:2000]}".strip(),
                              external_id=f"gmail:{data['gmail_message_id']}"))
     refresh_thread(db, thread)
+    filed = None
+    if alert and not outgoing and sort.category == "uhaul":
+        from app import uhaul  # U-Haul's emails land on the U-Haul page by themselves
+        _, filed = uhaul.file_mail(db, msg, thread.gmail_thread_id)
     if outgoing:
         close_alert(db, thread, "mail", "replied by email")
     elif alert and sort.urgent and "UNREAD" in labels:
         thread.urgent = True
-        raise_alert(db, thread, msg, sort)
+        raise_alert(db, thread, msg, sort, uhaul_id=filed.id if filed is not None else None)
     return msg
 
 
-def raise_alert(db: Session, thread: MailThread, msg: MailMessage, sort) -> DispatchItem:
+def raise_alert(db: Session, thread: MailThread, msg: MailMessage, sort, uhaul_id: int | None = None) -> DispatchItem:
     who = msg.from_name or msg.from_address
     summary = f"{who}: {msg.subject or '(no subject)'}"
     if msg.snippet:
@@ -152,7 +156,8 @@ def raise_alert(db: Session, thread: MailThread, msg: MailMessage, sort) -> Disp
                             last_message_id="", created_at=now)
         db.add(item)
     item.summary = summary[:280]
-    item.proposed_action = f"Email · {sort.reason}. Open it in Email to reply."
+    item.proposed_action = (f"Email · {sort.reason}. It's on the U-Haul page (request #{uhaul_id})." if uhaul_id
+                            else f"Email · {sort.reason}. Open it in Email to reply.")
     item.last_message_id = f"mail:{msg.gmail_message_id}"
     item.updated_at = now
     db.flush()

@@ -134,5 +134,14 @@ if engine.dialect.name == "postgresql":
     for table in ("users", "customers", "vehicles", "repair_orders", "invoices", "dispatch_items"):
         db.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), (SELECT max(id) FROM {table}))"))
     db.commit()
+# A made-up U-Haul mailbox (Dec 4): one roadside offer arrives as new mail and lands on the U-Haul page by itself;
+# older U-Haul mail waits for the Bring in U-Haul emails button. Nothing reaches Gmail or U-Haul. It runs after the
+# id counters are moved past the made-up rows above, because its email alert adds a new message-queue row.
+import os
+from app import uhaul
+if uhaul.enabled() and os.getenv("MAIL_INBOX_ENABLED", "").strip().lower() == "true" and uhaul.ready(db):
+    from app import preview_seed
+    preview_seed.fill_uhaul_mailbox(db)
+    db.commit()
 db.close()
 print("seeded")
