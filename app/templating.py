@@ -41,6 +41,9 @@ class Jinja2Templates(_Base):
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist
+        from app import staff_guide
+        self.env.globals["guide_state"] = staff_guide.page_state  # Julie's guided tips: office logins only
+        self.env.globals["guide_lessons"] = staff_guide.lessons_json
         from app.static_assets import static_v
         self.env.globals["static_v"] = static_v  # /static/x.css?v={{ static_v('x.css') }}: cached until x.css changes
 
