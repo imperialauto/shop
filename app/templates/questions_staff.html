@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Questions for {{ owner_first }} — Imperial Auto Care{% endblock %}
+{% block content %}
+{% include "_question_styles.html" %}
+<div class="page-header">
+  <h1 class="page-title">Questions for {{ owner_first }}</h1>
+</div>
+<div class="page-body" style="max-width:720px; display:grid; gap:14px;">
+  <p style="margin:0; color:var(--imp-muted); font-size:13px;">
+    Ask {{ owner_first }} something and it shows up on that phone as an alert. The answer comes back here and as an alert on yours.
+    Nothing here goes to a customer. You can also ask from a job or a customer's file.
+  </p>
+
+  {% if asked %}<p class="card-sm" style="margin:0;" role="status">Sent to {{ owner_first }}. It's under Waiting until it's answered.</p>{% endif %}
+  {% if done == 'cleared' %}<p class="card-sm" style="margin:0;" role="status">Cleared.</p>{% elif done == 'taken' %}<p class="card-sm" style="margin:0;" role="status">Taken back. {{ owner_first }} won't see it anymore.</p>{% endif %}
+
+  <section class="card-sm" id="answered" aria-label="Answered">
+    <h2 style="margin:0 0 6px; font-size:16px;">Answered <span class="pill">{{ answered|length }}</span></h2>
+    {% for q in answered %}
+    <div class="q-item" id="mine-{{ q.question_id }}">
+      <div class="q-text">{{ q.question }}</div>
+      <div class="q-done" style="border:0; padding:0;"><span class="q-ans">{{ owner_first }}: {{ q.answer }}</span></div>
+      <div class="q-meta">{% if q.about %}{% if q.link %}<a href="{{ q.link }}" class="q-link">{{ q.about }}</a>{% else %}{{ q.about }}{% endif %} · {% endif %}answered {{ q.answered_label or '' }}</div>
+      <form method="post" action="/questions/{{ q.question_id }}/clear" class="q-actions"><button class="btn-secondary">Got it, clear</button></form>
+    </div>
+    {% else %}<p style="margin:0; color:var(--imp-muted);">No new answers.</p>{% endfor %}
+  </section>
+
+  <section class="card-sm" id="waiting" aria-label="Waiting on {{ owner_first }}">
+    <h2 style="margin:0 0 6px; font-size:16px;">Waiting on {{ owner_first }} <span class="pill">{{ waiting|length }}</span></h2>
+    {% for q in waiting %}
+    <div class="q-item" id="mine-{{ q.question_id }}">
+      {% if q.urgent %}<div class="q-tags"><span class="q-urgent">Customer waiting</span></div>{% endif %}
+      <div class="q-text">{{ q.question }}</div>
+      <div class="q-meta">{% if q.about %}{% if q.link %}<a href="{{ q.link }}" class="q-link">{{ q.about }}</a>{% else %}{{ q.about }}{% endif %} · {% endif %}asked {{ q.waiting }}</div>
+      <form method="post" action="/questions/{{ q.question_id }}/take-back" class="q-actions"><button class="btn-secondary">Take back</button></form>
+    </div>
+    {% else %}<p style="margin:0; color:var(--imp-muted);">Nothing waiting.</p>{% endfor %}
+  </section>
+
+  <section class="card-sm" id="ask" aria-label="Ask {{ owner_first }}">
+    <h2 style="margin:0 0 6px; font-size:16px;">Ask {{ owner_first }}</h2>
+    <form method="post" action="/questions/ask" style="display:grid;gap:10px">
+      <input type="hidden" name="back" value="/questions">
+      <label class="text-sm" style="display:grid;gap:4px">Your question
+        <textarea name="question" required minlength="4" maxlength="1000" rows="3" class="form-input" style="font-size:16px" placeholder="What do you need from {{ owner_first }}?"></textarea>
+      </label>
+      <label class="text-sm" style="display:grid;gap:4px">What it's about (optional)
+        <input name="about" maxlength="120" class="form-input" style="font-size:16px" placeholder="A customer, a job number, a part">
+      </label>
+      <label class="flex items-center gap-2 text-sm" style="min-height:44px"><input type="checkbox" name="customer_waiting" value="1"> A customer is waiting on this</label>
+      <div><button type="submit" class="btn-primary" style="min-height:44px">Send to {{ owner_first }}</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}

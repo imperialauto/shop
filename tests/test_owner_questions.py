@@ -108,7 +108,10 @@ class OwnerQuestionTests(_Flow):
 
     def test_owner_only_and_needs_an_answer(self):
         qid = self.ask()["question"]["question_id"]
-        self.assertEqual(self.sign_in("office").get("/questions").status_code, 403)
+        office_page = self.sign_in("office").get("/questions")  # an office login sees only its own questions
+        self.assertEqual(office_page.status_code, 200)
+        self.assertNotIn("$300-now offer", office_page.text)
+        self.assertNotIn(f'action="/questions/{qid}"', office_page.text)
         self.assertEqual(self.sign_in("office").post(f"/questions/{qid}", data={"answer": "Yes"}).status_code, 403)
         self.assertEqual(self.sign_in().post(f"/questions/{qid}", data={"answer": "  "}).status_code, 422)
         self.assertEqual(self.sign_in().post("/questions/9999", data={"answer": "Yes"}).status_code, 404)
