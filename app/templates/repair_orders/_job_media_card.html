@@ -41,7 +41,7 @@
         <span class="text-xs" data-job-note="{{ job.name }}" role="status" style="flex-basis:100%;"></span>
       </form>
       {% if office %}
-      <form method="post" action="/ro/{{ ro.id }}/job-notes" class="mt-2" data-job-why="{{ job.name }}">
+      <form method="post" action="/ro/{{ ro.id }}/job-notes" class="mt-2" data-job-why="{{ job.name }}" data-no-app>
         <input type="hidden" name="job" value="{{ job.name }}">
         <label class="form-label" for="why-{{ job.slug }}">Why this job is needed <span class="text-stone-500">(customer reads this)</span></label>
         <textarea id="why-{{ job.slug }}" name="why" rows="3" maxlength="600" class="form-input" style="min-height:72px" placeholder="e.g. Both front air struts are leaking and the truck sits low overnight. This replaces them with regular shocks and springs so it can't happen again.">{{ job.why }}</textarea>
