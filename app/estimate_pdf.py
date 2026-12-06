@@ -255,6 +255,7 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
         for li in lines:
             # Under an add-ons heading the shop's OPTIONAL prefix only repeats the heading (Dec 5).
             name = plain_name(li) if plain else li.description
+            name = customer_links.strip_shop_asides(name)  # no "(budget; ...)" working notes (Dec 5)
             rows.append([para(name, "struck" if strike else "cell"), _qty(li), _money(li.unit_price),
                          "declined" if strike else _money(li.total)])
         first_total = len(rows)

@@ -1,7 +1,7 @@
 {# The customer link (app/customer_links.py): bill, ways to pay, what we found, photos and next work.
    Every file goes through the customer's own token. Nothing here sends anything. #}
 {% set b = cl.bill %}{% set sh = cl.shows %}{% set ph = cl.photos %}
-{% macro money(v) %}{{ '-$%.2f'|format(-v) if v < 0 else '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
+{% macro money(v) %}{{ '-$' ~ '{:,.2f}'.format(-v) if v < 0 else '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
 {% macro thumbs(items) %}{% if items and sh.photos %}<div class="thumbs">{% for it in items %}
   <figure>
     <a href="/status/{{ ro.public_token }}/files/{{ it.file.id }}" target="_blank" rel="noopener">
@@ -17,7 +17,7 @@
   <div class="status-pill status-{{ ro.status }}" style="margin-top:8px;">{{ status_words }}</div>
   {% if sh.bill %}
     {% if b.balance > 0 %}
-    <div class="due-label">{{ 'Balance due' if b.finished else 'Estimate total' }}</div>
+    <div class="due-label">{{ 'Balance due' if b.finished else ('Left to pay after your deposit' if b.paid else 'Estimate total') }}</div>
     <div class="due" data-balance="{{ '%.2f'|format(b.balance) }}">{{ money(b.balance) }}</div>
     {% elif b.total > 0 %}
     <div class="due-label">Balance</div>

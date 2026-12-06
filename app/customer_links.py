@@ -288,7 +288,13 @@ def display_name(line) -> str:
         text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
     if getattr(line, "approval", None) != "pending":
         text = _OPTION_LABEL.sub("", text, count=1).strip() or text
-    return text
+    return strip_shop_asides(text)
+
+
+def strip_shop_asides(text: str) -> str:
+    """Drop the shop's working notes in brackets, like "(budget; outside shop, price set when booked)"
+    on a sublet line (found Dec 5 on Michaela's alignment line)."""
+    return _SHOP_ASIDE.sub("", text or "").strip() or (text or "")
 
 
 # "OPTION 2 (Detroit Axle kit, in place of the 6 OPTION 1 lines): " at the start of a line.
@@ -305,7 +311,7 @@ def customer_text(description: str | None) -> str:
     if text.upper().startswith("OPTIONAL"):
         text = text[len("OPTIONAL"):].lstrip(" :,-\u2013\u2014").strip() or text
     text = _OPTION_LABEL.sub("", text, count=1).strip() or text
-    return _SHOP_ASIDE.sub("", text).strip()
+    return strip_shop_asides(text)
 
 
 SHOP_NOTE = re.compile(r"^\s*(?:shop\s+)?(?:note|internal)\s*[:\-]", re.I)
