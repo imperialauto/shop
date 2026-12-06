@@ -964,8 +964,13 @@ def _status_order(db: Session, token: str):
 
 
 def _next_visit(db: Session, ro):
+    """The job's next booked visit: today's or later. A visit that already passed is history, not a booking
+    (found Dec 5: Michaela's page still said "Booked Thu Dec 3, 11:00 AM" two days later)."""
     from app.appointment_model import Appointment
-    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")))
+    from app.appointments import PHOENIX
+    today = datetime.now(PHOENIX).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")),
+                                         Appointment.ends_at >= today)
             .order_by(Appointment.starts_at).first())
 
 
@@ -991,6 +996,14 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     staff = require_user(request, db) is not None
     if not staff:  # the job page shows when the customer opened it; staff previews don't count
         customer_links.record_open(db, ro.id)
+    # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+    with customer_links.as_sent(db, ro, on=staff) as previewing:
+        return _status_response(request, db, ro, token, visit, staff, previewing)
+
+
+def _status_response(request, db, ro, token, visit, staff, previewing):
+    from app import customer_links
+    from app.routes.live import phoenix_label
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
@@ -1002,7 +1015,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"
                          else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
-        "staff_preview": staff,
+        "staff_preview": staff, "as_sent_preview": previewing,
         "estimate": customer_estimate.summary(ro),
         "estimate_updated": line_changes.has_changes(ro),
         "invoice_card": invoice_signoff.status_card(db, ro),
