@@ -507,18 +507,20 @@ class PublicPages(unittest.TestCase):
             self.client.post("/site/estimate", data=self.estimate())
         with self.Session() as db:
             order = db.get(RepairOrder, 1)
-            start = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
+            # A visit still ahead: one that already passed isn't "Booked" any more (Dec 5).
+            start = (datetime.now(timezone.utc) + timedelta(days=3)).replace(hour=18, minute=0, second=0, microsecond=0)
             db.add(Appointment(repair_order_id=1, resource_id="bay-1", starts_at=start, ends_at=start + timedelta(hours=1),
                                status="confirmed", location="shop"))
             db.commit()
             token = order.public_token
         page = self.client.get(f"/status/{token}")
         self.assertIn("Booked", page.text)
-        self.assertIn("Dec 1, 11:00 AM", page.text)
+        from app.routes.live import phoenix_label
+        self.assertIn(phoenix_label(start), page.text)
         ics = self.client.get(f"/status/{token}/visit.ics")
         self.assertEqual(ics.status_code, 200)
         self.assertIn("text/calendar", ics.headers["content-type"])
-        self.assertIn("DTSTART:20261201T180000Z", ics.text)
+        self.assertIn(f"DTSTART:{start:%Y%m%dT%H%M%SZ}", ics.text)
         self.assertIn("WEB-1", ics.text)
         self.assertIn(f"/status/{token}", ics.text)
 
