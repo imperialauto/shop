@@ -185,6 +185,7 @@
   <script src="/static/imperial-ui.js?v={{ static_v('imperial-ui.js') }}" defer></script>
   <script src="/static/reply-desk.js?v={{ static_v('reply-desk.js') }}" defer></script>
   {% if user is defined and user %}<script src="/static/app-live.js?v={{ static_v('app-live.js') }}" defer></script>{% endif %}
+  {% if user is defined and user and user.role == 'office' %}<link rel="stylesheet" href="/static/staff-guide.css?v={{ static_v('staff-guide.css') }}"><script src="/static/staff-guide.js?v={{ static_v('staff-guide.js') }}" defer></script>{% endif %}
   {# Prebuilt Tailwind (scripts/build_css.sh). Last in <head>, where the old CDN script put its styles. #}
   <link rel="stylesheet" href="/static/tw.css?v={{ static_v('tw.css') }}">
 </head>
@@ -194,6 +195,7 @@
 {% if user is defined and user %}
 {% set _other = other_shop(user) if other_shop is defined else False %}
 {% set bell_n = bell_count(user) if bell_count is defined and user.role != 'tech' and not _other else 0 %}
+{% set g = guide_state(user) if guide_state is defined and user.role == 'office' and not _other else None %}
 
 <!-- Mobile top header -->
 <div class="mob-header">
@@ -201,7 +203,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
   </button>
   {% if _other %}<div class="mob-brand" aria-label="{{ _shop }}"><span class="imp-wordmark">{{ _shop }}</span></div>{% else %}<div class="mob-brand" aria-label="Imperial"><img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="74" height="11"><span class="imp-wordmark imp-foil">Imperial</span></div>{% endif %}
+  {% if g and g.on %}<div style="display:flex;align-items:center;gap:2px"><button type="button" class="sg-pill sg-pill-mob" data-guide-open aria-label="Guide, {{ g.count }} of {{ g.total }} done">Guide {{ g.count }}/{{ g.total }}</button>{% endif %}
   {% if user.role != 'tech' and not _other %}<a href="/notifications" class="imp-bell{% if bell_n %} has{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% else %}<div style="width:32px;"></div>{% endif %}
+  {% if g and g.on %}</div>{% endif %}
 </div>
 
 <!-- Sidebar backdrop -->
@@ -213,6 +217,7 @@
     <div class="brand imp-wordmark imp-foil">Imperial</div><div class="sub">Operations</div>{% endif %}
     {% if user.role != 'tech' and not _other %}<a href="/notifications" class="imp-bell imp-bell-desk{% if bell_n %} has{% endif %}{% if request.url.path.startswith('/notifications') %} on{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% endif %}
   </div>
+  {% if g and g.on %}<button type="button" class="sg-pill sg-pill-desk" data-guide-open>Guide · {{ g.count }} of {{ g.total }} done</button>{% endif %}
 
   <nav class="sidebar-nav">
     <div class="nav-section">Main</div>
@@ -334,6 +339,7 @@
 {% endif %}
 
 {% if user is defined and user %}
+{% if not _other %}{% include "_staff_guide.html" %}{% endif %}
 {% if not _other %}<button type="button" id="problem-fab" class="problem-fab" aria-haspopup="dialog">Report a problem</button>
 <dialog id="problem-dialog" class="problem-dialog" aria-labelledby="problem-title">
   <form method="post" action="/problems" style="display:grid; gap:10px;">

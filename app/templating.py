@@ -61,6 +61,9 @@ class Jinja2Templates(_Base):
         from app import permissions
         self.env.globals["other_shop"] = permissions.other_shop  # another shop's login: hide Imperial-only pages
         self.env.globals["shop_name"] = shop_name  # the signed-in shop's own name, for another shop
+        from app import staff_guide
+        self.env.globals["guide_state"] = staff_guide.page_state  # Julie's guided tips: office logins only
+        self.env.globals["guide_lessons"] = staff_guide.lessons_json
         from app.static_assets import static_v
         self.env.globals["static_v"] = static_v  # /static/x.css?v={{ static_v('x.css') }}: cached until x.css changes
 

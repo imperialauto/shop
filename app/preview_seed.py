@@ -65,7 +65,7 @@ def seed() -> bool:
     password = os.getenv("PREVIEW_OWNER_PASSWORD", "")
     if not preview_mode() or len(password) < 12:
         return False
-    from app import business_settings, cost_model, lead_model, port_times, push_model  # noqa: F401  register every table for the preview
+    from app import business_settings, cost_model, lead_model, port_times, push_model, customer_links  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
     add_missing_columns()
     seed_costs()
@@ -76,6 +76,8 @@ def seed() -> bool:
             db.commit()
             seed_uhaul()
             seed_mobile()
+            seed_customer_link()
+            seed_job_media()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
@@ -99,6 +101,8 @@ def seed() -> bool:
         db.commit()
     seed_uhaul()
     seed_mobile()
+    seed_customer_link()
+    seed_job_media()
     return True
 
 
@@ -193,5 +197,158 @@ def seed_mobile() -> int:
         db.flush()
         db.add(Appointment(repair_order_id=order.id, resource_id="mobile-1", starts_at=today, ends_at=today + timedelta(hours=2),
                            status="confirmed", location="mobile", travel_before_minutes=30))
+        db.commit()
+    return 1
+
+
+def _sample_png(width: int, height: int, top: tuple, bottom: tuple) -> bytes:
+    """A plain two-colour gradient picture, so preview photos need no real customer's pictures."""
+    import struct
+    import zlib
+    rows = []
+    for y in range(height):
+        t = y / max(height - 1, 1)
+        px = bytes(int(a + (b - a) * t) for a, b in zip(top, bottom))
+        rows.append(b"\x00" + px * width)
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+
+
+LINK_JOB_CONCERN = "Made-up preview job for the customer link: oil change and inspection, leak found."
+
+
+def seed_customer_link() -> int:
+    """Preview only: one finished made-up job shaped like an oil change and inspection with a leak found, with
+    inspection findings, a recommended repair and a few made-up pictures, so the customer link can be tried."""
+    import json as _json
+    from app.models import RoAttachment, RoInspectionItem
+    if not preview_mode():
+        return 0
+    with SessionLocal() as db:
+        if db.query(RepairOrder).filter(RepairOrder.concern == LINK_JOB_CONCERN).first() is not None:
+            return 0
+        customer = Customer(first_name="Casey", last_name="Sample", phone="(602) 555-0177", email="casey@example.com")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2014, make="Audi", model="Q5", vin="TESTVIN0000000077",
+                          mileage=118000)
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="complete", concern=LINK_JOB_CONCERN,
+                            mileage_in=118000, public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        lines = [
+            LineItem(repair_order_id=order.id, description="Oil change, full synthetic", item_type="labor",
+                     quantity=1, unit_price=79.99, approval="approved"),
+            LineItem(repair_order_id=order.id, description="Multi-point inspection", item_type="labor",
+                     quantity=1, unit_price=158.81, approval="approved"),
+            LineItem(repair_order_id=order.id, description="Inspection discount", item_type="discount",
+                     quantity=1, unit_price=-18.80, taxable=False),
+            LineItem(repair_order_id=order.id, description="OPTIONAL: Oil pan gasket, labor", item_type="labor",
+                     quantity=1, unit_price=591.74, approval="pending"),
+            LineItem(repair_order_id=order.id, description="OPTIONAL: Oil pan gasket", item_type="part",
+                     quantity=1, unit_price=69.46, approval="pending"),
+            LineItem(repair_order_id=order.id, description="OPTIONAL: Engine air filter", item_type="part",
+                     quantity=1, unit_price=50.01, approval="pending"),
+        ]
+        db.add_all(lines)
+        db.flush()
+        db.add_all([
+            RoInspectionItem(repair_order_id=order.id, area="Fluids and leaks", condition="now",
+                             note="Oil seeping from the oil pan gasket.", recorded_by="preview-seed"),
+            RoInspectionItem(repair_order_id=order.id, area="Filters", condition="watch",
+                             note="Engine air filter is dirty.", recorded_by="preview-seed"),
+            RoInspectionItem(repair_order_id=order.id, area="Tires and tread", condition="good", recorded_by="preview-seed"),
+            RoInspectionItem(repair_order_id=order.id, area="Brakes", condition="good", recorded_by="preview-seed"),
+        ])
+        pics = [("leak-1.png", None, (60, 40, 30), (20, 15, 10)), ("leak-2.png", None, (80, 60, 40), (30, 20, 15)),
+                ("filter.png", lines[5].id, (200, 190, 160), (110, 100, 80)),
+                ("service-reset.png", None, (30, 30, 60), (10, 10, 20)),
+                ("shop-only.png", None, (90, 90, 90), (40, 40, 40))]
+        atts = []
+        for name, line_id, top, bottom in pics:
+            data = _sample_png(320, 240, top, bottom)
+            att = RoAttachment(repair_order_id=order.id, line_item_id=line_id, filename=name, content_type="image/png",
+                               size=len(data), data=data,
+                               visibility="internal" if name == "shop-only.png" else "customer", uploaded_by="preview-seed")
+            db.add(att)
+            atts.append(att)
+        db.flush()
+        from app import customer_links
+        if customer_links.table_ready(db):
+            customer_links.save(db, order.id, "preview-seed", top_note="Made-up preview: your car is ready for pickup.",
+                                photo_notes={str(atts[0].id): {"caption": "Oil seeping at the pan (made-up picture)",
+                                                               "area": "Fluids and leaks"},
+                                             str(atts[1].id): {"caption": "Drips under the engine (made-up picture)",
+                                                               "area": "Fluids and leaks"},
+                                             str(atts[2].id): {"caption": "Dirty air filter (made-up picture)", "area": ""},
+                                             str(atts[3].id): {"caption": "Service reminder reset (made-up picture)",
+                                                               "area": ""}})
+        db.commit()
+    return 1
+
+
+JOB_MEDIA_CONCERN = "Made-up preview job for photos and videos on each estimate job."
+SAMPLE_CLIP = __import__("pathlib").Path(__file__).with_name("preview_data") / "sample-clip.mp4"
+
+
+def seed_job_media() -> int:
+    """Preview only: a made-up estimate with two jobs waiting on the customer, each with a made-up picture, a short
+    test-pattern video and a why note, so photos and videos under each job can be tried on the link and approval page."""
+    from app.models import RoAttachment
+    if not preview_mode():
+        return 0
+    with SessionLocal() as db:
+        if db.query(RepairOrder).filter(RepairOrder.concern == JOB_MEDIA_CONCERN).first() is not None:
+            return 0
+        customer = Customer(first_name="Robin", last_name="Sample", phone="(602) 555-0188", email="robin@example.com")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2012, make="Cadillac", model="Escalade", vin="TESTVIN0000000088",
+                          mileage=164000)
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="waiting_approval", concern=JOB_MEDIA_CONCERN,
+                            mileage_in=164000, public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        db.add_all([
+            LineItem(repair_order_id=order.id, description="[Front air struts] Shock kit", item_type="part",
+                     quantity=1, unit_price=400.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front air struts] Labor", item_type="labor",
+                     quantity=2, unit_price=150.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front wheel bearings] Hub bearings, pair", item_type="part",
+                     quantity=1, unit_price=180.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front wheel bearings] Labor", item_type="labor",
+                     quantity=1.5, unit_price=150.00, approval="pending"),
+        ])
+        clip = SAMPLE_CLIP.read_bytes() if SAMPLE_CLIP.exists() else b""
+        media = [("strut-leak.png", "Front air struts", "image/png", _sample_png(320, 240, (70, 60, 50), (20, 20, 20)),
+                  "Air strut leaking (made-up picture)"),
+                 ("strut-sag.mp4", "Front air struts", "video/mp4", clip, "Truck sitting low (made-up test video)"),
+                 ("bearing-noise.mp4", "Front wheel bearings", "video/mp4", clip, "Bearing noise (made-up test video)"),
+                 ("bearing-shop-only.png", "Front wheel bearings", "image/png",
+                  _sample_png(320, 240, (90, 90, 90), (40, 40, 40)), "")]
+        atts = []
+        for name, job, kind, data, _caption in media:
+            if not data:
+                continue
+            att = RoAttachment(repair_order_id=order.id, estimate_job=job, filename=name, content_type=kind,
+                               size=len(data), data=data, uploaded_by="preview-seed",
+                               visibility="internal" if "shop-only" in name else "customer")
+            db.add(att)
+            atts.append((att, _caption))
+        db.flush()
+        from app import customer_links
+        if customer_links.table_ready(db):
+            customer_links.save(
+                db, order.id, "preview-seed",
+                photo_notes={str(a.id): {"caption": c, "area": ""} for a, c in atts if c},
+                job_notes={"Front air struts": "Both front air struts leak, so the truck sits low overnight.\n"
+                                               "This swaps them for regular shocks and springs (made-up note).",
+                           "Front wheel bearings": "Both front bearings hum at highway speed (made-up note)."})
         db.commit()
     return 1

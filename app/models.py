@@ -80,6 +80,12 @@ class Vehicle(ShopScoped, Base):
         parts = [p for p in parts if p and p.lower() not in ("none", "unknown")]
         return " ".join(parts) or "Vehicle details not given yet"
 
+    @property
+    def engine_label(self):
+        """The engine for customer pages, or "" when blank, "None" or "Unknown" (found Dec 5: a page read "None")."""
+        text = str(self.engine or "").strip()
+        return "" if text.lower() in ("", "none", "unknown") else text
+
 
 class RepairOrder(ShopScoped, Base):
     __tablename__ = "repair_orders"
@@ -169,7 +175,8 @@ class LineItem(ShopScoped, Base):
 
 
 class RoAttachment(Base):
-    """A photo or file on a repair order, optionally tied to one line or one inspection area. Internal unless marked for the customer."""
+    """A photo, video or file on a repair order, optionally tied to one line, one inspection area or one estimate job.
+    Internal unless marked for the customer."""
     __tablename__ = "ro_attachments"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), nullable=False, index=True)
@@ -177,6 +184,9 @@ class RoAttachment(Base):
     # The inspection area it shows ("Brakes"), so it sits next to that item. Kept by name because saving the
     # checklist replaces its rows; a photo whose area isn't on the checklist shows with the job's other photos.
     inspection_area = Column(String(80))
+    # The estimate job it shows ("Front air struts", the "[Job name]" on its lines), so it sits under that job on
+    # the customer's link and approval page, where they approve or decline the whole job. Kept by name, like the area.
+    estimate_job = Column(String(80))
     filename = Column(String(200), nullable=False)
     content_type = Column(String(64), nullable=False)
     size = Column(Integer, nullable=False)
