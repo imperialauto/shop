@@ -410,7 +410,7 @@ class LivePushRouteTests(unittest.TestCase):
             self.assertEqual(alert["title"], f"Julie asked: Job #{self.job} · Pat Sample, customer waiting")
             self.assertIn("Monday at 9", alert["body"])
             self.assertNotIn("555", alert["body"])
-            qid = int(asked.headers["location"].split("asked=")[1].split("#")[0])
+            qid = int(asked.headers["location"].split("sent_q=")[1].split("#")[0])
             self.assertEqual(alert["url"], f"/questions#question-{qid}")
 
             self.assertEqual(owner.post(f"/questions/{qid}", data={"answer": "Yes, Monday 9 works"}).status_code, 303)
