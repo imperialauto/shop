@@ -1,8 +1,16 @@
-"""Owner-only Questions page (/questions): what Claude is waiting on him to answer, oldest first.
+"""Questions page (/questions).
 
-Answering records his words and hands them back to Claude through the assistant connector.
+The owner sees everything waiting on his answer: Claude's questions and staff questions (an office
+or admin login, like Julie), "customer waiting" ones first, each marked with who asked. Answering
+records his words; Claude's go back to Claude, a staff question's go back to whoever asked it.
+
+A staff login sees its own questions for him: his answers to read ("Got it, clear") and the ones still
+waiting ("Take back"), plus a box to ask a new one. The same Ask form sits on a job and a customer file.
+
 Nothing here contacts a customer or anyone else.
 """
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
@@ -17,6 +25,7 @@ from app.templating import Jinja2Templates
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
 BACKS = ("/questions", "/dashboard")
+STAFF_ROLES = ("office", "admin")
 
 
 def require_owner(request: Request, db: Session = Depends(get_db)) -> User:
@@ -26,15 +35,83 @@ def require_owner(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def require_staff(request: Request, db: Session = Depends(get_db)) -> User:
+    user = get_current_user(request, db)
+    if user.role not in STAFF_ROLES:
+        raise HTTPException(403, "Only an office or admin login asks the owner questions here.")
+    return user
+
+
+def require_reader(request: Request, db: Session = Depends(get_db)) -> User:
+    user = get_current_user(request, db)
+    if user.role != "owner" and user.role not in STAFF_ROLES:
+        raise HTTPException(403, "Your login doesn't have access to this.")
+    return user
+
+
+def _back(value: str | None) -> str:
+    """Where to land after asking: a job, a customer file, or the Questions page. Nothing off-site."""
+    value = (value or "").strip()
+    path = urlsplit(value).path if value.startswith("/") and not value.startswith("//") else ""
+    if path == "/questions" or path.startswith(("/ro/", "/customers/")) and path.rstrip("/").split("/")[-1].isdigit():
+        return path
+    return "/questions"
+
+
 @router.get("/questions", response_class=HTMLResponse)
-def questions_page(request: Request, saved: int = 0, db: Session = Depends(get_db),
-                   user: User = Depends(require_owner), _on: bool = Depends(require_tasks_enabled)):
+def questions_page(request: Request, saved: int = 0, asked: int = 0, db: Session = Depends(get_db),
+                   user: User = Depends(require_reader), _on: bool = Depends(require_tasks_enabled)):
     now = owner_questions.utc_now()
+    if user.role != "owner":
+        mine = owner_questions.staff_lists(db, user)
+        return templates.TemplateResponse("questions_staff.html", {
+            "request": request, "user": user, "asked": asked, "owner_first": owner_questions.owner_first_name(),
+            "answered": mine["answered"], "waiting": mine["waiting"],
+            "done": request.query_params.get("done", ""),
+        })
     return templates.TemplateResponse("questions.html", {
         "request": request, "user": user, "saved": saved,
         "waiting": [owner_questions.to_json(t, now) for t in owner_questions.waiting(db)],
         "answered": [owner_questions.to_json(t, now) for t in owner_questions.recently_answered(db)],
     })
+
+
+@router.post("/questions/ask")
+def ask_question(question: str = Form(""), about: str = Form(""), customer_waiting: str = Form(""),
+                 back: str = Form("/questions"), db: Session = Depends(get_db), user: User = Depends(require_staff),
+                 _on: bool = Depends(require_tasks_enabled)):
+    back = _back(back)
+    link = back if back != "/questions" else None
+    try:
+        task, _created = owner_questions.staff_ask(db, user, question, about, link, bool(customer_waiting))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    anchor = "#ask-owner" if back != "/questions" else f"#mine-{task.id}"
+    return RedirectResponse(f"{back}?asked={task.id}{anchor}", status_code=303)
+
+
+@router.post("/questions/{question_id}/take-back")
+def take_back(question_id: int, db: Session = Depends(get_db), user: User = Depends(require_staff),
+              _on: bool = Depends(require_tasks_enabled)):
+    try:
+        owner_questions.take_back(db, question_id, user)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return RedirectResponse("/questions?done=taken#waiting", status_code=303)
+
+
+@router.post("/questions/{question_id}/clear")
+def clear_answer(question_id: int, db: Session = Depends(get_db), user: User = Depends(require_staff),
+                 _on: bool = Depends(require_tasks_enabled)):
+    try:
+        owner_questions.clear(db, question_id, user)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return RedirectResponse("/questions?done=cleared#answered", status_code=303)
 
 
 @router.post("/questions/{question_id}")
