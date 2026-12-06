@@ -96,8 +96,12 @@ class StaffQuestionTests(_Flow):
         self.assertIn("From Julie · customer waiting · asked just now", bell)
         self.assertNotIn("ago ago", bell)
         self.assertNotIn("Asked just now ago", bell)
+        with self.Session() as db:
+            jae = db.get(User, 1)
+        before = notifications.bell_count(jae)  # cached now; answering must drop the cache, not wait a minute
 
         self.assertEqual(owner.post(f"/questions/{qid}", data={"answer": "Yes, Monday 9"}).status_code, 303)
+        self.assertEqual(notifications.bell_count(jae), before - 1)
         self.assertIn("Julie gets your answer", owner.get(f"/questions?saved={qid}").text)
         self.assertIn("Julie hasn’t read it yet", owner.get("/questions").text)
 
@@ -117,7 +121,6 @@ class StaffQuestionTests(_Flow):
         self.assertNotIn("Jae: Yes, Monday 9", mine)
         self.assertIn("No new answers.", mine)
         self.assertIn("Julie read it", owner.get("/questions").text)
-        notifications._count_cache.clear()
         self.assertNotIn("Jae answered", julie.get("/notifications").text)
         with self.Session() as db:
             self.assertEqual(db.get(ImperialTask, qid).status, owner_questions.PICKED_UP)

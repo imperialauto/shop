@@ -68,6 +68,13 @@ def _save(task: ImperialTask, data: dict) -> None:
     task.updated_at = utc_now()
 
 
+def _commit(db: Session) -> None:
+    """Saves, then drops the cached bell numbers so the change shows on the next page, not a minute later."""
+    db.commit()
+    from app import notifications
+    notifications._count_cache.clear()
+
+
 def _audit(db: Session, task: ImperialTask, actor: str, action: str) -> None:
     db.add(ImperialTaskAudit(task_id=task.id, actor=actor[:64], action=action[:32], event_id=uuid4().hex))
 
@@ -183,7 +190,7 @@ def ask(db: Session, actor: str, question: str, about: str | None = None, option
                 if choices and data.get("options") != choices:
                     data["options"] = choices
                     _save(old, data)
-                    db.commit()
+                    _commit(db)
                 return old, False
             old.status = WITHDRAWN
             data["withdrawn_reason"] = "Replaced by a newer question on the same task."
@@ -195,7 +202,7 @@ def ask(db: Session, actor: str, question: str, about: str | None = None, option
     db.add(task)
     db.flush()
     _audit(db, task, actor, "question_asked")
-    db.commit()
+    _commit(db)
     return task, True
 
 
@@ -225,7 +232,7 @@ def answer(db: Session, question_id: int, reply: str, actor: str) -> ImperialTas
     task.status = ANSWERED  # a changed answer goes back to Claude even if it picked up the old one
     _save(task, data)
     _audit(db, task, actor, "question_answered")
-    db.commit()
+    _commit(db)
     return task
 
 
@@ -238,7 +245,7 @@ def pick_up(db: Session, task: ImperialTask, actor: str) -> bool:
     task.status = PICKED_UP
     _save(task, data)
     _audit(db, task, actor, "answer_picked_up")
-    db.commit()
+    _commit(db)
     return True
 
 
@@ -251,7 +258,7 @@ def withdraw(db: Session, task: ImperialTask, actor: str, reason: str | None = N
     task.status = WITHDRAWN
     _save(task, data)
     _audit(db, task, actor, "question_withdrawn")
-    db.commit()
+    _commit(db)
     return True
 
 
@@ -294,7 +301,7 @@ def staff_ask(db: Session, user, question: str, about: str | None = None, link: 
             if customer_waiting and old.priority != URGENT:
                 old.priority = URGENT
                 _save(old, data)
-                db.commit()
+                _commit(db)
             return old, False
     actor = f"user:{user.id}"
     task = ImperialTask(title=_clean(text, 200), source=STAFF_SOURCE, external_id=uuid4().hex,
@@ -304,7 +311,7 @@ def staff_ask(db: Session, user, question: str, about: str | None = None, link: 
     db.add(task)
     db.flush()
     _audit(db, task, actor, "question_asked")
-    db.commit()
+    _commit(db)
     return task, True
 
 
@@ -328,7 +335,7 @@ def take_back(db: Session, question_id: int, user) -> ImperialTask:
     task.status = WITHDRAWN
     _save(task, data)
     _audit(db, task, f"user:{user.id}", "question_withdrawn")
-    db.commit()
+    _commit(db)
     return task
 
 
@@ -344,7 +351,7 @@ def clear(db: Session, question_id: int, user) -> ImperialTask:
     task.status = PICKED_UP
     _save(task, data)
     _audit(db, task, f"user:{user.id}", "answer_picked_up")
-    db.commit()
+    _commit(db)
     return task
 
 
