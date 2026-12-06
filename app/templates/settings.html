@@ -171,6 +171,13 @@
                   <button type="submit" class="btn-primary">Set</button>
                 </form>
               </details>
+              {% if guide_on and u.role == 'office' %}
+              {% set gt = guide_team.get(u.id) or {'on': True, 'count': 0} %}
+              <form method="post" action="/settings/users/{{ u.id }}/guide" style="display:inline; margin-right: 8px;" data-guide-team>
+                <input type="hidden" name="on" value="{{ '0' if gt.on else '1' }}">
+                <button type="submit" class="btn-secondary" aria-label="Guided tips for {{ u.full_name or u.username }}: {{ 'on' if gt.on else 'off' }}. {{ 'Turn off' if gt.on else 'Turn back on' }}">Tips {{ 'on' if gt.on else 'off' }} · {{ gt.count }}/{{ guide_total }} · {{ 'Turn off' if gt.on else 'Turn back on' }}</button>
+              </form>
+              {% endif %}
               <form method="post" action="/settings/users/{{ u.id }}/{{ 'delete' if u.is_active else 'activate' }}" style="display:inline;">
                 <button type="submit" class="{{ 'btn-danger' if u.is_active else 'btn-secondary' }}">{{ 'Turn off' if u.is_active else 'Turn on' }}</button>
               </form>

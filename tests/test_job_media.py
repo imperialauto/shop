@@ -233,6 +233,29 @@ class WhatTheCustomerSees(_Estimate):
         tech_page = self.tech.get("/ro/30").text
         self.assertNotIn('data-job-why="', tech_page)  # the office writes what the customer reads
 
+    def test_a_photo_on_a_single_item_shows_its_caption_on_the_approval_page(self):
+        # Dec 6: Jae's control arm photos sit on a labor line, not a job, and showed with no caption.
+        with self.Session() as db:
+            db.add(LineItem(id=6, repair_order_id=30, description="Labor: replace front lower control arms",
+                            item_type="labor", quantity=2.6, unit_price=150, approval="pending"))
+            db.commit()
+        att = self.saved_id(self.upload(self.owner, PNG, name="arm.png", line_item_id="6", visibility="customer"))
+        self.owner.post("/ro/30/customer-link", data={f"caption_{att}": "Cracked bushing at the frame",
+                                                     "show_bill": "on", "show_photos": "on"})
+        page = self.approval()
+        item = page[page.index("Labor: replace front lower control arms"):]
+        self.assertIn(f"/files/{att}", item)
+        self.assertIn("<figcaption>Cracked bushing at the frame</figcaption>", item)
+        self.assertIn('alt="Cracked bushing at the frame"', item)
+
+    def test_the_job_count_updates_after_an_upload_without_a_reload(self):
+        page = self.owner.get("/ro/30").text
+        card = page[page.index('id="job-media"'):page.index('id="inspection"')]
+        self.assertIn('li data-shared="1"', card)  # the video already shared on the struts job
+        self.assertIn("var SHOW_SHARED = true;", card)
+        self.assertIn("find('data-job-count', name)", card)
+        self.assertIn("var SHOW_SHARED = false;", self.tech.get("/ro/30").text)
+
     def test_nothing_is_texted(self):
         self.link()
         self.approval()

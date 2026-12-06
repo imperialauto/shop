@@ -844,8 +844,22 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
         "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
         "own_shop_setup": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) != 1,
-        **_tech_cells(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
+
+
+def _guide_team(db: Session, user: User) -> dict:
+    """Owner-only: each office login's tips on/off and lessons done, once the staff_guide table exists."""
+    if user.role != "owner":
+        return {}
+    from app import staff_guide
+    try:
+        if not staff_guide.ready(db):
+            return {}
+        return {"guide_on": True, "guide_team": staff_guide.team_view(db), "guide_total": len(staff_guide.KEYS)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _tech_cells(db: Session, user: User) -> dict:
