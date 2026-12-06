@@ -83,16 +83,16 @@ def row(db: Session, ro_id: int, create: bool = False) -> CustomerLink | None:
         return None
     found = db.get(CustomerLink, ro_id)
     if found is None and create:
-        # Two requests can make the job's row at once (an upload's captions and a "why" note saved right
-        # after, or a customer opening the page): the second one picks up the row the first one made
-        # instead of failing with a duplicate key.
-        from sqlalchemy.exc import IntegrityError
-        try:
-            with db.begin_nested():
-                found = CustomerLink(repair_order_id=ro_id, open_count=0)
-                db.add(found)
-        except IntegrityError:
+        # Two saves at once (a double tap, or the customer opening the page twice) would both insert and one
+        # would fail, so insert only if nobody has, then load the row either way.
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+            db.execute(insert(CustomerLink).values(repair_order_id=ro_id, open_count=0)
+                       .on_conflict_do_nothing(index_elements=["repair_order_id"]))
             found = db.get(CustomerLink, ro_id, populate_existing=True)
+        else:
+            found = CustomerLink(repair_order_id=ro_id, open_count=0)
+            db.add(found)
     return found
 
 
