@@ -1,0 +1,142 @@
+{# Photos and videos on each estimate job, with why it's needed. The customer sees them under that job on their
+   link and on the approval page, where they approve or decline the whole job. #}
+{% if job_media %}
+{% set office = user.role in ("owner", "admin", "office") %}
+{% set jq = request.query_params %}
+<div class="card mb-4" id="job-media">
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-1">Photos &amp; videos for each job · customer sees this</h3>
+  <p class="text-stone-500 text-xs mb-3">Show what's broken, missing or worn, and say why the job is needed. It shows under that job on their link and approval page. Saving texts nobody.</p>
+  {% if jq.get('upload') == 'failed' %}<p class="text-sm text-red-400 mb-2" role="alert">Nothing was saved: {{ jq.get('why', 'try again') }}</p>
+  {% elif jq.get('noted') %}<p class="text-sm text-green-400 mb-2" role="status">Saved. It shows on their link. Nothing was texted.</p>{% endif %}
+  <div class="space-y-4">
+    {% for job in job_media %}
+    <div id="job-{{ job.slug }}" class="pt-3" style="border-top:1px solid var(--imp-line,#333);" data-job-block="{{ job.name }}">
+      <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
+        <strong class="text-sm text-stone-200">{{ job.name }}</strong>
+        <span class="text-xs text-stone-500" data-job-count="{{ job.name }}">{% if job.files %}{{ job.files|length }} file{{ 's' if job.files|length != 1 }}{% if office %} · {{ job.shared }} on their link{% endif %}{% else %}No photos or videos yet{% endif %}</span>
+      </div>
+      <ul class="flex gap-2 flex-wrap mb-2" data-job-files="{{ job.name }}" style="list-style:none; padding:0; margin:0;">
+        {% for a in job.files %}
+        <li data-shared="{{ '1' if a.visibility == 'customer' else '0' }}"><a href="/ro/{{ ro.id }}/attachments/{{ a.id }}" target="_blank" rel="noopener" title="{{ a.filename }} · {{ 'Customer sees it' if a.visibility == 'customer' else 'Shop only' }}" style="display:block; position:relative;">
+          {% if a.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}
+          <video src="/ro/{{ ro.id }}/attachments/{{ a.id }}#t=0.1" preload="metadata" muted playsinline aria-label="{{ job.name }} video" style="width:96px; height:72px; object-fit:cover; border-radius:6px; background:#000; {{ 'outline:2px solid #22c55e;' if a.visibility == 'customer' }}"></video>
+          <span aria-hidden="true" style="position:absolute; left:6px; bottom:4px; font-size:11px; color:#fff; text-shadow:0 1px 2px #000;">▶ video</span>
+          {% elif a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}
+          <img src="/ro/{{ ro.id }}/attachments/{{ a.id }}" alt="{{ job.name }} photo" loading="lazy" style="width:96px; height:72px; object-fit:cover; border-radius:6px; {{ 'outline:2px solid #22c55e;' if a.visibility == 'customer' }}">
+          {% else %}<span class="inline-flex items-center justify-center text-xs text-stone-400" style="width:96px; height:72px; border:1px solid var(--imp-line,#444); border-radius:6px;">{{ 'PDF' if a.content_type == 'application/pdf' else 'HEIC' }}</span>{% endif %}
+        </a></li>
+        {% endfor %}
+      </ul>
+      <form method="post" action="/ro/{{ ro.id }}/attachments" enctype="multipart/form-data" class="flex items-center gap-2 flex-wrap" data-job-upload="{{ job.name }}">
+        <input type="hidden" name="estimate_job" value="{{ job.name }}">
+        <label class="btn-secondary text-sm" style="min-height:44px; display:inline-flex; align-items:center; padding:0 14px; cursor:pointer;">
+          + Photo or video
+          <input type="file" name="files" accept="image/*,video/*" multiple class="sr-only" style="position:absolute; width:1px; height:1px; opacity:0;" aria-label="Add photos or videos to {{ job.name }}">
+        </label>
+        {% if office %}
+        <label class="text-xs text-stone-300 inline-flex items-center gap-2" style="min-height:44px;"><input type="checkbox" name="visibility" value="customer" checked> Customer sees it</label>
+        {% endif %}
+        <input name="caption" class="form-input" style="min-height:44px; flex:1 1 180px;" maxlength="140" placeholder="What it shows (optional)" aria-label="What the {{ job.name }} photos show">
+        <noscript><button type="submit" class="btn-primary" style="min-height:44px">Upload</button></noscript>
+        <span class="text-xs" data-job-note="{{ job.name }}" role="status" style="flex-basis:100%;"></span>
+      </form>
+      {% if office %}
+      <form method="post" action="/ro/{{ ro.id }}/job-notes" class="mt-2" data-job-why="{{ job.name }}">
+        <input type="hidden" name="job" value="{{ job.name }}">
+        <label class="form-label" for="why-{{ job.slug }}">Why this job is needed <span class="text-stone-500">(customer reads this)</span></label>
+        <textarea id="why-{{ job.slug }}" name="why" rows="3" maxlength="600" class="form-input" style="min-height:72px" placeholder="e.g. Both front air struts are leaking and the truck sits low overnight. This replaces them with regular shocks and springs so it can't happen again.">{{ job.why }}</textarea>
+        <div class="flex items-center gap-2 mt-1">
+          <button type="submit" class="btn-secondary text-sm" style="min-height:44px">Save why</button>
+          <span class="text-xs" data-job-why-note="{{ job.name }}" role="status"></span>
+        </div>
+      </form>
+      {% elif job.why %}<p class="text-sm text-stone-300 mt-2" style="white-space:pre-line;">{{ job.why }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="text-stone-500 text-xs mt-3">Photos up to 10 MB, videos up to 100 MB (about a minute on a phone). {% if not office %}The office decides what the customer sees.{% endif %}</p>
+  <script>
+    (function () {
+      if (!window.FormData || !window.XMLHttpRequest) return;
+      var SHOW_SHARED = {{ 'true' if office else 'false' }};
+      function find(attr, name) {
+        var hit = null;
+        document.querySelectorAll('[' + attr + ']').forEach(function (el) { if (el.getAttribute(attr) === name) hit = el; });
+        return hit;
+      }
+      function thumb(f, name) {
+        var li = document.createElement('li'), a = document.createElement('a');
+        li.setAttribute('data-shared', f.visibility === 'customer' ? '1' : '0');
+        a.href = f.url; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'display:block;position:relative;';
+        var look = 'width:96px;height:72px;object-fit:cover;border-radius:6px;' + (f.visibility === 'customer' ? 'outline:2px solid #22c55e;' : '');
+        if (/^video\//.test(f.content_type)) {
+          var v = document.createElement('video');
+          v.src = f.url + '#t=0.1'; v.preload = 'metadata'; v.muted = true; v.setAttribute('playsinline', '');
+          v.style.cssText = look + 'background:#000;';
+          a.appendChild(v);
+          var tag = document.createElement('span'); tag.textContent = '▶ video';
+          tag.style.cssText = 'position:absolute;left:6px;bottom:4px;font-size:11px;color:#fff;text-shadow:0 1px 2px #000;';
+          a.appendChild(tag);
+        } else if (/^image\/(jpeg|png|webp)$/.test(f.content_type)) {
+          var img = document.createElement('img'); img.src = f.url; img.alt = name + ' photo'; img.style.cssText = look;
+          a.appendChild(img);
+        } else { a.textContent = f.content_type === 'application/pdf' ? 'PDF' : 'HEIC'; a.className = 'text-xs text-stone-400'; }
+        li.appendChild(a);
+        return li;
+      }
+      document.querySelectorAll('form[data-job-upload]').forEach(function (form) {
+        var name = form.getAttribute('data-job-upload'), pick = form.querySelector('input[type=file]');
+        var note = find('data-job-note', name), list = find('data-job-files', name);
+        pick.addEventListener('change', function () {
+          if (!pick.files || !pick.files.length) return;
+          var data = new FormData(form), count = pick.files.length;
+          if (!form.querySelector('[name=visibility]')) data.append('visibility', 'internal');
+          else if (!form.querySelector('[name=visibility]').checked) data.append('visibility', 'internal');
+          var xhr = new XMLHttpRequest();
+          xhr.open('POST', form.action);
+          xhr.setRequestHeader('Accept', 'application/json');
+          note.className = 'text-xs text-stone-400';
+          note.textContent = 'Uploading ' + count + ' file' + (count === 1 ? '' : 's') + '…';
+          xhr.upload.onprogress = function (e) {
+            if (e.lengthComputable) note.textContent = 'Uploading ' + count + ' file' + (count === 1 ? '' : 's') + '… ' + Math.round(e.loaded * 100 / e.total) + '%';
+          };
+          xhr.onerror = function () { note.className = 'text-xs text-red-400'; note.textContent = 'Nothing was saved. Check the signal and try again.'; };
+          xhr.onload = function () {
+            var out;
+            try { out = JSON.parse(xhr.responseText); } catch (e) { out = { saved: [], rejected: [xhr.status === 413 ? 'too big for one upload' : 'the upload did not go through'] }; }
+            if (!out.saved && out.detail) out = { saved: [], rejected: [String(out.detail)] };
+            (out.saved || []).forEach(function (f) { list.appendChild(thumb(f, name)); });
+            var counter = find('data-job-count', name);
+            if (counter && (out.saved || []).length) {
+              var total = list.querySelectorAll('li').length, shared = list.querySelectorAll('li[data-shared="1"]').length;
+              counter.textContent = total + ' file' + (total === 1 ? '' : 's') + (SHOW_SHARED ? ' · ' + shared + ' on their link' : '');
+            }
+            var n = (out.saved || []).length, bad = (out.rejected || []).join('; ');
+            note.className = 'text-xs ' + (n ? 'text-green-400' : 'text-red-400');
+            note.textContent = n ? ('Saved ' + n + ' file' + (n === 1 ? '' : 's') + (bad ? '. Not saved: ' + bad : '. Nothing was texted.')) : ('Nothing was saved: ' + (bad || 'try again'));
+            pick.value = '';
+            if (n && form.querySelector('[name=caption]')) form.querySelector('[name=caption]').value = '';
+            if (n && window.refreshPhotosCard) window.refreshPhotosCard();
+          };
+          xhr.send(data);
+        });
+      });
+      document.querySelectorAll('form[data-job-why]').forEach(function (form) {
+        var name = form.getAttribute('data-job-why'), note = find('data-job-why-note', name);
+        form.addEventListener('submit', function (e) {
+          if (!window.fetch) return;
+          e.preventDefault();
+          note.className = 'text-xs text-stone-400'; note.textContent = 'Saving…';
+          fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+            .then(function (res) {
+              note.className = 'text-xs ' + (res.ok ? 'text-green-400' : 'text-red-400');
+              note.textContent = res.ok ? (res.j.why ? 'Saved. It shows on their link. Nothing was texted.' : 'Cleared.') : ('Not saved: ' + (res.j.detail || 'try again'));
+            })
+            .catch(function () { note.className = 'text-xs text-red-400'; note.textContent = 'Not saved. Check the signal and try again.'; });
+        });
+      });
+    })();
+  </script>
+</div>
+{% endif %}

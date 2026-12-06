@@ -244,7 +244,10 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
     split = lines(ro)
     notes, main, optional, declined = split["notes"], split["listed"], split["optional"], split["declined"]
 
-    for li in notes:  # $0 note lines: findings, diagnostic credit
+    from app import customer_links
+    for li in notes:  # $0 note lines: findings, diagnostic credit; never the shop's own working notes
+        if customer_links.shop_only(li):
+            continue
         story += [para(li.description), Spacer(1, 4)]
 
     def item_table(lines, money_rows, strike=False, plain=False):
@@ -252,6 +255,7 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
         for li in lines:
             # Under an add-ons heading the shop's OPTIONAL prefix only repeats the heading (Dec 5).
             name = plain_name(li) if plain else li.description
+            name = customer_links.strip_shop_asides(name)  # no "(budget; ...)" working notes (Dec 5)
             rows.append([para(name, "struck" if strike else "cell"), _qty(li), _money(li.unit_price),
                          "declined" if strike else _money(li.total)])
         first_total = len(rows)

@@ -65,6 +65,10 @@
     .thumbs figure { margin: 0; }
     .thumbs img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; display: block; }
     .thumbs figcaption { font-size: 12px; color: var(--imp-muted); margin-top: 3px; }
+    .thumbs figure.vid { grid-column: 1 / -1; }
+    .thumbs video { width: 100%; max-height: 70vh; border-radius: 8px; display: block; background: #000; }
+    .job-why td { padding-top: 2px; }
+    .job-why .why { font-size: 13.5px; line-height: 1.45; white-space: pre-line; color: var(--imp-ink, inherit); }
     .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--imp-line); }
     .finding:first-child { border-top: 0; }
     @media (min-width: 900px) {
@@ -86,6 +90,7 @@
   </div>
 </div>
 
+{% if as_sent_preview %}<div role="note" style="background:#3A0A5A; color:#F1EDF4; border-bottom:2px solid var(--imp-gold); padding:8px 16px; font-size:13px; text-align:center;">Staff preview: shown as the customer will see it once the approval text goes out. Only you see this line.</div>{% endif %}
 <nav class="status-navigation{{ ' wide' if cl }}" aria-label="Return to Imperial website">
   <a href="/site/">← Imperial website home</a>
   <a href="/site/status">Look up another vehicle</a>
@@ -97,7 +102,7 @@
   <div class="card">
     <div class="label">Vehicle</div>
     <div class="vehicle-name">{{ ro.vehicle.label }}</div>
-    {% if ro.vehicle.engine %}<div style="font-size:13px; color:var(--imp-muted); margin-top:2px;">{{ ro.vehicle.engine }}</div>{% endif %}
+    {% if ro.vehicle.engine_label %}<div style="font-size:13px; color:var(--imp-muted); margin-top:2px;">{{ ro.vehicle.engine_label }}</div>{% endif %}
 
     <div style="margin-top:14px;">
       <div class="label">Status</div>

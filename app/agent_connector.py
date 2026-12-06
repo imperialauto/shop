@@ -438,12 +438,16 @@ def _call_estimate_pdf(db, key, a: _Job):
 class _Photo(BaseModel):
     job_id: int = Field(gt=0)
     image_base64: str = Field(min_length=8, max_length=14_000_000,
-                              description="The photo (JPG, PNG, WebP or HEIC) or PDF, base64 encoded. Up to 10 MB.")
+                              description="The photo (JPG, PNG, WebP or HEIC), short video (MP4, MOV, WebM) or PDF, "
+                                          "base64 encoded. Up to 10 MB here; bigger videos go up from the job page.")
     filename: str | None = Field(default=None, max_length=200)
     caption: str | None = Field(default=None, max_length=140, description="Short caption the customer reads.")
     line_id: int | None = Field(default=None, gt=0, description="Estimate line it shows, so it sits under that line.")
     finding: str | None = Field(default=None, max_length=80,
                                 description="Inspection area it shows (e.g. Fluids and leaks), so it sits under that finding.")
+    job: str | None = Field(default=None, max_length=80,
+                            description="Estimate job it shows (the [Job name] on its lines, e.g. Front air struts), so it "
+                                        "sits inside that job where the customer approves or declines it.")
     show_customer: bool = Field(default=False, description="True only when the owner said the customer should see it.")
 
 
@@ -489,17 +493,23 @@ def _call_add_photo(db, key, a: _Photo):
     if not data or len(data) > ro_evidence.MAX_BYTES:
         raise HTTPException(422, "The file has to be under 10 MB.")
     if kind is None:
-        raise HTTPException(422, "That isn't a photo (JPG, PNG, WebP, HEIC) or PDF.")
+        raise HTTPException(422, "That isn't a photo (JPG, PNG, WebP, HEIC), video (MP4, MOV, WebM) or PDF.")
     if a.line_id is not None and db.query(LineItem).filter(
             LineItem.id == a.line_id, LineItem.repair_order_id == ro.id).first() is None:
         raise HTTPException(422, "That line isn't on this job.")
     finding = " ".join((a.finding or "").split())
     if finding and finding.casefold() not in {r.area.casefold() for r in ro_evidence.inspection_for(db, ro.id)}:
         raise HTTPException(422, "That finding isn't on this job's inspection. Use one of its areas, or leave it out.")
+    job = None
+    if a.job and not a.line_id and not finding:
+        names = {n.casefold(): n for n in ro_evidence.jobs_on_estimate(ro)}
+        job = names.get(" ".join(a.job.split()).casefold())
+        if job is None:
+            raise HTTPException(422, "That job isn't on this estimate. Use the [Job name] on its lines, or leave it out.")
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic",
-           "application/pdf": "pdf"}[kind]
+           "application/pdf": "pdf", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}[kind]
     name = ((a.filename or "").rsplit("/", 1)[-1].strip() or f"photo.{ext}")[:200]
-    att = RoAttachment(repair_order_id=ro.id, line_item_id=a.line_id, filename=name, content_type=kind,
+    att = RoAttachment(repair_order_id=ro.id, line_item_id=a.line_id, estimate_job=job, filename=name, content_type=kind,
                        size=len(data), data=data, visibility="customer" if a.show_customer else "internal",
                        uploaded_by=f"assistant:{key.name}"[:64])
     db.add(att)
@@ -512,7 +522,7 @@ def _call_add_photo(db, key, a: _Photo):
                       f"{name} ({'customer sees it' if a.show_customer else 'shop only'})")
     db.commit()
     return {"job_id": ro.id, "photo_id": att.id, "shown_to_customer": a.show_customer, "line_id": a.line_id,
-            "finding": finding or None, "caption": caption or None,
+            "finding": finding or None, "job": job, "caption": caption or None,
             "caption_saved": noted if (caption or finding) else None,
             "note": "Saved on the job. Nothing was sent to anyone."
                     + ("" if noted else " The caption and finding wait for the customer-link database update.")}
@@ -558,8 +568,8 @@ TOOLS = {
                           "the link, what it shows, the total, paid and balance it shows, and when the customer last "
                           "opened it. Makes the link if the job has none. Never sends it: the owner decides whether to "
                           "text it.", _Job, _call_customer_link, False),
-    "add_job_photo": ("estimates:write", "Save a photo (or PDF) on a job, with an optional caption, the estimate "
-                      "line or inspection finding it shows, and whether the customer sees it on their link "
+    "add_job_photo": ("estimates:write", "Save a photo, short video or PDF on a job, with an optional caption, the "
+                      "estimate job, line or inspection finding it shows, and whether the customer sees it on their link "
                       "(show_customer, only when the owner says so; otherwise shop only). Nothing is sent to anyone.",
                       _Photo, _call_add_photo, False),
     "start_estimate": ("estimates:write", "Start a job with draft estimate lines. Nothing is sent to the customer.",

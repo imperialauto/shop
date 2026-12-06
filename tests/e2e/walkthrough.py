@@ -879,15 +879,20 @@ def flows(page, device):
         box = card.locator("input[name=scopes][value='settings:prices']")
         box.scroll_into_view_if_needed()
         assert box.is_visible(), "price box hidden"
+        # Dec 5: flipping a switch saves it on its own (Jae ticked two and they never saved).
+        assert not card.get_by_role("button", name="Save changes").is_visible(), "Save button still shown"
         box.check()
-        save = card.get_by_role("button", name="Save changes")
-        save.scroll_into_view_if_needed()
-        right = save.bounding_box()["x"] + save.bounding_box()["width"]
-        assert right <= page.viewport_size["width"], "Save changes is off the screen"
-        save.click()
-        page.wait_for_selector("text=Saved.")
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()  # the real outcome: still on after coming back
         card = page.locator("#assistant-key-list > div", has_text="Claude connector")
-        assert card.locator("input[value='settings:prices']").is_checked()
+        assert card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay on"
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        box.uncheck()
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert not card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay off"
         measure(page, "settings-key-saved", device, 200, [])
         extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
         revoke = extra.get_by_role("button", name="Revoke")
@@ -972,6 +977,57 @@ def flows(page, device):
         finally:
             visitor_context.close()
     step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
+
+
+    def job_photos_and_videos():
+        """Dec 6, Jae: no place to upload photos and videos so the customer sees what she's approving. Upload a video
+        and a photo to one estimate job and its why note, then open her link and approval page with no sign-in: they
+        sit inside that job, and the video loads and plays in place."""
+        root = Path(__file__).resolve().parents[2]
+        webm = (root / "tests" / "fixtures" / "sample-clip.webm").read_bytes()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/11", wait_until="networkidle")
+        block = page.locator("[data-job-block='Front air struts']")
+        block.scroll_into_view_if_needed()
+        files = block.locator("[data-job-files='Front air struts'] li")
+        before = files.count()
+        add = block.get_by_text("+ Photo or video")
+        box = add.bounding_box()
+        assert box and box["x"] + box["width"] <= page.viewport_size["width"], "+ Photo or video is off the screen"
+        block.locator("input[type=file]").set_input_files([
+            {"name": f"strut-{device}.webm", "mimeType": "video/webm", "buffer": webm},
+            {"name": f"strut-{device}.png", "mimeType": "image/png", "buffer": ITEM_PNG}])
+        expect(block.locator("[data-job-note='Front air struts']")).to_contain_text("Saved 2 files", timeout=20000)
+        expect(files).to_have_count(before + 2)
+        block.locator("textarea[name=why]").fill("Both front air struts leak, so the truck sits low overnight.")
+        block.get_by_role("button", name="Save why").click()
+        expect(block.locator("[data-job-why-note='Front air struts']")).to_contain_text("Saved", timeout=10000)
+        assert not errors, errors
+        measure(page, "job-media-staff", device, 200, [])
+
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            for path, inside, label in (("/status/walkthrough-job-media-token", "[data-job-why='Front air struts']", "customer-link-job-media"),
+                                        ("/sign/ro/walkthrough-job-media-token", ".job-group[data-job='Front air struts']", "approval-job-media")):
+                v.goto(BASE + path, wait_until="networkidle")
+                assert "/login" not in v.url, "customer page asked for a sign-in"
+                job = v.locator(inside)
+                assert "truck sits low overnight" in job.inner_text(), "why note missing under the job"
+                video = job.locator("video").last
+                video.scroll_into_view_if_needed()
+                assert video.get_attribute("playsinline") is not None, "video would leave the page on an iPhone"
+                v.wait_for_function("(el) => el.readyState >= 1", arg=video.element_handle(), timeout=15000)
+                vbox = video.bounding_box()
+                assert vbox and vbox["width"] >= 200 and vbox["x"] + vbox["width"] <= v.viewport_size["width"] + 1, vbox
+                video.evaluate("(el) => { el.muted = true; return el.play(); }")
+                v.wait_for_function("(el) => el.currentTime > 0", arg=video.element_handle(), timeout=15000)
+                assert job.locator("img").count() >= 1, "photo missing under the job"
+                measure(v, label, device, 200, [])
+        finally:
+            visitor_context.close()
+    step("photos and videos on each job, on her link and approval page", device, job_photos_and_videos)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
