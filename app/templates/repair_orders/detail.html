@@ -137,16 +137,37 @@
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Details</h3>
     <p class="text-stone-400 text-sm">Status: <span class="text-stone-200">{{ ro.status.replace('_',' ').title() }}</span></p>
     {% if user.role != 'tech' %}
-    <form method="post" action="/ro/{{ ro.id }}/assign" class="mt-1 flex items-center gap-2">
+    <form method="post" action="/ro/{{ ro.id }}/assign" class="mt-1 flex items-center gap-2" id="tech">
       <label class="text-stone-400 text-sm" for="assign-tech">Tech:</label>
-      <select id="assign-tech" name="assigned_tech_id" class="form-select" style="width:auto" onchange="this.form.submit()">
+      <select id="assign-tech" name="assigned_tech_id" class="form-select" style="width:auto; max-width:100%" onchange="this.form.submit()">
         <option value="">Unassigned</option>
-        {% for t in techs %}<option value="{{ t.id }}" {% if ro.assigned_tech_id == t.id %}selected{% endif %}>{{ t.full_name or t.username }}</option>{% endfor %}
+        {% for t in techs %}<option value="{{ t.id }}" {% if ro.assigned_tech_id == t.id %}selected{% endif %}>{{ tech_label(t, (tech_contacts or {}).get(t.id)) }}</option>{% endfor %}
+        {% if user.role == 'owner' and tech_contacts is not none and tech_link_on %}<option value="add">+ Add a tech</option>{% endif %}
       </select>
       <noscript><button class="btn-secondary" type="submit">Save</button></noscript>
     </form>
+    {% if tech_link %}
+    <div class="mt-2" data-tech-link>
+      {% if tech_link.note %}
+      <div class="text-sm rounded px-3 py-2 mb-2 {{ 'bg-green-900 border border-green-700 text-green-200' if tech_link.note.ok else 'bg-red-900 border border-red-700 text-red-200' }}">
+        {{ tech_link.note.said }}{% if tech_link.note.ok and tech_link.paused %} Texts are paused, so it goes out when sending resumes.{% endif %}
+        {% if tech_link.note.url %}<div class="mt-1 text-xs" style="word-break:break-all;">Their link: <span data-tech-url>{{ tech_link.note.url }}</span> <button type="button" class="btn-secondary" style="padding:2px 8px; font-size:12px;" onclick="navigator.clipboard && navigator.clipboard.writeText(this.parentNode.querySelector('[data-tech-url]').textContent).then(()=>{this.textContent='Copied'})">Copy</button></div>{% endif %}
+      </div>
+      {% endif %}
+      {% if tech_link.problem %}
+        <p class="text-stone-400 text-xs">{{ tech_link.problem }}{% if not tech_link.has_cell and user.role == 'owner' %} <a href="/settings#team" class="text-gold-400 hover:underline">Team</a>{% endif %}</p>
+      {% else %}
+      <form method="post" action="/ro/{{ ro.id }}/text-tech-link">
+        <button type="submit" class="btn-secondary" style="min-height:44px; width:100%;">{{ 'Text a new job link' if tech_link.latest and tech_link.latest.live else 'Text job link' }} to {{ tech_link.name }}</button>
+      </form>
+      {% endif %}
+      {% if tech_link.latest %}
+      <p class="text-stone-400 text-xs mt-1">Link to {{ tech_link.latest.tech }} {{ tech_link.latest.at }}{% if tech_link.latest.state %}, {{ tech_link.latest.state }}{% endif %}{% if tech_link.latest.opened %}. Opened {{ tech_link.latest.opened }}{% endif %}{% if not tech_link.latest.live %}. That link no longer works{% endif %}.</p>
+      {% endif %}
+    </div>
+    {% endif %}
     {% else %}
-    <p class="text-stone-400 text-sm mt-1">Tech: <span class="text-stone-200">{{ ro.assigned_tech.full_name if ro.assigned_tech else 'Unassigned' }}</span></p>
+    <p class="text-stone-400 text-sm mt-1">Tech: <span class="text-stone-200">{{ (ro.assigned_tech.full_name or ro.assigned_tech.username) if ro.assigned_tech else 'Unassigned' }}</span></p>
     {% endif %}
     <p class="text-stone-400 text-xs mt-1">
       <a href="/status/{{ ro.public_token }}" target="_blank" class="text-gold-400 hover:underline">Customer status page →</a>
@@ -622,6 +643,26 @@
         document.querySelectorAll('[' + attr + ']').forEach(function (el) { if (el.getAttribute(attr) === area) hit = el; });
         return hit;
       }
+      // After an item upload, redraw Photos & files from the server so the new photo shows there
+      // (with its Move and Hide controls) without a page reload.
+      function refreshPhotosCard() {
+        var card = document.getElementById('evidence');
+        if (!card || !window.DOMParser) return;
+        fetch(window.location.pathname, { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
+          .then(function (r) { return r.ok ? r.text() : null; })
+          .then(function (html) {
+            if (!html) return;
+            var fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('evidence');
+            if (!fresh) return;
+            card.replaceWith(fresh);
+            fresh.querySelectorAll('script').forEach(function (old) {
+              var s = document.createElement('script');
+              s.textContent = old.textContent;
+              old.replaceWith(s);
+            });
+          })
+          .catch(function () {});
+      }
       pick.addEventListener('change', function () {
         if (!current || !pick.files || !pick.files.length) return;
         var area = current, note = find('data-area-note', area), list = find('data-area-photos', area);
@@ -644,6 +685,7 @@
               li.appendChild(a); list.appendChild(li);
             });
             var n = (out.saved || []).length, bad = (out.rejected || []).join('; ');
+            if (n) refreshPhotosCard();
             note.className = 'text-xs ' + (n ? 'text-green-400' : 'text-red-400');
             note.textContent = n ? ('Saved ' + n + ' photo' + (n === 1 ? '' : 's') + (bad ? '. Not saved: ' + bad : '')) : ('Nothing was saved: ' + (bad || 'try again'));
           })
@@ -653,6 +695,7 @@
   </script>
 </div>
 
+{% if customer_link %}{% include "repair_orders/_customer_link_card.html" %}{% endif %}
 {% include "repair_orders/_photos_card.html" %}
 
 {% include "repair_orders/_parts_card.html" %}

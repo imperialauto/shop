@@ -19,6 +19,7 @@ LABELS = {
     "owner_stuck": "Stuck jobs", "owner_leads": "Open leads",
     "dashboard_reply": "Reply sent from dashboard",
     "cust_followup": "Automatic customer follow-up",
+    "tech_link": "Job link to a tech",
 }
 DEFAULTS = {"quiet_start": "", "quiet_end": "", "off": []}
 
