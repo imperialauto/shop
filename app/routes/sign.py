@@ -45,11 +45,11 @@ def _customer_photos(ro, job_names=()):
         if ro_evidence.is_document(f):  # PDFs show in their own Findings and options card
             continue
         key = customer_links.job_key(getattr(f, "estimate_job", None))
+        caption = (link["photo_notes"].get(str(f.id)) or {}).get("caption") or ""
         if key and key in jobs and not f.line_item_id:
-            caption = (link["photo_notes"].get(str(f.id)) or {}).get("caption") or ""
             by_job.setdefault(key, []).append({"file": f, "caption": caption})
         elif f.line_item_id in shown:
-            by_line.setdefault(f.line_item_id, []).append(f)
+            by_line.setdefault(f.line_item_id, []).append({"file": f, "caption": caption})
         else:
             gallery.append(f)
     notes = {k: v for k, v in link["job_notes"].items() if k in jobs}
