@@ -244,7 +244,10 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
     split = lines(ro)
     notes, main, optional, declined = split["notes"], split["listed"], split["optional"], split["declined"]
 
-    for li in notes:  # $0 note lines: findings, diagnostic credit
+    from app import customer_links
+    for li in notes:  # $0 note lines: findings, diagnostic credit; never the shop's own working notes
+        if customer_links.shop_only(li):
+            continue
         story += [para(li.description), Spacer(1, 4)]
 
     def item_table(lines, money_rows, strike=False, plain=False):
