@@ -74,7 +74,10 @@ def create(request: Request, full_name: str = Form(default=""), username: str = 
         return _back("role", True)
     if not password_ok(password):
         return _back("password", True)
-    if db.query(User).filter(User.username == name).first():
+    from app.tenancy import all_shops
+    with all_shops():  # user names are unique across every shop
+        taken = db.query(User).filter(User.username == name).first()
+    if taken:
         return _back("taken", True)
     db.add(User(username=name, full_name=full_name.strip()[:128] or None, password_hash=hash_password(password),
                 role=role, is_active=True, must_change_password=True))

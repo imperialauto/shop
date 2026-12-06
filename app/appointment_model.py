@@ -2,8 +2,9 @@
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, CheckConstraint, Numeric, UniqueConstraint
 from app.database import Base
+from app.tenancy import ShopScoped
 
-class Appointment(Base):
+class Appointment(ShopScoped, Base):
     __tablename__ = "appointments"
     id = Column(Integer, primary_key=True)
     repair_order_id = Column(Integer, ForeignKey("repair_orders.id"), nullable=False, index=True)
@@ -26,7 +27,7 @@ class Appointment(Base):
     )
 
 
-class BookingSlot(Base):
+class BookingSlot(ShopScoped, Base):
     """A time the shop offers. It is open until an active appointment overlaps it."""
     __tablename__ = "booking_slots"
     id = Column(Integer, primary_key=True)

@@ -31,7 +31,27 @@ BUSINESS = {
         ("Sunday", "Shop closed"),
         ("Roadside and mobile diesel", "24 hours, 7 days"),
     ],
+    "area": "Glendale, Arizona",
+    "imperial": True,
+    "site_home": "/site/",
+    "time_label": "Arizona time",
 }
+
+
+def business() -> dict:
+    """Imperial's details, or another shop's own when its public site is open (multi-shop)."""
+    from app import shop_settings
+    shop_id = shop_settings.other_shop_id()
+    return BUSINESS if shop_id is None else shop_settings.business(shop_id)
+
+
+def business_for(shop_id: int | None) -> dict:
+    """The details of the shop a record belongs to. A customer's private link (status, signing) has no
+    signed-in shop, so the job's own shop decides whose name and phone the customer sees."""
+    from app import shop_settings, tenancy
+    if not tenancy.enabled() or not shop_id or shop_id == tenancy.DEFAULT_SHOP_ID:
+        return BUSINESS
+    return shop_settings.business(shop_id)
 
 
 # Google rating and reviews, copied word for word from the Google Business listing on 2026-11-30.
@@ -282,7 +302,14 @@ def preview_mode() -> bool:
 
 
 def preview_code() -> str:
-    return os.getenv("PREVIEW_ACCESS_CODE", "") if preview_mode() else ""
+    return "" if preview_open() else (os.getenv("PREVIEW_ACCESS_CODE", "") if preview_mode() else "")
+
+
+def preview_open() -> bool:
+    """A test copy with made-up data that anyone with its link may open, with no code and no password:
+    the sign-in page lists its test logins as buttons. Owner, Nov 29 2026: test copies should never need
+    him to type anything. Only ever in preview mode, so never in production."""
+    return preview_mode() and os.getenv("PREVIEW_OPEN_ACCESS", "").lower() == "true"
 
 
 def booking_closed_days() -> set[int]:
@@ -329,13 +356,17 @@ def _with_catalog(service: BookableService, entry: dict) -> BookableService:
     tiers = ()
     if isinstance(entry.get("tiers"), dict):
         try:
-            tiers = tuple((k, VEHICLE_CLASSES[k], float(v)) for k, v in entry["tiers"].items() if k in VEHICLE_CLASSES and float(v) >= 0)
+            saved = entry["tiers"]  # shown smallest vehicle first, whatever order the settings were saved in
+            tiers = tuple((k, VEHICLE_CLASSES[k], float(saved[k])) for k in VEHICLE_CLASSES if k in saved and float(saved[k]) >= 0)
         except (TypeError, ValueError):
             tiers = ()
         if tiers and price is None:
             price = min(t[2] for t in tiers)
         kind = "starting"
     mobile = entry.get("mobile") is True and service.slug in MOBILE_OK_SERVICES
+    from app import shop_settings
+    if service.slug == "oil-change" and shop_settings.other_shop_id() is not None:  # $10.99 a quart is Imperial's price
+        service = replace(service, description=service.description.split(" Plus tax on parts.")[0] + " Plus tax on parts.")
     return replace(service, price=price, minutes=minutes, price_type=kind, mobile=mobile, tiers=tiers,
                    mobile_price=mobile_price if mobile and not tiers else None)
 

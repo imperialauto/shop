@@ -22,8 +22,8 @@ BUCKET_LABELS = {"labor": "Labor", "parts": "Parts", "diag": "Diagnostic", "supp
 
 
 def tax_rate() -> float:
-    from app.routes.invoices import SHOP_TAX_RATE
-    return SHOP_TAX_RATE
+    from app import shop_settings
+    return shop_settings.tax_rate()
 
 
 def part_key(description: str | None) -> str:

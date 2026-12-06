@@ -25,6 +25,9 @@ _banner: dict = {"at": -1e9, "value": None}
 
 
 def config() -> dict:
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:  # Imperial's own offer: never on another shop's site
+        return {**DEFAULTS, "on": False}
     try:
         saved = json.loads(business_settings.raw(SETTING) or "{}")
     except ValueError:

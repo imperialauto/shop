@@ -99,7 +99,9 @@ def packages() -> list[dict]:
     """The owner's saved packages, else the defaults. Never raises."""
     text = business_settings.raw(SETTING)
     if text is None:
-        return clean(DEFAULTS)
+        from app import shop_settings
+        # Another shop starts with no packages: DEFAULTS are Imperial's own prices.
+        return [] if shop_settings.other_shop_id() is not None else clean(DEFAULTS)
     try:
         return clean(json.loads(text))
     except ValueError:
@@ -112,10 +114,10 @@ def find(key: str) -> dict | None:
 
 def totals(package: dict) -> dict:
     """Subtotal, tax (parts only, the one shop rate) and total, the way the invoice works them out."""
-    from app.routes.invoices import SHOP_TAX_RATE  # late import: invoices imports the app's routers
+    from app.shop_settings import tax_rate
     subtotal = round(sum(li["quantity"] * li["unit_price"] for li in package["lines"]), 2)
     parts = sum(li["quantity"] * li["unit_price"] for li in package["lines"] if li["item_type"] == "part")
-    tax = round(parts * SHOP_TAX_RATE, 2)
+    tax = round(parts * tax_rate(), 2)
     return {"subtotal": subtotal, "tax": tax, "total": round(subtotal + tax, 2)}
 
 

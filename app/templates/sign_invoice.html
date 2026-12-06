@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>{{ label }} · Imperial Auto Care</title>
+  <title>{{ label }} · {{ business.name }}</title>
   <meta name="robots" content="noindex, nofollow" />
-  <meta property="og:title" content="Your invoice from Imperial Auto Care" />
-  <meta property="og:description" content="Imperial Auto Care, Glendale AZ. Tap to see your invoice." />
-  <meta property="og:site_name" content="Imperial Auto Care" />
+  <meta property="og:title" content="Your invoice from {{ business.name }}" />
+  <meta property="og:description" content="{{ business.name }}{% if business.imperial %}, Glendale AZ{% elif business.area %}, {{ business.area }}{% endif %}. Tap to see your invoice." />
+  <meta property="og:site_name" content="{{ business.name }}" />
   <meta property="og:type" content="website" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
@@ -52,10 +52,10 @@
 <body>
 
 <div class="top-bar">
-  <div class="logo" aria-hidden="true">I</div>
+  <div class="logo" aria-hidden="true">{{ business.name[:1] }}</div>
   <div>
-    <div class="shop">Imperial Auto Care</div>
-    <div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>
+    <div class="shop">{{ business.name }}</div>
+    {% if business.imperial %}<div class="sub">Glendale, AZ — Auto &amp; Diesel Repair</div>{% elif business.area %}<div class="sub">{{ business.area }}</div>{% endif %}
   </div>
 </div>
 
@@ -157,7 +157,7 @@
     <button type="submit" class="submit-btn" id="sign-submit" onclick="return prepareSubmit()">✓ Sign {{ label }}</button>
   </form>
   {% endif %}
-  <p style="text-align:center; font-size:13px; color:var(--imp-muted); margin-top:18px;">Questions? Text or call us at (480) 914-4144</p>
+  {% if business.phone_display %}<p style="text-align:center; font-size:13px; color:var(--imp-muted); margin-top:18px;">Questions? Text or call us at {{ business.phone_display }}</p>{% endif %}
 </div>
 
 {% if can_sign %}
