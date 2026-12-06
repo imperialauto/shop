@@ -1044,7 +1044,7 @@ def flows(page, device):
         bid.click()
         page.wait_for_selector("text=Bid saved.")
         body = page.inner_text("body")
-        assert "with a 45 min ETA. Waiting on U-Haul." in body, body[:600]
+        assert "with a 45 min eta. waiting on u-haul." in body.lower(), body[:600]  # the heading is shown in capitals
         assert "Job #" not in body, "a bid made a job"
         measure(page, "uhaul-bid-sent", device, 200, [])
         page.goto(BASE + "/uhaul")
