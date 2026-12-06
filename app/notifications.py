@@ -73,7 +73,7 @@ def collect(db: Session, user) -> list[dict]:
                 card = owner_questions.home_card(db, limit=20) or {"items": []}
                 for q in card["items"]:
                     items.append({"key": _key("question", q["question_id"]), "kind": "Question", "tone": "purple",
-                                  "title": q["question"], "detail": f"Asked {q['waiting']} ago" if q.get("waiting") else "Waiting on your answer",
+                                  "title": q["question"], "detail": f"Asked {q['waiting']}" if q.get("waiting") else "Waiting on your answer",
                                   "link": "/questions"})
         except Exception:
             db.rollback()

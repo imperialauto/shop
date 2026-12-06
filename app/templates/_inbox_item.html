@@ -1,0 +1,31 @@
+{# One thing waiting on the owner from elsewhere in the dashboard (app/owner_inbox.py), with its tap actions.
+   Needs: i (owner_inbox item). Every form comes back to /questions. Nothing here texts a customer. #}
+<div class="q-item" id="wait-{{ i.key|replace(':', '-') }}">
+  <div class="q-text">{{ i.title }}</div>
+  {% if i.detail %}<div class="q-detail">{{ i.detail }}</div>{% endif %}
+  <div class="q-meta"><span class="q-kind">{{ i.kind }}</span>{% if i.age %} · {{ i.age }}{% endif %}</div>
+  {% if i.kind == 'Suggestion' %}
+  <form method="post" action="/suggestions/{{ i.suggestion_id }}" class="q-opts">
+    <input type="hidden" name="back" value="/questions">
+    <button class="btn-primary q-opt" name="move" value="approve">Approve</button>
+    <button class="btn-secondary q-opt" name="move" value="pass">Pass</button>
+    <a class="q-link" href="{{ i.link }}">{{ i.link_label }}</a>
+  </form>
+  {% elif i.kind == 'Change' %}
+  <form method="post" action="/changes/{{ i.number }}" class="q-opts">
+    <input type="hidden" name="back" value="/questions">
+    <input type="hidden" name="sha" value="{{ i.sha }}">
+    <button class="btn-primary q-opt" name="decision" value="approved">Yes, approve</button>
+    <button class="btn-secondary q-opt" name="decision" value="not_now">Not now</button>
+    <a class="q-link" href="{{ i.link }}">{{ i.link_label }}</a>
+  </form>
+  {% elif i.kind == 'Text not sent' %}
+  <form method="post" action="/alerts/handled/{{ i.send_id }}" class="q-opts">
+    <input type="hidden" name="back" value="/questions">
+    <button class="btn-secondary q-opt">Mark handled</button>
+    <a class="q-link" href="{{ i.link }}">{{ i.link_label }}</a>
+  </form>
+  {% else %}
+  <div class="q-opts"><a class="btn-secondary q-opt q-go" href="{{ i.link }}">{{ i.link_label }}</a></div>
+  {% endif %}
+</div>

@@ -56,6 +56,26 @@ for offset in range(2, 12):
     for hour in (11, 13, 15):
         start = day.replace(hour=hour)
         db.add(BookingSlot(resource_id="bay-1", starts_at=start.astimezone(timezone.utc), ends_at=(start + timedelta(hours=1)).astimezone(timezone.utc)))
+# Made-up things waiting on the owner for Questions for you: one per device so each can tap its own.
+from app.dispatch_model import DispatchOutbound
+from app.imperial_task_model import PERSONAL_CATEGORY, QUESTION_CATEGORY
+import json as _json
+db.add(ImperialTask(title="Should I book the made-up Fusion for Tuesday at 2?", source="claude_question", external_id="e2e-q1",
+                    category=QUESTION_CATEGORY, status="open", project_key="e2e-q1",
+                    details=_json.dumps({"question": "Should I book the made-up Fusion for Tuesday at 2?", "about": "Sample job 1",
+                                         "options": ["Yes", "Not yet"], "task_key": "e2e-q1"})))
+for device in ("phone", "desktop"):
+    question = f"Which day works for the sample {device} brake job?"
+    db.add(ImperialTask(title=question, source="claude_question", external_id=f"e2e-q-{device}", category=QUESTION_CATEGORY,
+                        status="open", project_key=f"e2e-q-{device}",
+                        details=_json.dumps({"question": question, "options": ["Monday", "Wednesday"], "task_key": f"e2e-q-{device}"})))
+    idea = f"Made-up idea for {device}"
+    db.add(ImperialTask(title=idea, source="claude_suggestion", external_id=f"e2e-s-{device}", category="claude_suggestion",
+                        status="open", details=_json.dumps({"title": idea, "why": "Sample reason.", "stage": "suggested"})))
+db.add(ImperialTask(title="Call back the sample customer about the A/C", source="walkthrough", external_id="e2e-callback",
+                    category=PERSONAL_CATEGORY, status="open", due_at=now + timedelta(days=1, hours=2)))
+db.add_all([DispatchOutbound(dedupe_key="e2e:dashboard:1", kind="dashboard_reply", status="failed", item_id=2),
+            DispatchOutbound(dedupe_key="e2e:reply:2", kind="customer", status="skipped", item_id=2)])
 # Publish the Terms and Privacy pages so the walkthrough checks them as customers see them.
 from app import security_controls
 security_controls.save(db, {"terms_published": True, "privacy_notice_published": True}, "walkthrough")

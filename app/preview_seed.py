@@ -1,7 +1,7 @@
 """Made-up records for a disposable preview. Runs only in preview mode, and only on an empty database."""
 import os
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.appointment_model import Appointment, BookingSlot  # noqa: F401
 from app.appointments import PHOENIX
@@ -76,6 +76,7 @@ def seed() -> bool:
             db.commit()
             seed_uhaul()
             seed_mobile()
+            seed_questions()
             seed_customer_link()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
@@ -100,8 +101,44 @@ def seed() -> bool:
         db.commit()
     seed_uhaul()
     seed_mobile()
+    seed_questions()
     seed_customer_link()
     return True
+
+
+def seed_questions() -> int:
+    """Preview only, with tasks switched on and nothing asked yet: a made-up question, two ideas, a callback for
+    tomorrow and two customer texts that didn't go out, so Questions for you can be tried. Nothing is sent."""
+    from app import owner_questions, suggestions
+    from app.dispatch_model import DispatchItem, DispatchOutbound
+    from app.imperial_task_model import PERSONAL_CATEGORY, QUESTION_CATEGORY, ImperialTask
+    from app.routes import imperial_tasks
+    if not preview_mode() or not imperial_tasks.enabled():
+        return 0
+    with SessionLocal() as db:
+        if db.query(ImperialTask).filter(ImperialTask.category == QUESTION_CATEGORY).count():
+            return 0
+        owner_questions.ask(db, "preview", "Should I book the made-up Fusion for Tuesday at 2?", about="Preview job 1",
+                            options=["Yes", "Not yet"], task_key="preview-1")
+        owner_questions.ask(db, "preview", "Which day works for the sample brake job?", about="Preview job 2",
+                            options=["Monday", "Wednesday", "Friday"], task_key="preview-2")
+        suggestions.add(db, "preview", "Made-up idea: text a reminder the day before each booking",
+                        "Fewer no-shows on the calendar.", "small", None, "Preview sample")
+        approved, _ = suggestions.add(db, "preview", "Made-up idea: one-tap reorder of shop rags",
+                                      "Saves a trip to the store.", "quick", None, "Preview sample")
+        suggestions.decide(db, approved.id, "approve", "preview")
+        db.add(ImperialTask(title="Call back the sample customer about the A/C", source="preview",
+                            external_id="preview-callback", category=PERSONAL_CATEGORY, status="open",
+                            due_at=datetime.now(timezone.utc) + timedelta(days=1, hours=2)))
+        item = DispatchItem(quo_conversation_id="preview-conv", customer_phone="+16025550101",
+                            last_message_id="preview-msg", summary="Made-up customer asked when the deposit is due")
+        db.add(item)
+        db.flush()
+        db.add_all([DispatchOutbound(dedupe_key="preview:dashboard:1", kind="dashboard_reply", status="failed",
+                                     item_id=item.id),
+                    DispatchOutbound(dedupe_key="preview:reply:2", kind="customer", status="skipped", item_id=item.id)])
+        db.commit()
+    return 1
 
 
 _UHAUL_SAMPLES = (

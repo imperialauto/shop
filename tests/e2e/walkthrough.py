@@ -781,7 +781,32 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
-    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
+    def questions_for_you():
+        # Everything waiting on the owner in one place: his questions, ideas, changes, reviews, failed texts.
+        page.goto(BASE + "/dashboard")
+        badge = page.locator("a.nav-item[href='/questions'] span[aria-label$='waiting']")
+        assert badge.count() == 1, "menu count beside Questions for you"
+        page.goto(BASE + "/questions")
+        body = page.inner_text("body")
+        assert "Should I book the made-up Fusion" in body
+        assert "Pending until a set time" in body and "Call back the sample customer" in body
+        measure(page, "questions-before", device, 200, [])
+        waiting = page.locator("#waiting")
+        text = waiting.get_by_role("button", name="Mark handled").first
+        text.click()
+        page.wait_for_url("**/questions?done=send*")
+        assert "Marked handled. Nothing was sent." in page.inner_text("body")
+        idea = page.locator("#waiting .q-item").filter(has_text="Made-up idea for " + device)
+        idea.get_by_role("button", name="Approve").click()
+        page.wait_for_url("**/questions?done=suggestion*")
+        assert "Made-up idea for " + device in page.inner_text("#in-progress")
+        answer = page.locator("#waiting .q-item").filter(has_text="Which day works for the sample " + device)
+        answer.get_by_role("button", name="Wednesday").click()
+        page.wait_for_url("**/questions?saved=*")
+        assert "You said: Wednesday" in page.inner_text("#in-progress")
+        measure(page, "questions-after", device, 200, [])
+
+    for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("Questions for you", questions_for_you), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),

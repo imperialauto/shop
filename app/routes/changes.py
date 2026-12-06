@@ -47,11 +47,13 @@ def changes_page(request: Request, refresh: bool = False, saved: str = "", db: S
 
 
 @router.post("/changes/{number}")
-def decide(number: int, decision: str = Form(...), sha: str = Form(""), note: str = Form(""),
+def decide(number: int, decision: str = Form(...), sha: str = Form(""), note: str = Form(""), back: str = Form(""),
            db: Session = Depends(get_db), user: User = Depends(require_owner)):
     try:
         change_review.record(db, number, sha.strip().lower(), decision, note, f"owner:{user.id}")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     db.commit()
+    if back == "/questions":  # tapped on Questions for you: go back there
+        return RedirectResponse("/questions?done=change#waiting", status_code=303)
     return RedirectResponse(f"/changes?saved={number}#change-{number}", status_code=303)

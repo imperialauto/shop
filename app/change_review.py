@@ -144,6 +144,11 @@ def fetch(force: bool = False, now: float | None = None) -> dict:
     return data
 
 
+def cached() -> dict | None:
+    """The last list fetched, without asking GitHub. None until something has loaded it."""
+    return _cache["data"]
+
+
 def decisions() -> dict:
     """{"249": {"decision": "approved", "sha": "...", "at": "...", "by": "...", "note": "..."}}"""
     try:
