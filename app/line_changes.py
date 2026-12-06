@@ -55,7 +55,7 @@ def edit_problem(li: LineItem, removing: bool = False) -> LineChangeError | None
     """Why this line can't be edited or taken off right now, or None. While an invoice exists, a line
     that was never approved (so never billed) can still be taken off; nothing can be edited."""
     ro = li.repair_order
-    if li.item_type == "discount":
+    if li.item_type == "discount" and not removing:
         return LineChangeError(409, "This is a discount line. Take it off and add the new amount instead.")
     if li.completed_at:
         return LineChangeError(409, "This line is marked done. Reopen it first if it really should change.")
@@ -171,7 +171,12 @@ def remove_sent(db: Session, li: LineItem, actor: str) -> dict:
     ro = li.repair_order
     old = was(li) or {}
     shown_as = old.get("approval") or li.approval
-    if shown_as in ("approved", "pending"):
+    # A discount the shop added after the customer last answered was never part of what they agreed to,
+    # so taking it off (to reword it, say) doesn't list it as removed on their page.
+    last = _last_answer(ro)
+    unseen_discount = (li.item_type == "discount" and li.approval_source == "shop" and li.decided_at is not None
+                       and last is not None and _utc(li.decided_at) > last)
+    if shown_as in ("approved", "pending") and not unseen_discount:
         listed = _removed(ro)
         listed.append({"description": (old.get("description") or li.description)[:200],
                        "total": round(old.get("total", li.total), 2), "was": shown_as})
