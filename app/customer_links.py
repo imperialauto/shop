@@ -34,6 +34,7 @@ SHOWS = {
 }
 NOTE_MAX = 500
 CAPTION_MAX = 140
+JOB_NOTE_MAX = 600
 PAY_LINK_HOSTS = ("intuit.com", "quickbooks.com")
 FINISHED = ("complete", "delivered")
 STATUS_WORDS = {"intake": "Request received", "diagnosing": "Checking it over", "waiting_approval": "Waiting on your okay",
@@ -49,6 +50,9 @@ class CustomerLink(Base):
     top_note = Column(Text)     # short note at the top of the page, in the shop's words
     pay_link = Column(Text)     # QuickBooks card-payment link the owner made for this job
     photo_notes = Column(Text)  # JSON {"<attachment id>": {"caption": "...", "area": "<inspection area>"}}
+    # Why each estimate job is needed, in the shop's words, shown under the job with its photos and videos
+    # (migrations/20261206_job_media.sql). JSON {"<job name, lower case>": "..."}
+    job_notes = Column(Text)
     first_opened_at = Column(DateTime(timezone=True))
     last_opened_at = Column(DateTime(timezone=True))
     open_count = Column(Integer, nullable=False, default=0, server_default="0")
@@ -103,6 +107,7 @@ def settings(db: Session, ro_id: int) -> dict:
         "top_note": (link.top_note or "") if link else "",
         "pay_link": (link.pay_link or "") if link else "",
         "photo_notes": _json(link.photo_notes if link else None, {}),
+        "job_notes": _json(link.job_notes if link else None, {}),
         "first_opened_at": link.first_opened_at if link else None,
         "last_opened_at": link.last_opened_at if link else None,
         "open_count": (link.open_count or 0) if link else 0,
@@ -124,7 +129,7 @@ def clean_pay_link(value: str) -> str | None:
 
 
 def save(db: Session, ro_id: int, actor: str, shows: dict | None = None, top_note: str | None = None,
-         pay_link: str | None = None, photo_notes: dict | None = None) -> CustomerLink:
+         pay_link: str | None = None, photo_notes: dict | None = None, job_notes: dict | None = None) -> CustomerLink:
     """Saves only what is given. Caller commits. Raises ValueError for a pay link that isn't QuickBooks."""
     link = row(db, ro_id, create=True)
     if link is None:
@@ -146,9 +151,43 @@ def save(db: Session, ro_id: int, actor: str, shows: dict | None = None, top_not
             if caption or area:
                 tidy[str(int(att_id))] = {"caption": caption, "area": area}
         link.photo_notes = json.dumps(tidy, sort_keys=True) if tidy else None
+    if job_notes is not None:
+        kept = {}
+        for name, why in job_notes.items():
+            key = job_key(name)
+            why = clean_job_note(why)
+            if key and why:
+                kept[key] = why
+        link.job_notes = json.dumps(kept, sort_keys=True) if kept else None
     link.updated_by = actor[:64]
     link.updated_at = datetime.now(timezone.utc)
     return link
+
+
+def job_key(name: str | None) -> str:
+    """How a job's note is filed: its name, spaces tidied, lower case ("Front air struts" -> "front air struts")."""
+    return " ".join(str(name or "").split())[:80].casefold()
+
+
+def clean_job_note(why: str | None) -> str:
+    """Keeps the shop's line breaks (one reason per line reads well on a phone), drops blank lines and extra spaces."""
+    lines = [" ".join(part.split()) for part in str(why or "").splitlines()]
+    return "\n".join(line for line in lines if line)[:JOB_NOTE_MAX]
+
+
+def set_job_note(db: Session, ro_id: int, job: str, why: str, actor: str) -> bool:
+    """Saves (or clears, when blank) why one estimate job is needed. False when the table isn't there yet."""
+    if not table_ready(db):
+        return False
+    notes = settings(db, ro_id)["job_notes"]
+    key = job_key(job)
+    if not key:
+        return False
+    notes.pop(key, None)
+    if clean_job_note(why):
+        notes[key] = why
+    save(db, ro_id, actor, job_notes=notes)
+    return True
 
 
 def set_photo_note(db: Session, ro_id: int, att_id: int, caption: str, area: str, actor: str) -> bool:
@@ -375,14 +414,21 @@ def as_sent(db: Session, ro, on: bool = True):
 
 
 def photos(db: Session, ro, notes: dict) -> dict:
-    """Customer-visible photos, placed where they belong: under a finding, under a line, or in the rest."""
+    """Customer-visible photos and videos, placed where they belong: under an estimate job, under a finding,
+    under a line, or in the rest. A job photo whose job is no longer on the estimate goes with the rest."""
+    from app import approval_jobs
     from app.routes import ro_evidence
     shared = [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True) if not ro_evidence.is_document(f)]
-    by_area, by_line, rest = {}, {}, []
+    by_area, by_line, by_job, rest = {}, {}, {}, []
     areas = {r.area.casefold(): r.area for r in ro_evidence.inspection_for(db, ro.id)}
+    jobs = {job_key(approval_jobs.job_of(li.description)) for li in ro.line_items if approval_jobs.job_of(li.description)}
     for f in shared:
         note = notes.get(str(f.id)) or {}
         item = {"file": f, "caption": note.get("caption") or ""}
+        job = job_key(getattr(f, "estimate_job", None))
+        if job and job in jobs:
+            by_job.setdefault(job, []).append(item)
+            continue
         # The item the shop put the photo on (#295), else the item named in its caption note.
         area = areas.get((getattr(f, "inspection_area", None) or note.get("area") or "").casefold())
         if f.line_item_id and getattr(f, "inspection_area", None):
@@ -393,7 +439,7 @@ def photos(db: Session, ro, notes: dict) -> dict:
             by_line.setdefault(f.line_item_id, []).append(item)
         else:
             rest.append(item)
-    return {"all": shared, "by_area": by_area, "by_line": by_line, "rest": rest}
+    return {"all": shared, "by_area": by_area, "by_line": by_line, "by_job": by_job, "rest": rest}
 
 
 def pay_options(link_settings: dict) -> dict:
@@ -412,4 +458,4 @@ def page(db: Session, ro) -> dict:
     link = settings(db, ro.id)
     return {"link": link, "shows": link["shows"], "bill": bill(ro), "recommended": recommended(ro),
             "photos": photos(db, ro, link["photo_notes"]), "pay": pay_options(link),
-            "inspection": ro_evidence.inspection_for(db, ro.id)}
+            "inspection": ro_evidence.inspection_for(db, ro.id), "job_key": job_key}
