@@ -150,7 +150,9 @@ class InspectionPhotoTests(unittest.TestCase):
         item = status[brakes:status.index("</li>", brakes)]
         self.assertIn("/status/synthetic-8/files/1", item)
         self.assertNotIn("/status/synthetic-8/files/2", item)
-        gallery = status[status.index("More photos from the shop"):brakes]
+        start = status.index("More photos from the shop")
+        # The gallery sits above the checklist on the plain page and below it on the customer link page.
+        gallery = status[start:brakes] if start < brakes else status[start:]
         self.assertIn("/status/synthetic-8/files/2", gallery)
         self.assertIn("/status/synthetic-8/files/3", gallery)  # Exhaust isn't on the checklist, so nothing hides
         self.assertNotIn("/status/synthetic-8/files/1", gallery)
