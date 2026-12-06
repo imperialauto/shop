@@ -145,7 +145,9 @@ def rows(cells, tolerance: float = 1.6) -> list[list[tuple[float, str]]]:
 _MONEY = re.compile(r"^\(?-?\$?\s*-?[\d,]*\.\d{2}\)?$")
 _QTY = re.compile(r"^\d{1,4}(?:\.\d+)?$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_STOP = ("Core Bank", "Subtotal", "MSDS", "Outstanding Cores", "AZC Savings", "Cores Older")
+_STOP = ("Core Bank", "Subtotal", "MSDS", "Outstanding Cores", "AZC Savings", "Cores Older", "For assistance with")
+# A part number printed on its own row under a part: short, no spaces (a sentence is never one).
+_PART_NO = re.compile(r"^[A-Z0-9][A-Z0-9./-]{1,23}$", re.I)
 
 
 def money(text) -> float | None:
@@ -245,7 +247,7 @@ def _items(page_rows) -> list[dict]:
             if not t:
                 continue
             if x < part_right:
-                if t not in current["parts"]:
+                if _PART_NO.match(t) and t not in current["parts"]:
                     current["parts"].append(t)
             elif t.startswith("SKU-"):
                 current["sku"] = current["sku"] or t[4:]

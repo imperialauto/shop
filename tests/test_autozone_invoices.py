@@ -36,6 +36,7 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(items[3]["name"], "ULTRA BLACK GAS Permatex Ultra Black RTV Silicone Gasket Maker")
         self.assertEqual(items[3]["sku"], "000554295")
         self.assertEqual(items[5]["core"], 22.0)
+        self.assertEqual(items[5]["parts"], ["78DT"])  # the help-line footer under the last part is not a part number
         self.assertEqual(inv["cores_open_total"], 44.0)
         self.assertEqual([(c["part"], c["date"], c["amount"]) for c in inv["cores_open"]],
                          [("GC2", "2026-09-25", 22.0), ("78-T", "2026-10-08", 22.0)])

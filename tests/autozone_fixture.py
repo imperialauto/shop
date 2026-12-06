@@ -40,6 +40,8 @@ ITEMS = [
 ]
 
 FOOTER = [
+    (45, 425, "For assistance with Billing and Credit related issues, please contact our credit team at 866-000-0000. For assistance with paying your"),
+    (45, 412, "invoices online at www.AutoZonePro.com , please call 866-000-0001 or email us at help@example.com."),
     (45, 391, "Core Bank"), (129, 392, "(Not reflected in invoice total)"), (339, 391, "Total Core Bank:    $44.00"),
     (78, 373, "Part #"), (136, 373, "Cores Older Than 3 Days"), (247, 373, "Invoice #"), (304, 373, "Core ID"),
     (364, 373, "Date"), (417, 373, "Core"),
