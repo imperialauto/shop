@@ -474,6 +474,31 @@ def flows(page, device):
         assert not errors, errors
         ctx.close()
 
+    def office_asks_owner():
+        # Julie's login asks from a job, the owner answers on Questions, the answer comes back to her.
+        office = sign_in("office")
+        words = f"Walkthrough question from the {device}: can Pat pick up at 5?"
+        office.goto(f"{BASE}/ro/{context['ro']}")
+        office.locator("#ask-owner summary").click()
+        office.fill("#ask-owner textarea[name=question]", words)
+        office.check("#ask-owner input[name=customer_waiting]")
+        office.click("#ask-owner button[type=submit]")
+        settle(office)
+        assert "Sent to Test." in office.inner_text("#ask-owner"), office.inner_text("#ask-owner")
+        page.goto(BASE + "/questions")
+        item = page.locator(".q-item", has_text=words)
+        assert "From Test" in item.inner_text() and "Customer waiting" in item.inner_text(), item.inner_text()
+        item.locator("input[name=answer]").fill(f"Yes, 5 works ({device})")
+        item.locator("form.q-own button").click()
+        settle()
+        office.goto(BASE + "/questions")
+        mine = office.locator(".q-item", has_text=words)
+        assert f"Yes, 5 works ({device})" in mine.inner_text(), mine.inner_text()
+        mine.locator("button", has_text="Got it, clear").click()
+        settle(office)
+        assert words not in office.inner_text("body")
+        office.context.close()
+
     def new_login_must_change_password():
         name = "newhire" + device[0]
         temporary, chosen = "temporary-pass-only", "my-own-new-password"
@@ -906,7 +931,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("new shop sign-up", shop_signup), ("office limits", office_limits), ("office guided tips", office_guide), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("new shop sign-up", shop_signup), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 

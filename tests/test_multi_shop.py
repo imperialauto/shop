@@ -131,6 +131,26 @@ class MultiShopTests(unittest.TestCase):
             self.assertEqual(owner.get("/changes").status_code, 200)
             self.assertIn('href="/changes"', owner.get("/dashboard").text)
 
+    def test_another_shops_office_has_no_ask_jae_box_and_cannot_send_him_a_question(self):
+        # "Ask Jae" sends Imperial's owner a phone alert; another shop's office must not reach him.
+        with self.on():
+            self.add_test_shop(self.sign_in())
+            with self.Session() as db:
+                shop_id = db.query(Shop).filter(Shop.id != 1).one().id
+                db.add(User(id=50, username="otheroffice", password_hash=hash_password(PASSWORD), role="office",
+                            shop_id=shop_id))
+                theirs = Customer(first_name="Theirs", last_name="Customer", phone="6025550199", shop_id=shop_id)
+                db.add(theirs)
+                db.commit()
+                theirs_id = theirs.id
+            office = self.sign_in("otheroffice")
+            office.post("/settings/change-password", data={"current_password": PASSWORD, "new_password": NEW_PASSWORD})
+            page = office.get(f"/customers/{theirs_id}")
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn('id="ask-owner"', page.text)
+            self.assertEqual(office.post("/questions/ask", data={"question": "Can I give a discount?",
+                                                                  "back": f"/customers/{theirs_id}"}).status_code, 403)
+
     def test_another_shop_never_texts_from_imperials_line_and_its_pos_carry_no_imperial_letters(self):
         import asyncio
         from app import po_numbers
