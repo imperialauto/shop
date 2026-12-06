@@ -48,6 +48,53 @@
     });
   });
 
+  // ── Boxes that save as they're ticked ─────────────────────────────────────
+  // A form with data-autosave posts itself each time one of its boxes changes, and says Saved
+  // under the boxes. Without this script the Save changes button still works. A failed save puts
+  // the box back the way it was, so what's shown is always what's saved.
+  function autosaveInit() {
+    document.querySelectorAll("form[data-autosave]").forEach(function (form) {
+      if (form.__autosaveReady) return;
+      form.__autosaveReady = true;
+      var button = form.querySelector("[data-autosave-button]");
+      if (button) button.style.display = "none";
+      var card = form.parentNode;
+      var hint = card && card.querySelector("[data-autosave-hint]");
+      if (hint) hint.textContent = "Each switch saves as soon as you flip it.";
+    });
+  }
+  document.addEventListener("change", function (event) {
+    var box = event.target;
+    var form = box && box.closest && box.closest("form[data-autosave]");
+    if (!form || box.type !== "checkbox") return;
+    var note = form.querySelector("[data-autosave-note]");
+    var say = function (text) { if (note) note.textContent = text; };
+    var turn = (form.__autosaveTurn || 0) + 1;
+    form.__autosaveTurn = turn;
+    say("Saving…");
+    // One save at a time, each sending the boxes as they stand then, so quick flips land in order.
+    var send = function () {
+      return fetch(form.action, {
+        method: "POST", credentials: "same-origin", body: new FormData(form),
+        headers: { Accept: "application/json" }
+      });
+    };
+    form.__autosaveChain = (form.__autosaveChain || Promise.resolve()).catch(function () {}).then(send);
+    form.__autosaveChain.then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok || !data.saved) throw new Error(data.error || "Couldn't save. Try again.");
+        return data;
+      });
+    }).then(function () {
+      if (form.__autosaveTurn === turn) say("Saved.");
+    }).catch(function (err) {
+      box.checked = !box.checked;
+      say((err && err.message) || "Couldn't save. Try again.");
+    });
+  });
+  document.addEventListener("htmx:load", autosaveInit);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", autosaveInit); else autosaveInit();
+
   // ── Report a problem ──────────────────────────────────────────────────────
   // Delegated, so the button in the menu and the floating one both work after a page loads in place.
   document.addEventListener("click", function (event) {
