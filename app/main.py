@@ -782,8 +782,22 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
                        else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_tech_cells(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
+
+
+def _guide_team(db: Session, user: User) -> dict:
+    """Owner-only: each office login's tips on/off and lessons done, once the staff_guide table exists."""
+    if user.role != "owner":
+        return {}
+    from app import staff_guide
+    try:
+        if not staff_guide.ready(db):
+            return {}
+        return {"guide_on": True, "guide_team": staff_guide.team_view(db), "guide_total": len(staff_guide.KEYS)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _tech_cells(db: Session, user: User) -> dict:
