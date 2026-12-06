@@ -85,6 +85,8 @@
         return li;
       }
       document.querySelectorAll('form[data-job-upload]').forEach(function (form) {
+        if (form.dataset.bound) return;  // this script runs again when Photos & files redraws; bind once
+        form.dataset.bound = '1';
         var name = form.getAttribute('data-job-upload'), pick = form.querySelector('input[type=file]');
         var note = find('data-job-note', name), list = find('data-job-files', name);
         pick.addEventListener('change', function () {
@@ -122,6 +124,8 @@
         });
       });
       document.querySelectorAll('form[data-job-why]').forEach(function (form) {
+        if (form.dataset.bound) return;  // this script runs again when Photos & files redraws; bind once
+        form.dataset.bound = '1';
         var name = form.getAttribute('data-job-why'), note = find('data-job-why-note', name);
         form.addEventListener('submit', function (e) {
           if (!window.fetch) return;

@@ -75,7 +75,8 @@ def ask(db: Session, key, args: QuestionAsk) -> dict:
 def list_questions(db: Session, args: QuestionList) -> dict:
     _on()
     now = owner_questions.utc_now()
-    answers = owner_questions._query(db).filter(owner_questions.ImperialTask.status == owner_questions.ANSWERED) \
+    answers = owner_questions._query(db).filter(owner_questions.ImperialTask.status == owner_questions.ANSWERED,
+                                                owner_questions.ImperialTask.source != owner_questions.STAFF_SOURCE) \
         .order_by(owner_questions.ImperialTask.updated_at).all()
     out = {"waiting_on_owner": [owner_questions.to_json(t, now) for t in owner_questions.waiting(db)],
            "answers_to_pick_up": [owner_questions.to_json(t, now) for t in answers]}
