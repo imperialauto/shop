@@ -55,7 +55,7 @@ def edit_problem(li: LineItem, removing: bool = False) -> LineChangeError | None
     """Why this line can't be edited or taken off right now, or None. While an invoice exists, a line
     that was never approved (so never billed) can still be taken off; nothing can be edited."""
     ro = li.repair_order
-    if li.item_type == "discount":
+    if li.item_type == "discount" and not removing:
         return LineChangeError(409, "This is a discount line. Take it off and add the new amount instead.")
     if li.completed_at:
         return LineChangeError(409, "This line is marked done. Reopen it first if it really should change.")
@@ -171,7 +171,12 @@ def remove_sent(db: Session, li: LineItem, actor: str) -> dict:
     ro = li.repair_order
     old = was(li) or {}
     shown_as = old.get("approval") or li.approval
-    if shown_as in ("approved", "pending"):
+    # A discount the shop added after the customer last answered was never part of what they agreed to,
+    # so taking it off (to reword it, say) doesn't list it as removed on their page.
+    last = _last_answer(ro)
+    unseen_discount = (li.item_type == "discount" and li.approval_source == "shop" and li.decided_at is not None
+                       and last is not None and _utc(li.decided_at) > last)
+    if shown_as in ("approved", "pending") and not unseen_discount:
         listed = _removed(ro)
         listed.append({"description": (old.get("description") or li.description)[:200],
                        "total": round(old.get("total", li.total), 2), "was": shown_as})
@@ -241,16 +246,15 @@ def revision_key(ro: RepairOrder) -> str:
 
 def message(ro: RepairOrder, offer_snap: bool = False) -> str:
     from app import approval_links, snap_offer
-    from app import money_rules
+    from app import customer_links
     s = summary(ro)
-    # The same count the customer sees on the page: every line still waiting on them, $0 lines left out.
-    count = sum(1 for li in ro.line_items if li.item_type != "discount" and li.approval in (None, "pending")
-                and not money_rules.no_charge(li))
+    # The same count the customer sees on the page: one per job, one per loose item, $0 lines left out.
+    words, count = customer_links.to_answer_words(ro)
     v = ro.vehicle
     car = " ".join(str(x) for x in (v.year, v.make, v.model) if x) if v else "vehicle"
     kept = (" Items you already approved stay approved." if s["kept"] else "")
     text = (f"Hi {approval_links.greeting_for(ro)}, we updated the estimate for your {car}. "
-            f"{count} item{'s' if count != 1 else ''} need{'s' if count == 1 else ''} your OK.{kept} "
+            f"{words} need{'s' if count == 1 else ''} your OK.{kept} "
             f"Review and approve here: {approval_links.base_url()}/status/{ro.public_token} "
             "Reply here with any questions. - Imperial Auto Care")
     return snap_offer.add(text, offer_snap)

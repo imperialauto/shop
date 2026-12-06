@@ -24,6 +24,7 @@ from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
 from app.routes import app_live
+from app.routes import tech_link_page
 from app import agent_keys, agent_connector, appointment_feed
 from app.scheduler import start_board_catch_up, start_mail_sync, start_scheduler
 
@@ -75,6 +76,7 @@ app.include_router(live.router, prefix="/live", tags=["live"])
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -116,6 +118,7 @@ app.include_router(messages_page.router, tags=["messages"])
 app.include_router(notifications_page.router, tags=["notifications"])
 app.include_router(app_live.router, tags=["app"])  # live pulse and phone alerts (also registers the push hooks)
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
+app.include_router(tech_link_page.router, tags=["public"])  # a tech's texted job link (/t/...)
 # Internal service-to-service API for the standalone messaging module (see
 # app/routes/internal_messaging.py) — gated by INTERNAL_API_KEY, not a user
 # session, since the caller is another Railway service, not a browser.
@@ -460,7 +463,9 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     user = db.query(User).filter(User.username == username).first()
     # Check a password either way, so a missing username answers no faster than a wrong password.
     password_ok = verify_password(password, user.password_hash if user else _timing_hash())
-    if password == "imperial2024" or not user or user.is_active is False or not password_ok:
+    from app import tech_links  # a links-only tech gets jobs by text and has no login
+    if (password == "imperial2024" or not user or user.is_active is False or not password_ok
+            or tech_links.login_refused(db, user)):
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
@@ -775,9 +780,40 @@ def _settings(request: Request, db: Session, user: User, **extra):
     return templates.TemplateResponse("settings.html", {
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
-        "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
+        "user_success": staff.MESSAGES.get(query.get("user_saved")),
+        "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
+                       else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_assistant_keys(db, user, request), **_calendar_feed(user), **_phone_times(db, user), **extra})
+        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_phone_times(db, user), **extra})
+
+
+def _guide_team(db: Session, user: User) -> dict:
+    """Owner-only: each office login's tips on/off and lessons done, once the staff_guide table exists."""
+    if user.role != "owner":
+        return {}
+    from app import staff_guide
+    try:
+        if not staff_guide.ready(db):
+            return {}
+        return {"guide_on": True, "guide_team": staff_guide.team_view(db), "guide_total": len(staff_guide.KEYS)}
+    except Exception:
+        db.rollback()
+        return {}
+
+
+def _tech_cells(db: Session, user: User) -> dict:
+    """Owner-only: techs' cells and companies for the Team card, once the tech_links tables exist."""
+    if user.role != "owner":
+        return {}
+    from app import tech_links
+    try:
+        if not tech_links.ready(db):
+            return {}
+        return {"tech_cells_on": True, "tech_contacts": tech_links.contacts(db), "pretty_phone": tech_links.pretty}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _push_state() -> str:
@@ -872,14 +908,22 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
     owner = _assistant_owner(request, db)
     form = await request.form()
+    wants_json = "application/json" in request.headers.get("accept", "")  # the boxes save as they're ticked
     try:
         key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
         return _settings(request, db, owner, agent_error=str(exc))
     if key is None:
-        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+        message = "That key is revoked or expired. Create a new one."
+        if wants_json:
+            return JSONResponse({"saved": False, "error": message}, status_code=409)
+        return _settings(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
+    if wants_json:
+        return JSONResponse({"saved": True, "scopes": key.scope_list})
     return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
@@ -935,9 +979,23 @@ def _status_order(db: Session, token: str):
 
 
 def _next_visit(db: Session, ro):
+    """The job's next booked visit: today's or later. A visit that already passed is history, not a booking
+    (found Dec 5: Michaela's page still said "Booked Thu Dec 3, 11:00 AM" two days later)."""
     from app.appointment_model import Appointment
-    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")))
+    from app.appointments import PHOENIX
+    today = datetime.now(PHOENIX).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")),
+                                         Appointment.ends_at >= today)
             .order_by(Appointment.starts_at).first())
+
+
+def _status_photos(db, ro_id: int) -> dict:
+    """The checklist, the photos that sit next to its items, and the job's other photos (PDF reports are listed
+    on their own, as customer_docs)."""
+    inspection = ro_evidence.inspection_for(db, ro_id)
+    photos = [f for f in ro_evidence.attachments_for(db, ro_id, customer_only=True) if not ro_evidence.is_document(f)]
+    area_files, shared_files = ro_evidence.photos_by_area(photos, inspection)
+    return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
 
 
 @app.get("/status/{token}", response_class=HTMLResponse)
@@ -948,18 +1006,52 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
     visit = _next_visit(db, ro)
+    from app import customer_links
+    from app.routes.repair_orders import require_user
+    staff = require_user(request, db) is not None
+    if not staff:  # the job page shows when the customer opened it; staff previews don't count
+        customer_links.record_open(db, ro.id)
+    # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+    with customer_links.as_sent(db, ro, on=staff) as previewing:
+        return _status_response(request, db, ro, token, visit, staff, previewing)
+
+
+def _status_response(request, db, ro, token, visit, staff, previewing):
+    from app import customer_links
+    from app.routes.live import phoenix_label
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
-        "shared_files": [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True)
-                         if not ro_evidence.is_document(f)],
+        **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
-        "inspection": ro_evidence.inspection_for(db, ro.id),
+        "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+        # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
+        "status_words": ("Booked" if visit and ro.status == "intake"
+                         else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
+        "staff_preview": staff, "as_sent_preview": previewing,
         "estimate": customer_estimate.summary(ro),
         "estimate_updated": line_changes.has_changes(ro),
         "invoice_card": invoice_signoff.status_card(db, ro),
     }, headers=PRIVATE_PAGE)
+
+
+@app.get("/status/{token}/bill.pdf")
+def public_bill_pdf(token: str, db: Session = Depends(get_db)):
+    """The customer's estimate, or their invoice once the job is finished, as a PDF. Only when the shop left
+    the PDF switch on for this job."""
+    from app import customer_links, estimate_pdf
+    ro = _status_order(db, token)
+    if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
+        raise HTTPException(status_code=404, detail="Not found")
+    bill = customer_links.bill(ro)
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    name = estimate_pdf.filename(ro)
+    if bill["finished"]:
+        name = name.replace("Estimate_", "Invoice_", 1)
+    return Response(pdf, media_type="application/pdf", headers={
+        **PRIVATE_PAGE, "Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/status/{token}/visit.ics")

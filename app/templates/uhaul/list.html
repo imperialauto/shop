@@ -30,7 +30,8 @@
 {% else %}
   {% if note %}<div class="card text-sm text-green-400" role="status">{{ note }}</div>{% endif %}
   {% if error %}<div class="card text-sm text-red-400" role="alert">{{ error }}</div>{% endif %}
-  {% if not intake_on and office %}<div class="card text-sm text-stone-400">U-Haul's emails aren't coming in on their own yet. Until the mailbox script is set up, add a call or PO below.</div>{% endif %}
+  {% if imported %}<div class="card text-sm text-green-400" role="status">{{ imported }}</div>{% endif %}
+  {% if not intake_on and office %}<div class="card text-sm text-stone-400">U-Haul's emails aren't coming in on their own yet. Connect the business inbox under Email, or add a call or PO below.</div>{% endif %}
 
   <section class="card uh-new" id="new" aria-label="New requests">
     <h2><span>New · {{ b.new|length }}</span>{% if b.missed_month %}<span class="uh-missed">{{ b.missed_month }} missed in 30 days</span>{% endif %}</h2>
@@ -109,6 +110,12 @@
 
   {% if office %}
   <section class="card" id="add" aria-label="Add one by hand">
+    {% if mail_on %}
+    <form method="post" action="/uhaul/import-mail" style="margin-bottom:6px;">
+      <p class="text-xs text-stone-500" style="margin:0 0 6px;">New U-Haul emails in the business inbox land here by themselves. To bring in ones from the last 30 days, tap below. Ones already here aren't added twice.</p>
+      <button type="submit" class="btn-secondary" style="min-height:44px">Bring in U-Haul emails</button>
+    </form>
+    {% endif %}
     <details>
       <summary class="text-sm text-gold-400 cursor-pointer" style="min-height:44px; display:flex; align-items:center;">Add a call or PO by hand</summary>
       <form method="post" action="/uhaul/new" class="space-y-2" style="margin-top:6px;">

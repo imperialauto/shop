@@ -1,0 +1,37 @@
+{# Julie's guided tips (app/staff_guide.py). Shown only to an office login with tips on, once the table exists.
+   The panel lists the five lessons; the tip card rings the real control on the page. Nothing here sends anything. #}
+{% if g and g.on %}
+<div class="sg-panel" id="sg-panel" role="dialog" aria-modal="false" aria-labelledby="sg-title" hidden>
+  <div class="sg-panel-head">
+    <strong id="sg-title">Learn the dashboard</strong>
+    <button type="button" class="sg-x" data-guide-close aria-label="Close">&times;</button>
+  </div>
+  <p class="sg-sub">{{ g.count }} of {{ g.total }} done. A lesson ticks off when you do the real thing.</p>
+  <div class="sg-bar" aria-hidden="true"><span style="width:{{ (g.count * 100 // g.total) if g.total else 0 }}%"></span></div>
+  <ol class="sg-list" id="sg-list"></ol>
+  {% if g.count == g.total %}<p class="sg-sub sg-all">All five done. Turn tips off when you're comfortable.</p>{% endif %}
+  <form method="post" action="/settings/guide" class="sg-switch-row">
+    <input type="hidden" name="on" value="0">
+    <input type="hidden" name="next" value="{{ request.url.path }}">
+    <span>Show tips</span>
+    <button type="submit" class="sg-switch on" role="switch" aria-checked="true" aria-label="Show tips: on. Turn off">
+      <span></span>
+    </button>
+  </form>
+  <p class="sg-note">Turn them off once you're comfortable. Jae can turn them back on from Settings, Team.</p>
+</div>
+
+<div class="sg-tip" id="sg-tip" role="status" aria-live="polite" hidden>
+  <p class="sg-tip-head" id="sg-tip-head"></p>
+  <p class="sg-tip-text" id="sg-tip-text"></p>
+  <div class="sg-tip-btns">
+    <button type="button" class="btn-secondary" id="sg-back">Back</button>
+    <a class="btn-primary" id="sg-go" hidden></a>
+    <button type="button" class="btn-primary" id="sg-next">Next</button>
+  </div>
+  <button type="button" class="sg-hide" id="sg-hide">Hide tips for now</button>
+</div>
+
+<script type="application/json" id="sg-data">{{ guide_lessons() }}</script>
+<script type="application/json" id="sg-state">{"done": {{ g.done|tojson }}, "count": {{ g.count }}, "total": {{ g.total }}}</script>
+{% endif %}

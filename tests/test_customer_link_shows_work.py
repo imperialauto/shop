@@ -319,3 +319,21 @@ class CustomerLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    # ── The customer link and the estimate card together: one bill, no $0.00 rows, no double supplies row ──
+
+    def test_free_work_reads_no_charge_after_the_invoice_too(self):
+        self.make_invoice()
+        page = self.customer.get(f"/status/{TOKEN}").text
+        bill = page[page.index('id="bill"'):]
+        bill = bill[:bill.index("</table>")]
+        self.assertNotIn("$0.00", bill)
+        self.assertEqual(bill.count("No charge"), 4)
+
+    def test_typed_supplies_line_is_not_repeated_as_a_sum_row(self):
+        page = self.customer.get(f"/status/{TOKEN}").text
+        rec = page[page.index('id="recommended"'):]
+        rec = rec[:rec.index("</table>")]
+        self.assertEqual(rec.count("$28.00"), 1)
+        self.assertIn("$444.93", rec)
+        self.assertNotIn(", Option 1", rec)
