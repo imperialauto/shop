@@ -45,6 +45,7 @@ from app import log_redact  # noqa: E402
 log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
+from app import inspection_measurements  # noqa: E402
 
 shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
@@ -989,6 +990,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         "status_url": public_links.public_url(f"/status/{token}"),
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
+        "measure": inspection_measurements,
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
         "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
