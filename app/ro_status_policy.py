@@ -20,6 +20,17 @@ def is_open(ro) -> bool:
     return (getattr(ro, "status", None) or "intake") not in CLOSED_STATUSES
 
 
+# Once the work is done (complete), the car is picked up, or the job is closed as not going ahead, its
+# estimate lines are settled: nothing is added, edited or taken off from the job page or the assistant.
+LINES_LOCKED_STATUSES = ("complete", "delivered", "cancelled")
+LINES_LOCKED = ("This job is finished or closed, so its estimate lines can't be added or changed. "
+                "If work was missed, move the job back to In progress first.")
+
+
+def lines_locked(ro) -> bool:
+    return (getattr(ro, "status", None) or "intake") in LINES_LOCKED_STATUSES
+
+
 FINISH_FROM = frozenset(("diagnosing", "approval_received", "in_progress", "waiting_parts", "complete"))
 
 
