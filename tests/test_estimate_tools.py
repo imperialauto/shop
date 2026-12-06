@@ -66,7 +66,7 @@ class TotalsTests(_Setup):
 
 
 class DiscountTests(_Setup):
-    def test_discount_is_money_off_the_recommended_repair_and_not_editable_here(self):
+    def test_discount_is_money_off_the_recommended_repair_and_not_editable_but_removable(self):
         ro_id, ids = make_job(self.Session, SAMPLE + [
             {"description": "Referral credit", "item_type": "discount", "unit_price": -25, "taxable": False,
              "approval": "approved"}])
@@ -80,12 +80,14 @@ class DiscountTests(_Setup):
         self.assertEqual(main["total"], round(98.99 + 270 + 27 - 25 + main["tax"], 2))
         self.assertEqual(t["optional"]["discount"], 0)
         _, headers = self.issue()
-        for call in (lambda: self.client.patch(f"/internal/agent/v1/jobs/{ro_id}/lines/{ids[-1]}", headers=headers,
-                                               json={"unit_price": 5}),
-                     lambda: self.client.delete(f"/internal/agent/v1/jobs/{ro_id}/lines/{ids[-1]}", headers=headers)):
-            out = call()
-            self.assertEqual(out.status_code, 409)
-            self.assertIn("discount", out.json()["detail"])
+        out = self.client.patch(f"/internal/agent/v1/jobs/{ro_id}/lines/{ids[-1]}", headers=headers,
+                                json={"unit_price": 5})
+        self.assertEqual(out.status_code, 409)
+        self.assertIn("discount", out.json()["detail"])
+        # A discount can't be edited, but it can be taken off (to add the new amount or wording instead).
+        out = self.client.delete(f"/internal/agent/v1/jobs/{ro_id}/lines/{ids[-1]}", headers=headers)
+        self.assertEqual(out.status_code, 200)
+        self.assertNotIn(ids[-1], [li["id"] for li in out.json()["lines"]])
 
 
 class LineEditTests(_Setup):
