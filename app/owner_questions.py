@@ -13,6 +13,12 @@ off the other to-do lists. Status on the row:
 * done_verified answered and picked up
 * cancelled    withdrawn by Claude, or replaced by a newer question on the same task
 
+Staff (an office or admin login, like Julie) can ask the owner too: staff_ask() queues the same kind
+of row with source STAFF_SOURCE and the asker's user id in details. Those show on his Questions page
+marked with who asked, "customer waiting" ones first, and ping his phone (app/web_push.py). His answer
+goes back to the asker, not to Claude: it pings the asker's phone and shows on their own Questions page
+until they tap "Got it, clear" (clear()), and they can take a waiting one back (take_back()).
+
 Nothing here contacts a customer or anyone else.
 """
 import json
@@ -24,6 +30,8 @@ from sqlalchemy.orm import Session
 from app.imperial_task_model import QUESTION_CATEGORY, ImperialTask, ImperialTaskAudit
 
 SOURCE = "claude_question"
+STAFF_SOURCE = "staff_question"
+URGENT = "urgent"
 WAITING = "open"
 ANSWERED = "in_progress"
 PICKED_UP = "done_verified"
@@ -60,6 +68,13 @@ def _save(task: ImperialTask, data: dict) -> None:
     task.updated_at = utc_now()
 
 
+def _commit(db: Session) -> None:
+    """Saves, then drops the cached bell numbers so the change shows on the next page, not a minute later."""
+    db.commit()
+    from app import notifications
+    notifications._count_cache.clear()
+
+
 def _audit(db: Session, task: ImperialTask, actor: str, action: str) -> None:
     db.add(ImperialTaskAudit(task_id=task.id, actor=actor[:64], action=action[:32], event_id=uuid4().hex))
 
@@ -88,10 +103,26 @@ def _shop_label(iso: str | None) -> str | None:
     return moment.strftime("%b %-d, %-I:%M %p")
 
 
+def from_staff(task: ImperialTask) -> bool:
+    return task.source == STAFF_SOURCE
+
+
+def first_name(user) -> str:
+    name = " ".join((getattr(user, "full_name", None) or "").split()) or (getattr(user, "username", None) or "")
+    return name.split(" ")[0][:40] if name else ""
+
+
 def to_json(task: ImperialTask, now: datetime | None = None) -> dict:
     data = info(task)
     asked = _aware(task.created_at)
+    staff = from_staff(task)
     return {
+        "from": (data.get("asker_name") or "Staff") if staff else "Claude",
+        "from_staff": staff,
+        "asker_id": data.get("asker_id") if staff else None,
+        "urgent": task.priority == URGENT,
+        "link": data.get("link"),
+        "cleared": staff and task.status == PICKED_UP,
         "question_id": task.id,
         "question": data.get("question") or task.title,
         "about": data.get("about"),
@@ -114,8 +145,10 @@ def _query(db: Session):
 
 
 def waiting(db: Session) -> list[ImperialTask]:
-    """Unanswered questions, oldest first, so the longest-waiting one is always on top."""
-    return _query(db).filter(ImperialTask.status == WAITING).order_by(ImperialTask.created_at, ImperialTask.id).all()
+    """Unanswered questions: "customer waiting" ones first, then oldest first, so the one that's
+    holding someone up is always on top."""
+    rows = _query(db).filter(ImperialTask.status == WAITING).order_by(ImperialTask.created_at, ImperialTask.id).all()
+    return sorted(rows, key=lambda t: t.priority != URGENT)  # stable: keeps oldest-first inside each group
 
 
 def waiting_count(db: Session) -> int:
@@ -157,7 +190,7 @@ def ask(db: Session, actor: str, question: str, about: str | None = None, option
                 if choices and data.get("options") != choices:
                     data["options"] = choices
                     _save(old, data)
-                    db.commit()
+                    _commit(db)
                 return old, False
             old.status = WITHDRAWN
             data["withdrawn_reason"] = "Replaced by a newer question on the same task."
@@ -169,7 +202,7 @@ def ask(db: Session, actor: str, question: str, about: str | None = None, option
     db.add(task)
     db.flush()
     _audit(db, task, actor, "question_asked")
-    db.commit()
+    _commit(db)
     return task, True
 
 
@@ -190,7 +223,8 @@ def answer(db: Session, question_id: int, reply: str, actor: str) -> ImperialTas
     if not reply:
         raise ValueError("Tap an answer or type one.")
     if task.status == WITHDRAWN:
-        raise ValueError("Claude already took that question back, so there's nothing to answer.")
+        who = info(task).get("asker_name") if from_staff(task) else "Claude"
+        raise ValueError(f"{who or 'Staff'} already took that question back, so there's nothing to answer.")
     data = info(task)
     if task.status == PICKED_UP and data.get("answer") == reply:
         return task  # a double tap after Claude picked it up changes nothing
@@ -198,33 +232,33 @@ def answer(db: Session, question_id: int, reply: str, actor: str) -> ImperialTas
     task.status = ANSWERED  # a changed answer goes back to Claude even if it picked up the old one
     _save(task, data)
     _audit(db, task, actor, "question_answered")
-    db.commit()
+    _commit(db)
     return task
 
 
 def pick_up(db: Session, task: ImperialTask, actor: str) -> bool:
-    """Claude has read the answer and acted on it."""
-    if task.status != ANSWERED:
+    """Claude has read the answer and acted on it. A staff question's answer is the asker's to clear."""
+    if task.status != ANSWERED or from_staff(task):
         return False
     data = info(task)
     data["picked_up_at"] = utc_now().isoformat()
     task.status = PICKED_UP
     _save(task, data)
     _audit(db, task, actor, "answer_picked_up")
-    db.commit()
+    _commit(db)
     return True
 
 
 def withdraw(db: Session, task: ImperialTask, actor: str, reason: str | None = None) -> bool:
     """Take a question off the queue when it no longer holds (already happened, asked elsewhere)."""
-    if task.status != WAITING:
+    if task.status != WAITING or from_staff(task):  # a staff question is the asker's to take back
         return False
     data = info(task)
     data["withdrawn_reason"] = _clean(reason, 200) or "No longer needed."
     task.status = WITHDRAWN
     _save(task, data)
     _audit(db, task, actor, "question_withdrawn")
-    db.commit()
+    _commit(db)
     return True
 
 
@@ -237,3 +271,119 @@ def home_card(db: Session, limit: int = 3) -> dict | None:
         return None
     now = utc_now()
     return {"count": len(rows), "items": [to_json(t, now) for t in rows[:limit]]}
+
+
+# ── Staff asking the owner ────────────────────────────────────────────────
+
+def _clean_link(link: str | None) -> str | None:
+    """Only a page on this dashboard, like /ro/28 or /customers/5."""
+    link = (link or "").strip()[:200]
+    if not link.startswith("/") or link.startswith("//") or "\\" in link or any(c.isspace() for c in link):
+        return None
+    return link
+
+
+def staff_ask(db: Session, user, question: str, about: str | None = None, link: str | None = None,
+              customer_waiting: bool = False) -> tuple[ImperialTask, bool]:
+    """A staff login's question for the owner. Returns (row, created).
+
+    The same words from the same person while the first is still waiting return that one (a double tap).
+    """
+    text = (question or "").strip()
+    if len(" ".join(text.split())) < 4:
+        raise ValueError("Write the question out in a few words.")
+    text = text[:1000]
+    about = _clean(about, 120) or None
+    for old in _query(db).filter(ImperialTask.status == WAITING, ImperialTask.source == STAFF_SOURCE).all():
+        data = info(old)
+        if data.get("asker_id") == user.id and \
+                " ".join((data.get("question") or "").split()).lower() == " ".join(text.split()).lower():
+            if customer_waiting and old.priority != URGENT:
+                old.priority = URGENT
+                _save(old, data)
+                _commit(db)
+            return old, False
+    actor = f"user:{user.id}"
+    task = ImperialTask(title=_clean(text, 200), source=STAFF_SOURCE, external_id=uuid4().hex,
+                        category=QUESTION_CATEGORY, priority=URGENT if customer_waiting else "normal", status=WAITING)
+    _save(task, {"question": text, "about": about, "options": [], "link": _clean_link(link), "asked_by": actor,
+                 "asker_id": user.id, "asker_name": first_name(user) or "Staff"})
+    db.add(task)
+    db.flush()
+    _audit(db, task, actor, "question_asked")
+    _commit(db)
+    return task, True
+
+
+def _mine(db: Session, question_id: int, user) -> ImperialTask:
+    task = _query(db).filter(ImperialTask.id == question_id, ImperialTask.source == STAFF_SOURCE) \
+        .with_for_update().first()
+    if task is None or info(task).get("asker_id") != user.id:
+        raise LookupError("That question isn't one of yours.")
+    return task
+
+
+def take_back(db: Session, question_id: int, user) -> ImperialTask:
+    """The asker takes back a question the owner hasn't answered yet."""
+    task = _mine(db, question_id, user)
+    if task.status == WITHDRAWN:
+        return task
+    if task.status != WAITING:
+        raise ValueError("He already answered that one, so it can't be taken back.")
+    data = info(task)
+    data["withdrawn_reason"] = f"Taken back by {data.get('asker_name') or 'staff'}."
+    task.status = WITHDRAWN
+    _save(task, data)
+    _audit(db, task, f"user:{user.id}", "question_withdrawn")
+    _commit(db)
+    return task
+
+
+def clear(db: Session, question_id: int, user) -> ImperialTask:
+    """The asker has read the owner's answer: it leaves their list."""
+    task = _mine(db, question_id, user)
+    if task.status == PICKED_UP:
+        return task
+    if task.status != ANSWERED:
+        raise ValueError("That one hasn't been answered yet.")
+    data = info(task)
+    data["picked_up_at"] = utc_now().isoformat()
+    task.status = PICKED_UP
+    _save(task, data)
+    _audit(db, task, f"user:{user.id}", "answer_picked_up")
+    _commit(db)
+    return task
+
+
+def staff_lists(db: Session, user) -> dict:
+    """One staff login's own questions: answers to read (newest first) and ones still waiting (oldest first)."""
+    rows = [t for t in _query(db).filter(ImperialTask.source == STAFF_SOURCE,
+                                         ImperialTask.status.in_((WAITING, ANSWERED))).all()
+            if info(t).get("asker_id") == user.id]
+    now = utc_now()
+    answered = sorted((t for t in rows if t.status == ANSWERED), key=lambda t: _aware(t.updated_at), reverse=True)
+    waits = sorted((t for t in rows if t.status == WAITING), key=lambda t: (_aware(t.created_at), t.id))
+    return {"answered": [to_json(t, now) for t in answered], "waiting": [to_json(t, now) for t in waits]}
+
+
+_owner_cache: dict = {}
+
+
+def owner_first_name() -> str:
+    """The owner's first name for "Ask Jae" buttons. Cached five minutes; "the owner" when it can't be read."""
+    import time
+    hit = _owner_cache.get("name")
+    if hit and time.monotonic() - hit[0] < 300:
+        return hit[1]
+    name = ""
+    try:
+        from app.database import SessionLocal
+        from app.models import User
+        with SessionLocal() as db:
+            owner = db.query(User).filter(User.role == "owner", User.is_active.isnot(False)).order_by(User.id).first()
+            name = first_name(owner) if owner else ""
+    except Exception:  # noqa: BLE001 - a label never breaks a page
+        name = ""
+    name = name or "the owner"
+    _owner_cache["name"] = (time.monotonic(), name)
+    return name
