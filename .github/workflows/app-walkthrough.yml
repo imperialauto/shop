@@ -47,6 +47,7 @@ jobs:
           AGENT_API_ENABLED: 'true'
           APPOINTMENT_FEED_ENABLED: 'true'
           MAIL_INBOX_ENABLED: 'true'
+          UHAUL_ENABLED: 'true'
           PORT_TIMES_ENABLED: 'true'
           REFERRALS_ENABLED: 'true'
           SERVICE_LEADS_ENABLED: 'true'

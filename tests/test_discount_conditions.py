@@ -159,6 +159,21 @@ class SignPageTests(_Job):
         self.assertIn('"mode": "any"', page)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_jobs_to_answer_come_first_with_their_own_discounts_off_the_heading(self):
+        page = self.client.get(f"/sign/ro/{TOKEN}").text
+        # Air ride delete: 500 + 120 - 75 own discount = 545.00, the same amount the customer link shows.
+        self.assertIn("$545.00", page)
+        self.assertNotIn("$620.00", page)
+        air, shift = page.index('data-job="Air ride delete"'), page.index('data-job="Shift cable"')
+        bundle, approved = page.index("Bundle discount if you approve all of"), page.index("Already approved")
+        bearings = page.index('data-job="Front wheel bearings"')
+        inspection = page.index("Inspection credit")
+        self.assertLess(air, shift)
+        self.assertLess(shift, bundle)
+        self.assertLess(bundle, approved)
+        self.assertLess(approved, bearings)
+        self.assertLess(approved, inspection)
+
     def test_page_script_parses(self):
         page = self.client.get(f"/sign/ro/{TOKEN}").text
         for js in re.findall(r"<script>(.*?)</script>", page, re.S):

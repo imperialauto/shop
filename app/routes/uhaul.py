@@ -5,6 +5,7 @@ offer button); "I took it" here records that and opens the job. Submitting the b
 vendor portal; "I submitted it" here records that. Nothing texts, calls or emails anyone.
 """
 import json
+import os
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -99,13 +100,46 @@ def list_page(request: Request, db: Session = Depends(get_db)):
     if not uhaul.ready(db):
         return templates.TemplateResponse("uhaul/list.html", {"request": request, "user": user, "ready": False})
     now = datetime.now(timezone.utc)
+    mail_on = _mail_on(db)
+    mail_auto = mail_on and os.getenv("MAIL_SYNC_ENABLED", "").strip().lower() == "true"
     return templates.TemplateResponse("uhaul/list.html", {
         "request": request, "user": user, "ready": True, "b": uhaul.board(db, now), "now": now,
         "shown": lambda r: uhaul.shown_status(r, now), "label": uhaul.STAGE_LABEL, "kinds": uhaul.KIND_LABEL,
         "next_step": uhaul.NEXT_STEP, "unmatched": uhaul.unmatched_payments(db), "office": user.role in uhaul.OFFICE,
         "note": uhaul_note(request), "error": request.query_params.get("error", "")[:200],
-        "intake_on": bool(uhaul.intake_key()), "age": age,
+        "intake_on": bool(uhaul.intake_key()) or mail_auto, "mail_on": mail_on, "age": age,
+        "imported": _imported(request),
     })
+
+
+def _mail_on(db: Session) -> bool:
+    """True when the dashboard's own inbox is switched on and a mailbox is connected."""
+    import os
+    if os.getenv("MAIL_INBOX_ENABLED", "").strip().lower() != "true":
+        return False
+    try:
+        from app import mail_sync
+        return mail_sync.account(db) is not None
+    except SQLAlchemyError:
+        db.rollback()
+        return False
+
+
+def _imported(request: Request) -> str:
+    q = request.query_params
+    if q.get("note") != "imported":
+        return ""
+    try:
+        checked, new, same = (max(0, int(q.get(k, "0"))) for k in ("checked", "new", "same"))
+    except ValueError:
+        return ""
+    if not checked:
+        return f"No U-Haul emails in the inbox from the last {uhaul.MAIL_LOOKBACK_DAYS} days."
+    words = f"Checked {checked} U-Haul email{'s' if checked != 1 else ''} from the last {uhaul.MAIL_LOOKBACK_DAYS} days: "
+    words += f"{new} new request{'s' if new != 1 else ''} added"
+    if same:
+        words += f", {same} already here"
+    return words + "."
 
 
 def uhaul_note(request: Request) -> str:
@@ -138,6 +172,7 @@ def detail_page(request, db, user, req, error="", status=200):
         "kinds": uhaul.KIND_LABEL, "next_step": uhaul.NEXT_STEP.get(req.status), "sheet": sheet, "times": times,
         "local": lambda d: uhaul._local(d, "%a %b %d, %I:%M %p") if d else "", "age": age,
         "office": user.role in uhaul.OFFICE, "note": uhaul_note(request), "error": error,
+        "email": uhaul.email_for(db, req) if user.role == "owner" else None,
         "paid": uhaul.paid_total(req), "short": uhaul.short_paid(req), "owed": uhaul.owed(req),
         "today": datetime.now(PHOENIX).date().isoformat(),
         "by_phone": uhaul_location.by_phone(req), "arrive_meters": uhaul_location.ARRIVE_METERS,
@@ -361,6 +396,24 @@ async def payment(request: Request, db: Session = Depends(get_db)):
     if req is not None and form.get("from") == "detail":
         return _back(req.id, "paid")
     return RedirectResponse("/uhaul?note=paid#payments", status_code=303)
+
+
+@router.post("/import-mail")
+def import_mail(request: Request, db: Session = Depends(get_db)):
+    """Brings in U-Haul emails already in the dashboard's inbox (the last 30 days). Safe to tap again."""
+    user = _user(request, db)
+    if user is None:
+        return RedirectResponse("/login", status_code=302)
+    if not uhaul.ready(db):
+        raise HTTPException(503, "U-Haul isn't switched on yet.")
+    try:
+        counts = uhaul.import_mail(db)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        return RedirectResponse("/uhaul?error=The inbox couldn't be read just now. Try again in a minute.", status_code=303)
+    return RedirectResponse(f"/uhaul?note=imported&checked={counts['checked']}&new={counts['new']}"
+                            f"&same={counts['resend'] + counts['duplicate']}", status_code=303)
 
 
 @router.post("/new")
