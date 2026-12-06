@@ -65,6 +65,12 @@
     .photo-grid img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; display: block; }
     .photo-file { display: flex; align-items: center; justify-content: center; min-height: 72px; border: 1px solid var(--imp-line); border-radius: 6px; padding: 6px; text-align: center; }
     .line-photos { margin-top: 8px; }
+    .photo-grid .vid { grid-column: 1 / -1; }
+    .photo-grid video { width: 100%; max-height: 70vh; border-radius: 8px; display: block; background: #000; }
+    .job-why { font-size: 13.5px; line-height: 1.45; white-space: pre-line; color: var(--imp-ink); margin-top: 6px; }
+    .job-media { margin-top: 8px; }
+    .job-media figure { margin: 0; }
+    .job-media figcaption { font-size: 12px; color: var(--imp-muted); margin-top: 3px; }
 
     .auth-notice { font-size: 11.5px; color: var(--imp-muted); line-height: 1.5; margin-top: 8px; }
   </style>
@@ -83,14 +89,33 @@
   </div>
 </div>
 
+{% macro video_player(f, caption) -%}
+<video controls playsinline preload="metadata" src="/status/{{ ro.public_token }}/files/{{ f.id }}#t=0.1" aria-label="{{ caption or 'Video from the shop' }}">
+  <a href="/status/{{ ro.public_token }}/files/{{ f.id }}">Watch the video</a>
+</video>
+{%- endmacro %}
+
+{% macro job_media_grid(items, label) -%}
+<div class="photo-grid job-media" role="list" aria-label="{{ label }}">
+  {% for it in items %}{% set f = it.file %}
+  <figure role="listitem" class="{{ 'vid' if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') }}">
+    {% if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}{{ video_player(f, it.caption) }}
+    {% else %}<a href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener">{% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="{{ it.caption or 'Photo from the shop' }}" loading="lazy">{% else %}<span class="photo-file">Photo · tap to open</span>{% endif %}</a>{% endif %}
+    {% if it.caption %}<figcaption>{{ it.caption }}</figcaption>{% endif %}
+  </figure>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
 {% macro photo_grid(files, label) -%}
 <div class="photo-grid" role="list" aria-label="{{ label }}">
   {% for f in files %}
+  {% if f.content_type in ('video/mp4', 'video/quicktime', 'video/webm') %}<div role="listitem" class="vid">{{ video_player(f, '') }}{% if f.inspection_area and not f.line_item_id %}<span style="display:block; margin-top:3px; font-size:12px; color:var(--imp-muted);">{{ f.inspection_area }}</span>{% endif %}</div>{% else %}
   <a role="listitem" href="/status/{{ ro.public_token }}/files/{{ f.id }}" target="_blank" rel="noopener">
     {% if f.content_type in ('image/jpeg', 'image/png', 'image/webp') %}<img src="/status/{{ ro.public_token }}/files/{{ f.id }}" alt="Photo from the shop" loading="lazy">
     {% else %}<span class="photo-file">{{ 'PDF' if f.content_type == 'application/pdf' else 'Photo' }} · tap to open</span>{% endif %}
     {% if f.inspection_area and not f.line_item_id %}<span style="display:block; margin-top:3px;">{{ f.inspection_area }}</span>{% endif %}
-  </a>
+  </a>{% endif %}
   {% endfor %}
 </div>
 {%- endmacro %}
@@ -122,7 +147,7 @@
 
   {% if job_photos %}
   <div class="card" id="inspection-photos">
-    <div class="section-title">Photos from the inspection</div>
+    <div class="section-title">{{ 'More photos from the shop' if job_media else 'Photos from the inspection' }}</div>
     {{ photo_grid(job_photos, "Photos from the inspection") }}
     <p style="font-size:12px; color:var(--imp-muted); margin-top:8px;">Tap a photo to see it full size.</p>
   </div>
@@ -168,6 +193,9 @@
         <div style="font-size:15px; font-weight:700; color:var(--imp-ink);">{{ section.job }}</div>
         {% if section.key %}<div style="font-weight:700; color:var(--imp-heading); white-space:nowrap;">{{ section.total|money }}</div>{% endif %}
       </div>
+      {% set jk = job_key(section.job) %}
+      {% if job_notes.get(jk) %}<div class="job-why" data-job-why="{{ section.job }}">{{ job_notes[jk] }}</div>{% endif %}
+      {% if job_media.get(jk) %}{{ job_media_grid(job_media[jk], "Photos and videos for " ~ section.job) }}{% endif %}
       <table style="margin-top:6px;">
         <tbody>
           {% for li in section.lines %}
