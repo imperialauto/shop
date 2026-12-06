@@ -267,6 +267,11 @@ class ShopSiteTests(unittest.TestCase):
             self.assertIn('href="/s/desert-mobile-fix"', page.text)
             for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale", "Arizona time"):
                 self.assertNotIn(imperial, page.text)
+            # Imperial's own pay details (Zelle, Apple Pay) never show on another shop's job page, and the
+            # bill PDF, which carries Imperial's letterhead, isn't offered there.
+            for pay in ("Zelle", "Apple Pay", "bill.pdf"):
+                self.assertNotIn(pay, page.text)
+            self.assertEqual(client.get("/status/desert-private-link-0001/bill.pdf").status_code, 404)
             visit = client.get("/status/desert-private-link-0001/visit.ics")
             self.assertEqual(visit.status_code, 200)
             self.assertIn(f"SUMMARY:Desert Mobile Fix visit\\, WEB-{order_id}", visit.text)

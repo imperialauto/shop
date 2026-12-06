@@ -26,6 +26,8 @@ MESSAGES = {
     "name": "Name saved.",
     "saved": "Saved.",
     "links_only": "Saved. Their login is off now; job links text to their cell.",
+    "tips_on": "Tips are back on. They'll see the Guide next time they open a page.",
+    "tips_off": "Tips turned off for that login.",
 }
 ERRORS = {
     "username": "Use 3 or more lowercase letters or numbers for the username.",
@@ -34,6 +36,7 @@ ERRORS = {
     "role": "Choose a role.",
     "missing": "That login could not be found.",
     "techs_off": "Adding techs by cell isn't switched on yet.",
+    "tips_unavailable": "Tips aren't switched on yet, or that login isn't an Office Coordinator.",
 }
 
 
@@ -167,3 +170,38 @@ def edit(user_id: int, request: Request, full_name: str = Form(""), phone: str =
         return _said(request, str(exc))
     log.info("staff_edited by=%s user=%s change=%s", owner.id, target.id, said)
     return _back(said)
+
+
+# ---------------------------------------------------------------- guided tips (app/staff_guide.py)
+
+def _local(path: str) -> str:
+    path = (path or "").strip()
+    if not path.startswith("/") or path.startswith("//") or "\\" in path or "://" in path:
+        return "/dashboard"
+    return path[:300]
+
+
+@router.post("/settings/guide")
+def my_tips(request: Request, on: str = Form(...), next_page: str = Form(default="/dashboard", alias="next"),
+            db: Session = Depends(get_db)):
+    """An office login turns its own tips on or off. Anyone else is refused."""
+    from app import staff_guide
+    user = get_current_user(request, db)
+    if not staff_guide.for_role(user):
+        raise HTTPException(403, "Tips are only for Office Coordinator logins.")
+    if not staff_guide.set_on(db, user.id, on == "1", user.username):
+        raise HTTPException(409, "Tips aren't switched on yet.")
+    return RedirectResponse(_local(next_page), status_code=303)
+
+
+@router.post("/settings/users/{user_id}/guide")
+def team_tips(user_id: int, request: Request, on: str = Form(...), db: Session = Depends(get_db)):
+    """The owner turns an office login's tips back on (or off) from Settings, Team."""
+    from app import staff_guide
+    owner = _owner(request, db)
+    member = db.get(User, user_id)
+    if member is None:
+        return _back("missing", error=True)
+    if not staff_guide.for_role(member) or not staff_guide.set_on(db, member.id, on == "1", owner.username):
+        return _back("tips_unavailable", error=True)
+    return _back("tips_on" if on == "1" else "tips_off")

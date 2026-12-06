@@ -41,6 +41,41 @@
     .status-navigation a:first-child { color: var(--imp-purple-deep); background: var(--imp-gold); }
     .status-navigation a:focus-visible { outline: 3px solid var(--imp-gold); outline-offset: 3px; }
     @media (max-width: 420px) { .status-navigation a { flex: 1 1 100%; } }
+    /* Customer link sections (app/customer_links.py) */
+    .hero { background: linear-gradient(160deg, #3A0A5A, #1A0129); border: 1px solid rgba(234,210,114,.35); border-radius: 14px; padding: 20px; margin-bottom: 14px; color: #F1EDF4; }
+    .hero h1 { font-family: var(--imp-serif); font-size: 24px; color: var(--imp-gold); margin-bottom: 4px; }
+    .hero .due { font-size: 30px; font-weight: 800; color: #fff; margin-top: 10px; }
+    .hero .due-label { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: #D9CDE3; margin-top: 12px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 16px; border-radius: 10px; font-weight: 700; font-size: 15px; text-decoration: none; flex: 1 1 160px; text-align: center; cursor: pointer; font-family: inherit; }
+    .btn-gold { background: var(--imp-gold); color: var(--imp-purple-deep); border: 0; }
+    .btn-line { background: transparent; color: var(--imp-gold); border: 1px solid var(--imp-gold); }
+    .money-rows { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .money-rows td { padding: 7px 0; border-top: 1px solid var(--imp-line); vertical-align: top; }
+    .money-rows tr:first-child td { border-top: 0; }
+    .money-rows td.amt { text-align: right; white-space: nowrap; padding-left: 12px; }
+    .money-rows tr.sum td { color: var(--imp-muted); }
+    .money-rows tr.total td { font-weight: 800; font-size: 16px; border-top: 2px solid var(--imp-gold); }
+    .money-rows tr.due td { font-weight: 800; font-size: 17px; color: var(--imp-gold); }
+    .pay-opt { border: 1px solid var(--imp-line); border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .pay-opt .name { font-weight: 700; font-size: 15px; }
+    .pay-opt .how { font-size: 13px; color: var(--imp-muted); margin-top: 2px; overflow-wrap: anywhere; }
+    .copy-btn { min-height: 44px; margin-top: 8px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--imp-gold); background: transparent; color: var(--imp-gold); font-weight: 700; cursor: pointer; }
+    .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 8px; }
+    .thumbs figure { margin: 0; }
+    .thumbs img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 8px; display: block; }
+    .thumbs figcaption { font-size: 12px; color: var(--imp-muted); margin-top: 3px; }
+    .thumbs figure.vid { grid-column: 1 / -1; }
+    .thumbs video { width: 100%; max-height: 70vh; border-radius: 8px; display: block; background: #000; }
+    .job-why td { padding-top: 2px; }
+    .job-why .why { font-size: 13.5px; line-height: 1.45; white-space: pre-line; color: var(--imp-ink, inherit); }
+    .finding { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--imp-line); }
+    .finding:first-child { border-top: 0; }
+    @media (min-width: 900px) {
+      .container.wide { max-width: 1040px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 0 18px; align-items: start; }
+      .container.wide > .full { grid-column: 1 / -1; }
+      .status-navigation.wide { max-width: 1040px; }
+    }
   </style>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/imperial-brand-public.css">
@@ -55,7 +90,8 @@
   </div>
 </div>
 
-<nav class="status-navigation" aria-label="Return to {{ business.name }} website">
+{% if as_sent_preview %}<div role="note" style="background:#3A0A5A; color:#F1EDF4; border-bottom:2px solid var(--imp-gold); padding:8px 16px; font-size:13px; text-align:center;">Staff preview: shown as the customer will see it once the approval text goes out. Only you see this line.</div>{% endif %}
+<nav class="status-navigation{{ ' wide' if cl }}" aria-label="Return to {{ business.name }} website">
   {% if business.imperial %}
   <a href="/site/">← Imperial website home</a>
   <a href="/site/status">Look up another vehicle</a>
@@ -63,12 +99,14 @@
   <a href="{{ business.site_home }}">← {{ business.name }} website home</a>
   {% endif %}
 </nav>
-<div class="container">
+<div class="container{{ ' wide' if cl }}">
+  {% if cl %}{% include "_customer_link_sections.html" %}{% endif %}
+  <div class="{{ 'side' if cl }}">
 
   <div class="card">
     <div class="label">Vehicle</div>
     <div class="vehicle-name">{{ ro.vehicle.label }}</div>
-    {% if ro.vehicle.engine %}<div style="font-size:13px; color:var(--imp-muted); margin-top:2px;">{{ ro.vehicle.engine }}</div>{% endif %}
+    {% if ro.vehicle.engine_label %}<div style="font-size:13px; color:var(--imp-muted); margin-top:2px;">{{ ro.vehicle.engine_label }}</div>{% endif %}
 
     <div style="margin-top:14px;">
       <div class="label">Status</div>
@@ -92,8 +130,9 @@
     </div>
   </div>
 
-  {% if invoice_card %}{% include "_status_invoice.html" %}{% endif %}
-  {% if not invoice_card or (estimate and estimate.to_answer) or (view_only and estimate_waiting) %}{% include "_status_estimate.html" %}{% endif %}
+  {% if invoice_card and not cl %}{% include "_status_invoice.html" %}{% endif %}
+  {# With the customer link's bill showing, the estimate card would repeat the same lines with a second total. #}
+  {% if not (cl and cl.shows.bill) and (not invoice_card or (estimate and estimate.to_answer) or (view_only and estimate_waiting)) %}{% include "_status_estimate.html" %}{% endif %}
 
   {% if view_only %}
   <div class="card">
@@ -109,7 +148,7 @@
 
   {% if not view_only %}{% include "_customer_documents.html" %}{% endif %}
 
-  {% if shared_files and not view_only %}
+  {% if shared_files and not view_only and not cl %}
     <div class="card">
       <div class="label">{{ 'More photos from the shop' if area_files else 'Photos from the shop' }}</div>
       <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px;">
@@ -123,7 +162,7 @@
     </div>
   {% endif %}
 
-  {% if inspection %}
+  {% if inspection and not cl %}
     <div class="card">
       <div class="label">Inspection</div>
       {% set dots = {'now': '#c0392b', 'watch': '#d4a017', 'good': '#2e8b57'} %}
@@ -153,8 +192,22 @@
   {% endif %}
 
   {% if business.phone_display %}<p class="contact-note">Questions? Text or call us at {{ business.phone_display }}</p>{% endif %}
+  {% if cl %}<p class="contact-note">Imperial Auto Care · 7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307<br>This page is private to you. Please don't share the link.</p>{% endif %}
+  </div>
 
 </div>
+{% if cl %}
+{# At the end of the page: an inline script waits for the stylesheets, and anything after it would wait too. #}
+<script>
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy');
+      var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 2000); };
+      if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, function () {}); }
+    });
+  });
+</script>
+{% endif %}
 </body>
 </html>
 
