@@ -154,7 +154,7 @@
     </div>
     {% endif %}
     {% macro line_meta(li) -%}
-    <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% if c.description_changed and li.id not in no_charge_ids and show_description(c.was.description) != display_name(li) %} ({{ show_description(c.was.description) }}){% endif %}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
+    <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount, taken off your total{% else %}{% if is_optional(li) and li.approval == 'pending' %}Optional · {% endif %}{{ li.item_type | title }} × {{ li.quantity }}{% if li.approval == 'approved' %} · Approved{% elif li.approval == 'declined' %} · Declined{% endif %}{% endif %}{% if changes %}{% for c in changes.changed if c.line.id == li.id and c.price_changed %} · <strong>Changed</strong>, was {{ c.was.total|money }}{% endfor %}{% if li.id in changes.new_ids %} · <strong>New</strong>{% endif %}{% endif %}</div>
     {% if line_photos.get(li.id) %}<div class="line-photos">{{ photo_grid(line_photos[li.id], "Photos for " ~ display_name(li)) }}</div>{% endif %}
     {%- endmacro %}
     {% set choice_style = "flex:1; min-height:44px; display:flex; align-items:center; gap:6px; background:var(--imp-surface); border-radius:8px; padding:0 10px;" %}
@@ -211,16 +211,16 @@
     {% endfor %}
     <div class="total-row">
       <span class="total-label">Total you approve{% if tax_rate %}, with tax{% endif %}</span>
-      <span class="total-amount" id="approved-total">${{ "%.2f"|format(subtotal) }}</span>
+      <span class="total-amount" id="approved-total">{{ subtotal|money }}</span>
     </div>
     {% if already_paid > 0 %}
     <div class="total-row" style="border-top:none; padding-top:4px; margin-top:0;">
       <span class="total-label">Already paid (your deposit)</span>
-      <span style="font-weight:600; color:var(--imp-heading);" id="already-paid" data-paid="{{ '%.2f'|format(already_paid) }}">-${{ "%.2f"|format(already_paid) }}</span>
+      <span style="font-weight:600; color:var(--imp-heading);" id="already-paid" data-paid="{{ '%.2f'|format(already_paid) }}">{{ (-already_paid)|money }}</span>
     </div>
     <div class="total-row" style="border-top:none; padding-top:4px; margin-top:0;">
       <span class="total-label">Left to pay after your deposit</span>
-      <span style="font-weight:700; color:var(--imp-heading);" id="left-to-pay">${{ "%.2f"|format([subtotal - already_paid, 0]|max) }}</span>
+      <span style="font-weight:700; color:var(--imp-heading);" id="left-to-pay">{{ ([subtotal - already_paid, 0]|max)|money }}</span>
     </div>
     {% endif %}
     <p style="font-size:12px; color:var(--imp-muted); margin-top:8px;">{% if tax_rate %}Includes {{ '%g'|format(tax_rate * 100) }}% sales tax on parts. {% endif %}Review the itemized charges before authorizing. Declined items are not performed or charged.</p>
@@ -338,6 +338,9 @@
     var optional = {{ '{' }}{% for li in pending if li.description and li.description.strip().upper().startswith('OPTIONAL') %}"{{ li.id }}": true{% if not loop.last %}, {% endif %}{% endfor %}{{ '}' }};
     var fixed = {{ '%.2f'|format(fixed_total) }}, fixedTaxable = {{ '%.2f'|format(fixed_taxable) }}, rate = {{ tax_rate }};
     var supplies = {{ (supplies or {})|tojson }};
+    function usd(n) {  // $1,028.32, the way the page prints amounts
+      return '$' + n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    }
     function suppliesNow() {
       // Shop supplies are 8% of the labor actually approved, so they follow the labor choices.
       var labor = supplies.labor_fixed;
@@ -350,7 +353,7 @@
       var sum = fixed, taxable = fixedTaxable;
       if (supplies.id) {
         var cell = document.getElementById('supplies-amt');
-        if (cell) cell.textContent = '$' + suppliesNow().toFixed(2);
+        if (cell) cell.textContent = usd(suppliesNow());
       }
       document.querySelectorAll('input[type=radio][value=approved]:checked').forEach(function (r) {
         if (supplies.id && r.dataset.line === String(supplies.id)) { sum += suppliesNow(); return; }
@@ -358,9 +361,9 @@
         taxable += parseFloat(r.dataset.taxAmount || '0');
       });
       sum += Math.round(taxable * rate * 100) / 100;
-      label.textContent = '$' + sum.toFixed(2);
+      label.textContent = usd(sum);
       var paidEl = document.getElementById('already-paid'), leftEl = document.getElementById('left-to-pay');
-      if (paidEl && leftEl) leftEl.textContent = '$' + Math.max(sum - parseFloat(paidEl.dataset.paid), 0).toFixed(2);
+      if (paidEl && leftEl) leftEl.textContent = usd(Math.max(sum - parseFloat(paidEl.dataset.paid), 0));
     }
     radios.forEach(function (r) { r.addEventListener('change', update); });
     update();

@@ -195,8 +195,10 @@ class ApprovalJobTests(unittest.TestCase):
         page = self.customer.get(f"/sign/ro/{TOKEN}").text
         self.assertIn("Already paid (your deposit)", page)
         self.assertIn('data-paid="890.00"', page)
-        total = float(re.search(r'id="approved-total">\$([0-9.]+)<', page).group(1))
-        left = float(re.search(r'id="left-to-pay">\$([0-9.]+)<', page).group(1))
+        self.assertIn('data-paid="890.00">-$890.00<', page)
+        # Amounts print with a thousands comma, like the bill ($1,028.32, not $1028.32; Dec 5).
+        total = float(re.search(r'id="approved-total">\$([0-9,.]+)<', page).group(1).replace(",", ""))
+        left = float(re.search(r'id="left-to-pay">\$([0-9,.]+)<', page).group(1).replace(",", ""))
         self.assertAlmostEqual(left, round(total - 890, 2), places=2)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
