@@ -100,6 +100,20 @@ class ApprovalJobTests(unittest.TestCase):
                 self.assertNotIn(f'name="line_{li_id}"', page)
         self.assertIn(f'name="line_{self.key("Wiper blades")}"', page)
 
+    def test_text_counts_jobs_and_items_like_the_page(self):
+        from app import line_changes
+        with self.Session() as db:
+            ro = db.get(RepairOrder, self.ro_id)
+            ro.line_items.append(LineItem(description="Cabin air filter", item_type="part", quantity=1,
+                                          unit_price=25, approval=None))  # not sent yet: counts once it goes out
+            db.commit()
+            text = line_changes.message(db.get(RepairOrder, self.ro_id))
+        page = self.customer.get(f"/status/{TOKEN}").text
+        # 3 jobs (Front end, Air ride delete, Oil pan gasket) and 2 loose items, never one per line
+        self.assertIn("3 jobs and 2 items need your OK", text)
+        self.assertNotIn("7 items", text)
+        self.assertIn("3 jobs and 1 item to approve or decline", page)  # the filter isn't marked waiting yet
+
     def test_already_approved_line_shows_in_its_job_without_a_choice(self):
         page = self.customer.get(f"/sign/ro/{TOKEN}").text
         front = page[page.index('data-job="Front end"'):page.index('data-job="Air ride delete"')]
@@ -195,8 +209,10 @@ class ApprovalJobTests(unittest.TestCase):
         page = self.customer.get(f"/sign/ro/{TOKEN}").text
         self.assertIn("Already paid (your deposit)", page)
         self.assertIn('data-paid="890.00"', page)
-        total = float(re.search(r'id="approved-total">\$([0-9.]+)<', page).group(1))
-        left = float(re.search(r'id="left-to-pay">\$([0-9.]+)<', page).group(1))
+        self.assertIn('data-paid="890.00">-$890.00<', page)
+        # Amounts print with a thousands comma, like the bill ($1,028.32, not $1028.32; Dec 5).
+        total = float(re.search(r'id="approved-total">\$([0-9,.]+)<', page).group(1).replace(",", ""))
+        left = float(re.search(r'id="left-to-pay">\$([0-9,.]+)<', page).group(1).replace(",", ""))
         self.assertAlmostEqual(left, round(total - 890, 2), places=2)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")

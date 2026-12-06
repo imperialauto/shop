@@ -7,17 +7,17 @@
 </div>
 <div class="page-body" style="max-width:760px; display:grid; gap:14px;">
   <p style="margin:0; color:var(--imp-muted); font-size:13px;">
-    Everything waiting on you, in one place: Claude's questions, ideas, changes, wording to review and texts that didn't go out.
-    Tap an answer and it goes straight back. Nothing here texts a customer.
+    Everything waiting on you, in one place: questions from Claude or your staff, ideas, changes, wording to review and texts that didn't go out.
+    Customer-waiting questions come first. Tap an answer and it goes straight back to whoever asked. Nothing here texts a customer.
   </p>
 
-  {% if saved %}<p class="card-sm" style="margin:0;" role="status">Got it. Claude picks your answer up from here.</p>{% endif %}
+  {% if saved %}<p class="card-sm" style="margin:0;" role="status">{% if saved_q and saved_q.from_staff %}Got it. {{ saved_q.from }} gets your answer as a phone alert and on the Questions page.{% else %}Got it. Claude picks your answer up from here.{% endif %}</p>{% endif %}
   {% if done %}<p class="card-sm" style="margin:0;" role="status">{{ done }}</p>{% endif %}
 
   <section class="card-sm" aria-label="Waiting on you" id="waiting">
     <h2 style="margin:0 0 6px; font-size:16px;">Waiting on you <span class="pill">{{ waiting_total }}</span></h2>
     {% if waiting %}
-    {% if groups %}<h3 class="q-sub">Claude's questions</h3>{% endif %}
+    {% if groups %}<h3 class="q-sub">Questions</h3>{% endif %}
     {% for q in waiting %}{% set back = "/questions" %}{% include "_question.html" %}{% endfor %}
     {% endif %}
     {% for g in groups %}
@@ -61,7 +61,7 @@
     <div class="q-done" id="answered-{{ q.question_id }}">
       <span>{{ q.question }}</span>
       <span class="q-ans">{{ q.answer }}</span>
-      <span style="color:var(--imp-muted); font-size:12px;">{% if q.about %}{{ q.about }} · {% endif %}{{ q.answered_label or '' }} · Claude has it</span>
+      <span style="color:var(--imp-muted); font-size:12px;">From {{ q.from }} · {% if q.about %}{{ q.about }} · {% endif %}{{ q.answered_label or '' }} · {% if q.from_staff %}{{ q.from ~ ' read it' if q.status == 'picked_up' else q.from ~ ' hasn’t read it yet' }}{% else %}{{ 'Claude has it' if q.status == 'picked_up' else 'Claude hasn’t picked it up yet' }}{% endif %}</span>
     </div>
     {% endfor %}
   </section>

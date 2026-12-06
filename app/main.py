@@ -783,8 +783,22 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
                        else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_tech_cells(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
+
+
+def _guide_team(db: Session, user: User) -> dict:
+    """Owner-only: each office login's tips on/off and lessons done, once the staff_guide table exists."""
+    if user.role != "owner":
+        return {}
+    from app import staff_guide
+    try:
+        if not staff_guide.ready(db):
+            return {}
+        return {"guide_on": True, "guide_team": staff_guide.team_view(db), "guide_total": len(staff_guide.KEYS)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _tech_cells(db: Session, user: User) -> dict:
@@ -893,14 +907,22 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
     owner = _assistant_owner(request, db)
     form = await request.form()
+    wants_json = "application/json" in request.headers.get("accept", "")  # the boxes save as they're ticked
     try:
         key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
         return _settings(request, db, owner, agent_error=str(exc))
     if key is None:
-        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+        message = "That key is revoked or expired. Create a new one."
+        if wants_json:
+            return JSONResponse({"saved": False, "error": message}, status_code=409)
+        return _settings(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
+    if wants_json:
+        return JSONResponse({"saved": True, "scopes": key.scope_list})
     return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
@@ -956,8 +978,13 @@ def _status_order(db: Session, token: str):
 
 
 def _next_visit(db: Session, ro):
+    """The job's next booked visit: today's or later. A visit that already passed is history, not a booking
+    (found Dec 5: Michaela's page still said "Booked Thu Dec 3, 11:00 AM" two days later)."""
     from app.appointment_model import Appointment
-    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")))
+    from app.appointments import PHOENIX
+    today = datetime.now(PHOENIX).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")),
+                                         Appointment.ends_at >= today)
             .order_by(Appointment.starts_at).first())
 
 
@@ -983,6 +1010,14 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     staff = require_user(request, db) is not None
     if not staff:  # the job page shows when the customer opened it; staff previews don't count
         customer_links.record_open(db, ro.id)
+    # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+    with customer_links.as_sent(db, ro, on=staff) as previewing:
+        return _status_response(request, db, ro, token, visit, staff, previewing)
+
+
+def _status_response(request, db, ro, token, visit, staff, previewing):
+    from app import customer_links
+    from app.routes.live import phoenix_label
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
@@ -994,7 +1029,7 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"
                          else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
-        "staff_preview": staff,
+        "staff_preview": staff, "as_sent_preview": previewing,
         "estimate": customer_estimate.summary(ro),
         "estimate_updated": line_changes.has_changes(ro),
         "invoice_card": invoice_signoff.status_card(db, ro),

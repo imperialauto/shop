@@ -211,7 +211,8 @@ def in_progress(db: Session, now: datetime | None = None, changes: dict | None =
     for task in answered:
         q = owner_questions.to_json(task, now)
         out.append(_item(f"answered:{task.id}", "Your answer", q["question"],
-                         f"You said: {q.get('answer') or ''}. Claude is picking it up.",
+                         f"You said: {q.get('answer') or ''}. "
+                         + (f"{q['from']} hasn’t read it yet." if q.get("from_staff") else "Claude is picking it up."),
                          f"/questions#answered-{task.id}", "", task.updated_at, now))
     for task in _suggestions(db, now, suggestions.APPROVED, suggestions.BUILDING)[:MAX_ROWS]:
         s = suggestions.to_json(task)

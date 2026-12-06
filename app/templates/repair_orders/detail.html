@@ -89,6 +89,7 @@
 </div>
 
 {% include "repair_orders/_timer.html" %}
+{% set ask_who = ([ro.customer.first_name, ro.customer.last_name]|select|join(' ')) if ro.customer else '' %}{% set ask_about = 'Job #' ~ ro.id ~ ((' · ' ~ ask_who) if ask_who else '') %}{% set ask_back = '/ro/' ~ ro.id %}{% include "_ask_owner.html" %}
 {% if request.query_params.get('closed_out') %}<p class="text-sm text-green-400 mb-3" role="status">Job marked {{ 'picked up' if request.query_params.get('closed_out') == 'delivered' else 'complete' }}. Nothing was texted to the customer.</p>{% endif %}
 {% if user.role == 'owner' and not closeout_problem %}
 {% set work_lines = ro.line_items|rejectattr('item_type', 'equalto', 'discount')|rejectattr('approval', 'equalto', 'declined')|list %}
@@ -545,6 +546,8 @@
   {% include "repair_orders/_canned.html" %}
 </div>
 
+{% include "repair_orders/_job_media_card.html" %}
+
 <div class="card mb-4" id="inspection">
   <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Inspection · customer sees this</h3>
   {% if request.query_params.get('inspection') %}<p class="text-sm text-green-400 mb-2">Inspection saved with {{ request.query_params.get('inspection') }} item{{ 's' if request.query_params.get('inspection') != '1' }}. It shows on their link. Nothing was texted.</p>{% endif %}
@@ -640,6 +643,7 @@
           })
           .catch(function () {});
       }
+      window.refreshPhotosCard = refreshPhotosCard;
       pick.addEventListener('change', function () {
         if (!current || !pick.files || !pick.files.length) return;
         var area = current, note = find('data-area-note', area), list = find('data-area-photos', area);

@@ -2,6 +2,7 @@ import math
 from html import escape
 from fastapi import APIRouter, Request, Depends, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from app import staff_guide
 from app import job_stage
 from app.ro_status_policy import CLOSED_STATUSES
 from app.templating import Jinja2Templates
@@ -262,6 +263,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "customer_link": __import__("app.routes.customer_link", fromlist=["card"]).card(db, ro, user.role)
         if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
+        "job_media": _evidence().job_media(db, ro) if uhaul_job is None else [],
         **_checklist_context(ro),
         "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
@@ -436,6 +438,7 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
                                        offer_snap=snap_offer.checked(offer_snap))
             db.commit()
             link = f"queued{item.id}"
+    staff_guide.mark_done(db, user, "quote")
     return RedirectResponse(f"/ro/{ro_id}?asked={len(fresh)}&link={link}", status_code=302)
 
 

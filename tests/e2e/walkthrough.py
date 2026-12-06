@@ -404,6 +404,101 @@ def flows(page, device):
         assert office.goto(BASE + "/live/control").status == 403
         office.context.close()
 
+    def office_guide():
+        """Julie's guided tips: pill, panel, a ringed control per page, real actions tick lessons off, off switch."""
+        # The owner turns her tips (back) on from Settings, Team, so both screen sizes start with tips on.
+        r = page.request.post(BASE + "/settings/users/3/guide", form={"on": "1"}, max_redirects=0)
+        assert r.status == 303 and "user_saved=tips_on" in r.headers["location"], (r.status, r.headers.get("location"))
+        ctx = page.context.browser.new_context(viewport=page.viewport_size)
+        office = ctx.new_page()
+        errors = []
+        office.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        office.goto(BASE + "/login")
+        office.fill("[name=username]", "office")
+        office.fill("[name=password]", "walkthrough-only-pass")
+        office.click("button[type=submit]")
+        office.wait_for_load_state()
+
+        def guide_state():
+            return json.loads(office.locator("#sg-state").text_content())
+
+        office.goto(BASE + "/dashboard", wait_until="networkidle")
+        before = guide_state()
+        pill = office.locator("[data-guide-open]:visible").first
+        expect(pill).to_be_visible()
+        assert f"{before['count']}" in pill.inner_text(), pill.inner_text()
+        tip = office.locator("#sg-tip")
+        expect(tip).to_be_visible()
+        page_w = office.viewport_size["width"]
+        box = tip.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= page_w + 1, box
+        office.screenshot(path=str(OUT / f"{device}-guide-tip.png"))
+        pill.click()
+        panel = office.locator("#sg-panel")
+        expect(panel).to_be_visible()
+        assert office.locator("#sg-list li").count() == 5
+        office.screenshot(path=str(OUT / f"{device}-guide-panel.png"))
+
+        # Pick "Look up a customer": Customers rings the search box; opening a file ticks it off.
+        office.locator("[data-lesson=lookup]").click()
+        office.goto(BASE + "/customers/", wait_until="networkidle")
+        if "lookup" not in before["done"]:
+            expect(office.locator("input[name=search].sg-ring")).to_be_visible()
+            assert "step 1 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-customers.png"))
+        office.goto(BASE + "/customers/1", wait_until="networkidle")
+        office.goto(BASE + "/invoices/", wait_until="networkidle")
+        after = guide_state()
+        assert "lookup" in after["done"] and "payment" in after["done"], after
+        assert after["count"] == len(set(before["done"]) | {"lookup", "payment"}), (before, after)
+
+        # Pick "Send a quote for approval" on a job: the line items get the ring, and nothing is ticked by browsing.
+        office.goto(BASE + "/ro/1", wait_until="networkidle")
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("[data-lesson=quote]").click()
+        if "quote" not in after["done"]:
+            expect(office.locator("#line-items.sg-ring")).to_be_visible()
+            office.locator("#sg-next").click()
+            assert "step 2 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-job.png"))
+        assert guide_state()["count"] == after["count"]
+
+        # "Hide tips for now" hides the card; she turns tips off and the Guide goes away.
+        office.locator("#sg-hide").click()
+        expect(tip).to_be_hidden()
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("#sg-panel .sg-switch").click()
+        office.wait_for_load_state("networkidle")
+        expect(office.locator("#sg-panel")).to_have_count(0)
+        expect(office.locator("[data-guide-open]")).to_have_count(0)
+        assert not errors, errors
+        ctx.close()
+
+    def office_asks_owner():
+        # Julie's login asks from a job, the owner answers on Questions, the answer comes back to her.
+        office = sign_in("office")
+        words = f"Walkthrough question from the {device}: can Pat pick up at 5?"
+        office.goto(f"{BASE}/ro/{context['ro']}")
+        office.locator("#ask-owner summary").click()
+        office.fill("#ask-owner textarea[name=question]", words)
+        office.check("#ask-owner input[name=customer_waiting]")
+        office.click("#ask-owner button[type=submit]")
+        settle(office)
+        assert "Sent to Test." in office.inner_text("#ask-owner"), office.inner_text("#ask-owner")
+        page.goto(BASE + "/questions")
+        item = page.locator(".q-item", has_text=words)
+        assert "From Test" in item.inner_text() and "Customer waiting" in item.inner_text(), item.inner_text()
+        item.locator("input[name=answer]").fill(f"Yes, 5 works ({device})")
+        item.locator("form.q-own button").click()
+        settle()
+        office.goto(BASE + "/questions")
+        mine = office.locator(".q-item", has_text=words)
+        assert f"Yes, 5 works ({device})" in mine.inner_text(), mine.inner_text()
+        mine.locator("button", has_text="Got it, clear").click()
+        settle(office)
+        assert words not in office.inner_text("body")
+        office.context.close()
+
     def new_login_must_change_password():
         name = "newhire" + device[0]
         temporary, chosen = "temporary-pass-only", "my-own-new-password"
@@ -814,7 +909,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 
@@ -879,15 +974,20 @@ def flows(page, device):
         box = card.locator("input[name=scopes][value='settings:prices']")
         box.scroll_into_view_if_needed()
         assert box.is_visible(), "price box hidden"
+        # Dec 5: flipping a switch saves it on its own (Jae ticked two and they never saved).
+        assert not card.get_by_role("button", name="Save changes").is_visible(), "Save button still shown"
         box.check()
-        save = card.get_by_role("button", name="Save changes")
-        save.scroll_into_view_if_needed()
-        right = save.bounding_box()["x"] + save.bounding_box()["width"]
-        assert right <= page.viewport_size["width"], "Save changes is off the screen"
-        save.click()
-        page.wait_for_selector("text=Saved.")
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()  # the real outcome: still on after coming back
         card = page.locator("#assistant-key-list > div", has_text="Claude connector")
-        assert card.locator("input[value='settings:prices']").is_checked()
+        assert card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay on"
+        box = card.locator("input[name=scopes][value='settings:prices']")
+        box.scroll_into_view_if_needed()
+        box.uncheck()
+        expect(card.locator("[data-autosave-note]")).to_have_text("Saved.", timeout=10000)
+        page.reload()
+        card = page.locator("#assistant-key-list > div", has_text="Claude connector")
+        assert not card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay off"
         measure(page, "settings-key-saved", device, 200, [])
         extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
         revoke = extra.get_by_role("button", name="Revoke")
@@ -972,6 +1072,57 @@ def flows(page, device):
         finally:
             visitor_context.close()
     step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
+
+
+    def job_photos_and_videos():
+        """Dec 6, Jae: no place to upload photos and videos so the customer sees what she's approving. Upload a video
+        and a photo to one estimate job and its why note, then open her link and approval page with no sign-in: they
+        sit inside that job, and the video loads and plays in place."""
+        root = Path(__file__).resolve().parents[2]
+        webm = (root / "tests" / "fixtures" / "sample-clip.webm").read_bytes()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/11", wait_until="networkidle")
+        block = page.locator("[data-job-block='Front air struts']")
+        block.scroll_into_view_if_needed()
+        files = block.locator("[data-job-files='Front air struts'] li")
+        before = files.count()
+        add = block.get_by_text("+ Photo or video")
+        box = add.bounding_box()
+        assert box and box["x"] + box["width"] <= page.viewport_size["width"], "+ Photo or video is off the screen"
+        block.locator("input[type=file]").set_input_files([
+            {"name": f"strut-{device}.webm", "mimeType": "video/webm", "buffer": webm},
+            {"name": f"strut-{device}.png", "mimeType": "image/png", "buffer": ITEM_PNG}])
+        expect(block.locator("[data-job-note='Front air struts']")).to_contain_text("Saved 2 files", timeout=20000)
+        expect(files).to_have_count(before + 2)
+        block.locator("textarea[name=why]").fill("Both front air struts leak, so the truck sits low overnight.")
+        block.get_by_role("button", name="Save why").click()
+        expect(block.locator("[data-job-why-note='Front air struts']")).to_contain_text("Saved", timeout=10000)
+        assert not errors, errors
+        measure(page, "job-media-staff", device, 200, [])
+
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            for path, inside, label in (("/status/walkthrough-job-media-token", "[data-job-why='Front air struts']", "customer-link-job-media"),
+                                        ("/sign/ro/walkthrough-job-media-token", ".job-group[data-job='Front air struts']", "approval-job-media")):
+                v.goto(BASE + path, wait_until="networkidle")
+                assert "/login" not in v.url, "customer page asked for a sign-in"
+                job = v.locator(inside)
+                assert "truck sits low overnight" in job.inner_text(), "why note missing under the job"
+                video = job.locator("video").last
+                video.scroll_into_view_if_needed()
+                assert video.get_attribute("playsinline") is not None, "video would leave the page on an iPhone"
+                v.wait_for_function("(el) => el.readyState >= 1", arg=video.element_handle(), timeout=15000)
+                vbox = video.bounding_box()
+                assert vbox and vbox["width"] >= 200 and vbox["x"] + vbox["width"] <= v.viewport_size["width"] + 1, vbox
+                video.evaluate("(el) => { el.muted = true; return el.play(); }")
+                v.wait_for_function("(el) => el.currentTime > 0", arg=video.element_handle(), timeout=15000)
+                assert job.locator("img").count() >= 1, "photo missing under the job"
+                measure(v, label, device, 200, [])
+        finally:
+            visitor_context.close()
+    step("photos and videos on each job, on her link and approval page", device, job_photos_and_videos)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},

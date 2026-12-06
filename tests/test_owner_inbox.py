@@ -198,7 +198,7 @@ class AskedLabelTests(InboxTests):
             owner_questions.ask(db, "claude", "Pretend bell question?")
         bell = self.sign_in().get("/notifications").text
         self.assertNotIn("ago ago", bell)
-        self.assertIn("Asked just now", bell)
+        self.assertIn("From Claude · asked just now", bell)
 
 
 class PreviewSampleTests(_Setup):

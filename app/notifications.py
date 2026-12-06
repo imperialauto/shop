@@ -72,9 +72,23 @@ def collect(db: Session, user) -> list[dict]:
             if imperial_tasks.enabled():
                 card = owner_questions.home_card(db, limit=20) or {"items": []}
                 for q in card["items"]:
+                    when = f"asked {q['waiting']}" if q.get("waiting") else "waiting on your answer"
+                    detail = f"From {q['from']}" + (" · customer waiting" if q.get("urgent") else "") + f" · {when}"
                     items.append({"key": _key("question", q["question_id"]), "kind": "Question", "tone": "purple",
-                                  "title": q["question"], "detail": f"Asked {q['waiting']}" if q.get("waiting") else "Waiting on your answer",
-                                  "link": "/questions"})
+                                  "title": q["question"], "detail": detail,
+                                  "link": f"/questions#question-{q['question_id']}"})
+        except Exception:
+            db.rollback()
+    if role in ("office", "admin"):
+        try:
+            from app import owner_questions
+            from app.routes import imperial_tasks
+            if imperial_tasks.enabled():
+                owner = owner_questions.owner_first_name()
+                for q in owner_questions.staff_lists(db, user)["answered"][:20]:
+                    items.append({"key": _key("answer", q["question_id"], q["answer"]), "kind": "Answer", "tone": "gold",
+                                  "title": f"{owner} answered: {q['answer']}", "detail": q["question"],
+                                  "link": f"/questions#mine-{q['question_id']}"})
         except Exception:
             db.rollback()
     try:
