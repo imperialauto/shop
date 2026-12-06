@@ -187,7 +187,12 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
             or (money_rules.is_shop_credit(li) and li.approval != "declined")]
     shown = money_rules.one_option(rows)
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
-    fixed = [li for li in rows if li.approval != "pending"]
+    # A discount that depends on a job (its own, or "if you approve ...") is counted by the running total
+    # only once the customer's choices meet it, not as already approved (found Dec 6 on Michaela's link).
+    from app import discount_conditions
+    conditional = discount_conditions.for_page(ro, pending)
+    held = {c["id"] for c in conditional}
+    fixed = [li for li in rows if li.approval != "pending" and li.id not in held]
     terms = [p.strip() for p in _terms_text(ro).split("\n\n") if p.strip()] or None
     line_photos, job_photos, job_media, job_notes = _customer_photos(
         ro, [x["job"] for x in sections if x["job"] and x["job"] != "Other work"])
@@ -214,6 +219,7 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
+        "conditional_discounts": conditional,
         "display_name": _display_name, "is_optional": _optional,
         "already_paid": _already_paid(ro), "as_sent_preview": preview,
     }, status_code=status, headers=PRIVATE_PAGE)

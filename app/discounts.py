@@ -61,7 +61,10 @@ def add(db: Session, ro: RepairOrder, description: str, amount: float, actor: st
 
 
 def follow_decisions(ro: RepairOrder) -> None:
-    """After the customer decides: if nothing charged is left on the job, its discounts go too."""
+    """After the customer decides: a discount tied to a job they declined goes with it (discount_conditions),
+    and if nothing charged is left on the job, its discounts go too."""
+    from app import discount_conditions
+    discount_conditions.follow_decisions(ro)
     if any(li.approval in ("approved", "pending", None) and not is_discount(li) and (li.unit_price or 0) > 0
            for li in ro.line_items):
         return
