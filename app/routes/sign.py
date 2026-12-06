@@ -7,7 +7,7 @@ from app.models import RepairOrder, Invoice
 from datetime import datetime, timezone
 
 from app import money_rules, invoice_signoff
-from app import line_changes, approval_links, approval_options, deposit_requests, next_visit, referrals, website_alerts
+from app import line_changes, approval_links, approval_jobs, approval_options, deposit_requests, next_visit, referrals, website_alerts
 import os
 import secrets
 from app.security_controls import link_expired
@@ -58,27 +58,96 @@ def closed_for_approval(ro) -> bool:
     return any(inv.status not in ("void", "draft") for inv in ro.invoices)
 
 
+def _display_name(line) -> str:
+    from app import customer_links
+    return customer_links.display_name(line)
+
+
+def _optional(line) -> bool:
+    return (line.description or "").strip().upper().startswith("OPTIONAL")
+
+
+def _sections(ro, pending, no_charge_ids):
+    """What the approval page shows, in estimate order: a job ("[Job name] ..." lines, answered as one) or a
+    single line. A job's lines the customer already approved are listed in it but need no answer."""
+    from app import money_rules
+    by_name = {g["name"].casefold(): g for g in approval_jobs.groups(pending, no_charge_ids)}
+    sections, placed = [], {}
+    for li in ro.line_items:
+        # Shop discounts and credits always show, like on the bill, even one added without a yes recorded.
+        if li.approval not in ("approved", "pending") and not (money_rules.is_shop_credit(li) and li.approval != "declined"):
+            continue
+        name = approval_jobs.job_of(li.description)
+        if not name:
+            sections.append({"job": None, "lines": [li]})
+            continue
+        section = placed.get(name.casefold())
+        if section is None:
+            g = by_name.get(name.casefold())
+            charged = [x for x in pending if g and x.id in g["charged_ids"]]
+            section = {"job": name, "lines": [], "key": g["key"] if g else None,
+                       "ids": g["charged_ids"] if g else [], "total": g["total"] if g else 0.0,
+                       "taxable": money_rules.taxed_amount(charged) if charged else 0.0,
+                       # Labor in the job's answer: the shop supplies line follows the labor approved.
+                       "labor": round(sum(x.total for x in charged if x.item_type == "labor"), 2)}
+            placed[name.casefold()] = section
+            sections.append(section)
+        section["lines"].append(li)
+    return sections
+
+
+def _already_paid(ro) -> float:
+    """What the customer has already paid on this job: deposits not yet on an invoice, plus payments on its
+    open invoice (a deposit moves onto the invoice as a payment, so nothing is counted twice)."""
+    from app import job_deposits
+    invoice = job_deposits.open_invoice(ro)
+    on_invoice = sum(p.amount or 0 for p in invoice.payments) if invoice is not None else 0
+    return round(on_invoice + job_deposits.unapplied_total(ro), 2)
+
+
 def _sign_page(request, ro, error=None, status=200):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
     from app.routes.invoices import SHOP_TAX_RATE
+    no_charge_ids = {li.id for li in pending if money_rules.no_charge(li)}
+    sections = _sections(ro, pending, no_charge_ids)
     # Same math as the deposit text and the invoice: tax on parts not marked no tax, one option counted.
-    shown = money_rules.one_option([li for li in ro.line_items if li.approval in ("approved", "pending")])
+    # Shop discounts and credits always count (money_rules), even one added without a yes recorded,
+    # so the running total matches the bill (found Dec 5: a $18.80 discount was on the bill, not here).
+    rows = [li for li in ro.line_items if li.approval in ("approved", "pending")
+            or (money_rules.is_shop_credit(li) and li.approval != "declined")]
+    shown = money_rules.one_option(rows)
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
-    fixed = [li for li in ro.line_items if li.approval == "approved"]
+    fixed = [li for li in rows if li.approval != "pending"]
     from app import security_controls
     terms = None
     if security_controls.value("terms_on_approval_page"):
         terms = [p.strip() for p in security_controls.value("terms_text").split("\n\n") if p.strip()]
     line_photos, job_photos = _customer_photos(ro)
+    from app import shop_supplies
+    # The automatic shop supplies line is 8% of the labor done: when the customer turns labor down, the
+    # running total takes its supplies off too, the same way the job's line is lowered once they submit.
+    supplies = next((li for li in pending if shop_supplies.is_auto(li)), None)
+    asked = [li for li in ro.line_items if li.approval in ("approved", "pending") and li.item_type == "labor"]
+    supplies_info = None
+    if supplies is not None and sum(li.total for li in asked) > 0:
+        supplies_info = {"id": supplies.id, "full": round(supplies.total, 2),
+                         "labor_all": round(sum(li.total for li in asked), 2),
+                         "labor_fixed": round(sum(li.total for li in fixed if li.item_type == "labor"), 2)}
     return templates.TemplateResponse("sign_ro.html", {
-        "request": request, "ro": ro, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
+        "request": request, "ro": ro, "rows": rows, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
-        "no_charge_ids": {li.id for li in pending if money_rules.no_charge(li)},
+        "no_charge_ids": no_charge_ids, "sections": sections, "has_jobs": any(x["job"] for x in sections),
+        # How many Approve or Decline choices the customer makes: one per job, one per loose item.
+        "choice_count": sum(1 for x in sections if (x["key"] if x["job"] else
+                                                     x["lines"][0].approval == "pending" and x["lines"][0].id not in no_charge_ids)),
+        "show_description": approval_jobs.display,
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
-        "fixed_taxable": money_rules.taxed_amount(fixed),
+        "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
+        "display_name": _display_name, "is_optional": _optional,
+        "already_paid": _already_paid(ro),
     }, status_code=status, headers=PRIVATE_PAGE)
 
 
@@ -112,9 +181,10 @@ async def sign_ro_submit(request: Request, token: str, db: Session = Depends(get
         # would be agreeing to lines that aren't on the invoice they were sent.
         return _sign_page(request, ro, CLOSED_NOTE, 409)
     # A $0 line (warranty swap, parts not billed) has nothing to decide: it is recorded as approved.
-    decisions = {li.id: ("approved" if money_rules.no_charge(li) else form.get(f"line_{li.id}")) for li in pending}
+    # A job ("[Job name] ..." lines) takes one answer for all its lines: parts and labor are never split.
+    decisions = approval_jobs.decisions(pending, form, {li.id for li in pending if money_rules.no_charge(li)})
     if any(choice not in ("approved", "declined") for choice in decisions.values()):
-        return _sign_page(request, ro, "Choose Approve or Decline for each item.", 422)
+        return _sign_page(request, ro, "Choose Approve or Decline for each job and item.", 422)
     if len(approval_options.groups(pending)) > 1:
         mixed = approval_options.mixed_error(pending, decisions)
         if mixed:

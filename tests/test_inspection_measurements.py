@@ -159,6 +159,7 @@ class SaveAndShowTests(unittest.TestCase):
             db.add(RoInspectionItem(repair_order_id=8, area="Filters", condition="good", recorded_by="owner"))
             db.commit()
         page = TestClient(app).get("/status/synthetic-8").text
+        self.assertIn("Inspection: what we found", page)  # the customer link's findings card, where readings show
         self.assertIn("Left front: ", page)
         self.assertIn("7/32", page)
         self.assertIn("2/32", page)

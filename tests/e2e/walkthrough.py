@@ -301,6 +301,56 @@ def flows(page, device):
         assert opened.status == 200 and opened.headers["content-type"] == "application/pdf", "report doesn't open"
         measure(page, "public-status", device, 200, [])
 
+    def tech_job_link():
+        # Add a tech with a cell (no login), pick them on a job, text the job link, then open it as the tech.
+        job = 2 if device == "phone" else 4
+        name = "Walk Tech " + device.title()
+        page.goto(BASE + "/settings")
+        form = page.locator("form[action='/settings/users/add-tech']")
+        form.locator("[name=full_name]").fill(name)
+        form.locator("[name=phone]").fill("602-555-019" + ("1" if device == "phone" else "2"))
+        form.locator("[name=company]").fill("Sample Mobile")
+        with page.expect_navigation():
+            form.locator("button[type=submit]").click()
+        page.wait_for_load_state("networkidle")
+        assert name in page.inner_text("#team"), "added tech not in Team"
+        page.goto(f"{BASE}/ro/{job}")
+        option = page.locator("#assign-tech option", has_text=name)
+        assert option.count() == 1, "added tech not in the dropdown"
+        assert "Sample Mobile" in option.inner_text(), "company missing from the dropdown"
+        with page.expect_navigation():
+            page.select_option("#assign-tech", option.get_attribute("value"))
+        page.wait_for_load_state("networkidle")
+        with page.expect_navigation():
+            page.locator(f"form[action='/ro/{job}/text-tech-link'] button").click()
+        page.wait_for_load_state("networkidle")
+        box = page.locator("[data-tech-link]")
+        assert "queued to text Walk" in box.inner_text(), box.inner_text()
+        url = page.locator("[data-tech-url]").inner_text().strip()
+        assert "/t/" in url, url
+        measure(page, "ro-tech-link-sent", device, 200, [])
+        tech = page.context.browser.new_context(**page_options).new_page()  # the tech is not signed in
+        errors = []
+        tech.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        opened = tech.goto(BASE + "/t/" + url.split("/t/", 1)[1])
+        assert opened.status == 200, opened.status
+        body = tech.inner_text("body")
+        assert f"job #{job} for walk" in body.lower(), "wrong job or tech on the link"  # the label is shown in capitals
+        assert "Ford Fusion" in body and f"Sample concern number {job}" in body, "vehicle or concern missing"
+        assert "$" not in body and "Sample part" not in body, "prices or lines shown to the tech"
+        measure(tech, "tech-link", device, 200, errors)
+        # A shop job (not a mobile visit) shows the shop address and no trip buttons.
+        assert "at the shop" in body.lower() and "Glen Harbor" in body, "shop address missing on a shop job"
+        assert tech.locator("form[action$='/step']").count() == 0, "trip buttons on a shop job"
+        tech.fill("#note", "Sample reading 12.4V")
+        with tech.expect_navigation():
+            tech.locator("#found button[type=submit]").click()
+        tech.wait_for_load_state("networkidle")
+        assert "Sample reading 12.4V" in tech.inner_text("body"), "note not saved"
+        tech.context.close()
+        page.goto(f"{BASE}/ro/{job}")
+        assert "Sample reading 12.4V" in page.locator("textarea[name=tech_notes]").input_value(), "tech note not on the job"
+
     def wrong_password():
         page.goto(BASE + "/login")
         page.fill("[name=username]", "walkthrough")
@@ -733,7 +783,7 @@ def flows(page, device):
 
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
-                         ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status),
+                         ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
                          ("no duplicate invoice", duplicate_invoice), ("record payment", payment),
                          ("book appointment", booking), ("search customers", search),
