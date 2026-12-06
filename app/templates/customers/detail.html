@@ -25,6 +25,7 @@
   </div>
 </div>
 
+{% set ask_about = (customer.fleet_name if customer.customer_type == 'fleet' and customer.fleet_name else ([customer.first_name, customer.last_name]|select|join(' '))) or ('Customer #' ~ customer.id) %}{% set ask_back = '/customers/' ~ customer.id %}{% include "_ask_owner.html" %}
 {% set tag_kind, tag_target, tag_next = 'customer', customer.id, '/customers/' ~ customer.id %}
 {% include "_tags.html" %}
 
