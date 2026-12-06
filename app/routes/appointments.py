@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from app import staff_guide
 from app.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
@@ -170,8 +171,10 @@ def list_appointments(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/", status_code=201)
 def book_appointment(payload: AppointmentInput, request: Request, db: Session = Depends(get_db)):
-    get_current_user(request, db)
-    return create_appointment(db, payload)
+    user = get_current_user(request, db)
+    booked = create_appointment(db, payload)
+    staff_guide.mark_done(db, user, "book")
+    return booked
 
 
 def create_appointment(db: Session, payload: AppointmentInput, before_commit=None):

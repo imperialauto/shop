@@ -40,7 +40,7 @@
   </a>
   <div class="card max-w-md" id="phone-alerts" data-push-card data-push-state="{{ push_state|default('off') }}">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Phone Alerts</h3>
-    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments and web bookings show up on this phone, so you don't need texts or calls for them.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
+    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments and web bookings show up on this phone, so you don't need texts or calls for them.{% elif user.role in ('office', 'admin') %}When {{ owner_name() }} answers a question you asked, it shows up on this phone. Other shop alerts go to {{ owner_name() }}'s devices.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
     <p class="text-sm text-stone-400 mb-3">On iPhone it works after you add this app to your Home Screen (Share, then Add to Home Screen; iOS 16.4 or newer) and open it from there.</p>
     {% if push_state == 'on' %}
     <p class="text-sm mb-3">This device: <strong data-push-status>Checking…</strong></p>
@@ -159,6 +159,13 @@
                   <button type="submit" class="btn-primary">Set</button>
                 </form>
               </details>
+              {% if guide_on and u.role == 'office' %}
+              {% set gt = guide_team.get(u.id) or {'on': True, 'count': 0} %}
+              <form method="post" action="/settings/users/{{ u.id }}/guide" style="display:inline; margin-right: 8px;" data-guide-team>
+                <input type="hidden" name="on" value="{{ '0' if gt.on else '1' }}">
+                <button type="submit" class="btn-secondary" aria-label="Guided tips for {{ u.full_name or u.username }}: {{ 'on' if gt.on else 'off' }}. {{ 'Turn off' if gt.on else 'Turn back on' }}">Tips {{ 'on' if gt.on else 'off' }} · {{ gt.count }}/{{ guide_total }} · {{ 'Turn off' if gt.on else 'Turn back on' }}</button>
+              </form>
+              {% endif %}
               <form method="post" action="/settings/users/{{ u.id }}/{{ 'delete' if u.is_active else 'activate' }}" style="display:inline;">
                 <button type="submit" class="{{ 'btn-danger' if u.is_active else 'btn-secondary' }}">{{ 'Turn off' if u.is_active else 'Turn on' }}</button>
               </form>

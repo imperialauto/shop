@@ -75,8 +75,10 @@ def seed() -> bool:
             owner.password_hash = hash_password(password)
             db.commit()
             seed_uhaul()
+            seed_uhaul_mail()
             seed_mobile()
             seed_customer_link()
+            seed_job_media()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
@@ -99,8 +101,10 @@ def seed() -> bool:
                 db.add(BookingSlot(resource_id="bay-1", starts_at=start, ends_at=start + timedelta(hours=1)))
         db.commit()
     seed_uhaul()
+    seed_uhaul_mail()
     seed_mobile()
     seed_customer_link()
+    seed_job_media()
     return True
 
 
@@ -136,6 +140,62 @@ def seed_uhaul() -> int:
                                "date": (now - timedelta(minutes=5 * (len(_UHAUL_SAMPLES) - n) + 2)).isoformat()})
         db.commit()
     return len(_UHAUL_SAMPLES)
+
+
+PREVIEW_MAILBOX = "preview-shop@example.com"
+
+
+def _raw_mail(mid: str, sender: str, subject: str, text: str, when: datetime, labels=("INBOX",)) -> dict:
+    """A Gmail-shaped message, made up, for the preview inbox. Nothing is fetched from or sent to Gmail."""
+    import base64
+    data = base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+    headers = [{"name": "From", "value": sender}, {"name": "To", "value": PREVIEW_MAILBOX},
+               {"name": "Subject", "value": subject}, {"name": "Message-ID", "value": f"<{mid}@preview.example.com>"}]
+    return {"id": mid, "threadId": f"t-{mid}", "labelIds": list(labels), "snippet": text[:80],
+            "internalDate": str(int(when.timestamp() * 1000)),
+            "payload": {"mimeType": "text/plain", "headers": headers, "body": {"data": data, "size": len(text)}}}
+
+
+def seed_uhaul_mail() -> int:
+    """Preview only, with the inbox and U-Haul switched on and no mailbox yet: a made-up mailbox holding U-Haul
+    emails. Two came in "before" (for the Bring in U-Haul emails button) and one arrives as new mail, so it lands
+    on the U-Haul page by itself. The mailbox has no Gmail sign-in, so nothing is ever sent."""
+    from app import uhaul
+    from app.mail_model import MailAccount
+    if not preview_mode() or not uhaul.enabled() or os.getenv("MAIL_INBOX_ENABLED", "").strip().lower() != "true":
+        return 0
+    with SessionLocal() as db:
+        if db.query(MailAccount).count() or not uhaul.ready(db):
+            return 0
+        fill_uhaul_mailbox(db)
+        db.commit()
+    return 4
+
+
+def fill_uhaul_mailbox(db) -> None:
+    """Adds the made-up U-Haul mailbox to db (the caller commits). Shared by the preview and the phone and
+    computer walkthrough."""
+    from app import mail_sync
+    from app.mail_model import MailAccount
+    now = datetime.now(PHOENIX)
+    acct = MailAccount(address=PREVIEW_MAILBOX, status="connected", history_id="preview")
+    db.add(acct)
+    db.flush()
+    older = [
+        ("pv-rpo", "Repair Dispatch <721_rdm@uhaul.com>", "U-Haul Down Equipment RPO 478-00555CC",
+         "RPO: 478-00555CC\nEstimated amount: $ 225\n\nNotes:\n\nMade-up preview: liftgate won't close\n\n"
+         "Equipment Info\nEquipment #: 5108 DC 1111X\nYear/Make/Model: 2019 / Ford / E350\n", now - timedelta(days=3)),
+        ("pv-old-roadside", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Casey Example needs roadside assistance!",
+         "Can you help? Made-up preview offer from two days ago, no link.", now - timedelta(days=2)),
+        ("pv-coi", "Vendor Portal <vendors@uhaul.com>", "Please upload COI to Vendor Portal",
+         "Made-up preview: your certificate has expired.", now - timedelta(days=1)),
+    ]
+    for mid, sender, subject, text, when in older:
+        mail_sync.store_message(db, acct, _raw_mail(mid, sender, subject, text, when), alert=False)
+    mail_sync.store_message(db, acct, _raw_mail(
+        "pv-live", "U-Haul <noreply@roadside.uhaul.com>", "U-Haul Customer Jordan Sample needs roadside assistance!",
+        "Can you help? Made-up preview offer that just came in, no link.", now - timedelta(minutes=2),
+        labels=("INBOX", "UNREAD")), alert=True)
 
 
 def seed_mobile() -> int:
@@ -256,5 +316,68 @@ def seed_customer_link() -> int:
                                              str(atts[2].id): {"caption": "Dirty air filter (made-up picture)", "area": ""},
                                              str(atts[3].id): {"caption": "Service reminder reset (made-up picture)",
                                                                "area": ""}})
+        db.commit()
+    return 1
+
+
+JOB_MEDIA_CONCERN = "Made-up preview job for photos and videos on each estimate job."
+SAMPLE_CLIP = __import__("pathlib").Path(__file__).with_name("preview_data") / "sample-clip.mp4"
+
+
+def seed_job_media() -> int:
+    """Preview only: a made-up estimate with two jobs waiting on the customer, each with a made-up picture, a short
+    test-pattern video and a why note, so photos and videos under each job can be tried on the link and approval page."""
+    from app.models import RoAttachment
+    if not preview_mode():
+        return 0
+    with SessionLocal() as db:
+        if db.query(RepairOrder).filter(RepairOrder.concern == JOB_MEDIA_CONCERN).first() is not None:
+            return 0
+        customer = Customer(first_name="Robin", last_name="Sample", phone="(602) 555-0188", email="robin@example.com")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2012, make="Cadillac", model="Escalade", vin="TESTVIN0000000088",
+                          mileage=164000)
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="waiting_approval", concern=JOB_MEDIA_CONCERN,
+                            mileage_in=164000, public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        db.add_all([
+            LineItem(repair_order_id=order.id, description="[Front air struts] Shock kit", item_type="part",
+                     quantity=1, unit_price=400.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front air struts] Labor", item_type="labor",
+                     quantity=2, unit_price=150.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front wheel bearings] Hub bearings, pair", item_type="part",
+                     quantity=1, unit_price=180.00, approval="pending"),
+            LineItem(repair_order_id=order.id, description="[Front wheel bearings] Labor", item_type="labor",
+                     quantity=1.5, unit_price=150.00, approval="pending"),
+        ])
+        clip = SAMPLE_CLIP.read_bytes() if SAMPLE_CLIP.exists() else b""
+        media = [("strut-leak.png", "Front air struts", "image/png", _sample_png(320, 240, (70, 60, 50), (20, 20, 20)),
+                  "Air strut leaking (made-up picture)"),
+                 ("strut-sag.mp4", "Front air struts", "video/mp4", clip, "Truck sitting low (made-up test video)"),
+                 ("bearing-noise.mp4", "Front wheel bearings", "video/mp4", clip, "Bearing noise (made-up test video)"),
+                 ("bearing-shop-only.png", "Front wheel bearings", "image/png",
+                  _sample_png(320, 240, (90, 90, 90), (40, 40, 40)), "")]
+        atts = []
+        for name, job, kind, data, _caption in media:
+            if not data:
+                continue
+            att = RoAttachment(repair_order_id=order.id, estimate_job=job, filename=name, content_type=kind,
+                               size=len(data), data=data, uploaded_by="preview-seed",
+                               visibility="internal" if "shop-only" in name else "customer")
+            db.add(att)
+            atts.append((att, _caption))
+        db.flush()
+        from app import customer_links
+        if customer_links.table_ready(db):
+            customer_links.save(
+                db, order.id, "preview-seed",
+                photo_notes={str(a.id): {"caption": c, "area": ""} for a, c in atts if c},
+                job_notes={"Front air struts": "Both front air struts leak, so the truck sits low overnight.\n"
+                                               "This swaps them for regular shocks and springs (made-up note).",
+                           "Front wheel bearings": "Both front bearings hum at highway speed (made-up note)."})
         db.commit()
     return 1

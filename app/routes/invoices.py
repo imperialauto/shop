@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from app import staff_guide
 from app.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -118,6 +119,7 @@ def list_invoices(request: Request, db: Session = Depends(get_db)):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
+    staff_guide.mark_done(db, user, "payment")
     show_void = request.query_params.get("void") == "1"
     return templates.TemplateResponse("invoices/list.html", {
         "request": request, "user": user, "show_void": show_void, **invoice_board(db, show_void)})

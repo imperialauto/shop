@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from app import staff_guide
 from app.ro_status_policy import CLOSED_STATUSES
 from app import calendar_feed, pricing
 from app.appointments import PHOENIX
@@ -1411,6 +1412,8 @@ def decide(
         if PROMISE.search(text):
             audit(db, item.id, "system", "follow_up_due", (item.decided_at + PROMISE_AFTER).isoformat())
     _commit_send(db)
+    if decision == "approve" and text:
+        staff_guide.mark_done(db, user, "reply")
     return RedirectResponse(back_to(next_page), status_code=303)
 
 
@@ -1504,6 +1507,7 @@ def compose(
     if PROMISE.search(text):
         audit(db, item.id, "system", "follow_up_due", (now + PROMISE_AFTER).isoformat())
     _commit_send(db)
+    staff_guide.mark_done(db, user, "reply")
     return RedirectResponse(back_to(next_page), status_code=303)
 
 
