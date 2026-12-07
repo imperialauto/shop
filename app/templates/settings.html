@@ -52,7 +52,7 @@
   </a>
   <div class="card max-w-md" id="phone-alerts" data-push-card data-push-state="{{ push_state|default('off') }}">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Phone Alerts</h3>
-    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments and web bookings show up on this phone, so you don't need texts or calls for them.{% elif user.role in ('office', 'admin') %}When {{ owner_name() }} answers a question you asked, it shows up on this phone. Other shop alerts go to {{ owner_name() }}'s devices.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
+    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments, web bookings, U-Haul requests, questions for you and app problems show up on this phone, so you don't need texts or calls for them.{% elif user.role in ('office', 'admin') %}When {{ owner_name() }} answers a question you asked, it shows up on this phone. Other shop alerts go to {{ owner_name() }}'s devices.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
     <p class="text-sm text-stone-400 mb-3">On iPhone it works after you add this app to your Home Screen (Share, then Add to Home Screen; iOS 16.4 or newer) and open it from there.</p>
     {% if push_state == 'on' %}
     <p class="text-sm mb-3">This device: <strong data-push-status>Checking…</strong></p>
@@ -62,6 +62,16 @@
       <button type="button" class="btn-danger" data-push-off style="display:none">Turn Off</button>
     </div>
     <p class="text-sm text-stone-400 mt-2" data-push-note role="status"></p>
+    {% if push_devices %}
+    <div class="mt-3" data-push-devices>
+      <p class="text-xs text-stone-400 uppercase tracking-wide mb-1">Your devices</p>
+      <ul class="text-sm space-y-1">
+        {% for d in push_devices %}
+        <li data-push-device="{{ d.id }}"><strong>{{ d.name }}</strong>: <span class="{{ 'text-green-400' if d.ok and d.last_ok else 'text-stone-300' if d.ok else 'text-red-400' }}">{{ d.state }}</span>{% if d.last_ok %} <span class="text-stone-400">· last alert {{ d.last_ok }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
     <script src="/static/app-push.js"></script>
     {% elif push_state == 'setup' %}
     {% if user.role == 'owner' %}

@@ -273,6 +273,11 @@ class BookableService:
         return next((t for t in self.tiers if t[0] == key), None)
 
 
+# Price of each quart over the 5 in the oil change special (owner, Dec 7 2026: $14.99; was $10.99).
+# Shown on the booking card and on the job's oil change line. The 5 quarts inside the special stay
+# at the package split in estimate_prefill.OIL_QUART_PRICE.
+EXTRA_OIL_QUART_PRICE = 14.99
+
 # Owner approved these six on 2026-11-05, subject to final prices and times.
 # Final values come from PUBLIC_SERVICE_CATALOG. No price is ever assumed here.
 BOOKABLE_SERVICES: tuple[BookableService, ...] = (
@@ -288,7 +293,7 @@ BOOKABLE_SERVICES: tuple[BookableService, ...] = (
     # Owner asked for this special on 2026-11-22 (full synthetic, up to 5 qt, filter, inspection).
     # Hidden until its price is saved in Settings, so the site never shows it unpriced.
     BookableService("oil-change", "Full synthetic oil change", "Up to 5 quarts of full synthetic oil, a new oil filter and a free multi-point inspection. "
-                    "Plus tax on parts. Extra quarts are $10.99 each; a special filter is quoted before we start.", 30, needs_price=True),
+                    f"Plus tax on parts. Extra quarts are ${EXTRA_OIL_QUART_PRICE:.2f} each; a special filter is quoted before we start.", 30, needs_price=True),
 )
 
 VEHICLE_CLASSES = {"sedan": "Sedan or compact", "suv": "SUV or crossover", "pickup": "Pickup or large SUV"}

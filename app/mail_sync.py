@@ -126,16 +126,30 @@ def store_message(db: Session, acct: MailAccount, raw: dict, alert: bool) -> Mai
                              body=f"{data['subject']}\n{(data['body_text'] or data['snippet'])[:2000]}".strip(),
                              external_id=f"gmail:{data['gmail_message_id']}"))
     refresh_thread(db, thread)
-    filed = None
+    filed, filed_as = None, ""
     if alert and not outgoing and sort.category == "uhaul":
         from app import uhaul  # U-Haul's emails land on the U-Haul page by themselves
-        _, filed = uhaul.file_mail(db, msg, thread.gmail_thread_id)
+        filed_as, filed = uhaul.file_mail(db, msg, thread.gmail_thread_id)
     if outgoing:
         close_alert(db, thread, "mail", "replied by email")
     elif alert and sort.urgent and "UNREAD" in labels:
         thread.urgent = True
         raise_alert(db, thread, msg, sort, uhaul_id=filed.id if filed is not None else None)
+    elif alert and filed_as != "new" and sort.reason != "promotion" and not _never_alert(msg.from_address):
+        # (a brand-new U-Haul request has its own alert from the U-Haul page)
+        from app import web_push  # every other new email shows on the owner's phone too (Dec 7, his ask)
+        web_push.add_event(db, {"kind": "email", "id": msg.id, "thread_id": thread.id,
+                                "name": msg.from_name or msg.from_address or "",
+                                "summary": msg.subject or msg.snippet or ""})
     return msg
+
+
+NEVER_ALERT = (r"@([\w.-]+\.)?aps\.com$",)  # the owner's rule: never bring up the electric company
+
+
+def _never_alert(address: str | None) -> bool:
+    import re
+    return any(re.search(p, (address or "").lower()) for p in NEVER_ALERT)
 
 
 def raise_alert(db: Session, thread: MailThread, msg: MailMessage, sort, uhaul_id: int | None = None) -> DispatchItem:
