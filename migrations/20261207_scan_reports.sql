@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS scan_reports (
     status VARCHAR(16) NOT NULL DEFAULT 'waiting'
         CHECK (status IN ('waiting', 'needs_job', 'filed', 'kept_out', 'failed')),
     source VARCHAR(16) NOT NULL DEFAULT 'email' CHECK (source IN ('email', 'import', 'upload')),
-    mail_message_id INTEGER UNIQUE REFERENCES mail_messages(id) ON DELETE SET NULL,
+    mail_message_id INTEGER UNIQUE,  -- the email it came in on; no database link, so the mail inbox can still be rolled back on its own
     source_url TEXT,
     subject VARCHAR(255),
     vin VARCHAR(17),

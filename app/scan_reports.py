@@ -64,7 +64,7 @@ class ScanReport(Base):
     # waiting (email in, PDF not read yet), needs_job (asked in Questions for you), filed, kept_out, failed
     status = Column(String(16), nullable=False, default="waiting", index=True)
     source = Column(String(16), nullable=False, default="email")  # email, import, upload
-    mail_message_id = Column(Integer, ForeignKey("mail_messages.id", ondelete="SET NULL"), nullable=True, unique=True)
+    mail_message_id = Column(Integer, nullable=True, unique=True)  # no FK: the mail inbox rollback drops mail_messages
     source_url = Column(Text)
     subject = Column(String(255))
     vin = Column(String(17), index=True)
