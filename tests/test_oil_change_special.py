@@ -70,7 +70,7 @@ class OilChangeSpecialTests(unittest.TestCase):
         self.assertEqual((filt.unit_price, filt.taxable), (12.99, True))
         labor = by_type[("labor", False)]
         self.assertAlmostEqual(labor.unit_price, 12.05)
-        self.assertIn("$10.99 each", labor.description)
+        self.assertIn("$14.99 each", labor.description)
         self.assertAlmostEqual(sum(li.quantity * li.unit_price for li in lines), 79.99)
         # Tax on parts only: $67.94 x 9.2% = $6.25, so $86.24 in all.
         from app.routes.invoices import SHOP_TAX_RATE
@@ -97,7 +97,7 @@ class OilChangeSpecialTests(unittest.TestCase):
     def test_booking_page_names_the_extra_quart_price(self):
         env, store = catalog({"oil-change": {"price": 79.99}})
         with env, store:
-            self.assertIn("$10.99 each", public_site.bookable_service("oil-change").description)
+            self.assertIn("$14.99 each", public_site.bookable_service("oil-change").description)
 
 if __name__ == "__main__":
     unittest.main()
