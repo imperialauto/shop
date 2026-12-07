@@ -607,10 +607,10 @@ def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
             order = _web_order(key)
             who = _name(db, e.get("customer_id")) or e.get("name") or ""
             if e["kind"] == "text":
-                who = who or "a customer"
-                title = (f"Missed call: {who}" if e.get("missed")
-                         else f"Needs you: {who}" if e.get("status") == "needs_owner" else f"Text from {who}")
-                url, tag = "/dashboard/inbox", f"queue-{e['id']}"
+                # Same wording as the reply-sheet change (PR 339); ?reply= opens that customer's reply sheet once it
+                # is in, and until then the page ignores it and shows the whole Needs-you list.
+                title = f"{'Missed call' if e.get('missed') else 'Text'} from {who or 'a new number'}"
+                url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
             elif key.endswith("-decision") and order:
                 title, url, tag = f"{who or 'Customer'} answered the estimate", f"/ro/{order}", f"approval-{order}"
             elif order and e.get("category") == "estimate":

@@ -505,11 +505,12 @@ class LivePushRouteTests(unittest.TestCase):
             send("m2", "", conversation="CNb", kind="call", callOutcome="missed")
         got = self.received(device, auth)
         self.assertEqual(len(got), 2)
-        self.assertIn(got[0]["title"], ("Needs you: Pat Sample", "Text from Pat Sample"))
-        self.assertEqual(got[0]["title"], "Needs you: Pat Sample" if first["status"] == "needs_owner" else "Text from Pat Sample")
+        self.assertEqual(got[0]["title"], "Text from Pat Sample")
         self.assertIn("Focus ready", got[0]["body"])
         self.assertNotIn("555", json.dumps(got))
-        self.assertEqual(got[1]["title"], "Missed call: Pat Sample")
+        self.assertEqual(got[1]["title"], "Missed call from Pat Sample")
+        self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={first['itemId']}")  # opens that customer's texts
+        self.assertIn(TestClient(app).get(got[0]["url"], follow_redirects=False).status_code, (200, 302))
         self.assertEqual(len(self.sent), 2)  # one alert per text, not one for the text and one for its queue item
 
     def test_new_emails_reach_the_owner_but_promotions_and_old_mail_dont(self):

@@ -100,7 +100,7 @@ def _texts(db, now):
         out.append({"kind": "text", "id": item.id, "since": since, "urgent": urgent,
                     "title": f"Still waiting on you: {who}",
                     "body": f"{_ago(now - since)} ago · {(item.summary or '').strip()}",
-                    "url": "/dashboard/inbox", "marks": TEXT_URGENT_MARKS if urgent else TEXT_MARKS})
+                    "url": f"/dashboard/inbox?reply={item.id}", "marks": TEXT_URGENT_MARKS if urgent else TEXT_MARKS})
     return out
 
 
