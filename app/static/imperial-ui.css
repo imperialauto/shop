@@ -21,8 +21,9 @@ input[type="checkbox"]:not(.plain):disabled { opacity: .5; cursor: not-allowed; 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 
 /* Chips: quick replies and small one-tap actions */
-.chip-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 6px; scrollbar-width: none; }
-.chip-row::-webkit-scrollbar { display: none; }
+/* Chips wrap onto a second line rather than scroll sideways: a hidden side-scroll left the last quick reply
+   ("Ask for photos" on a safety text) cut off past the phone's edge with nothing showing it was there. */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; margin-bottom: 6px; }
 .qchip {
   white-space: nowrap; border: 1px solid #6E6380; background: var(--imp-surface, #241a30); color: var(--imp-ink, #fff);
   border-radius: 999px; padding: 6px 14px; min-height: 44px; font-size: 13px; font-weight: 600; cursor: pointer;
