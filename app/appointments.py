@@ -3,6 +3,7 @@
 No database writes or external calendar calls occur in this module.
 Times are timezone-aware and normalized to America/Phoenix.
 """
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -42,10 +43,21 @@ class AppointmentWindow:
         return self.ends_at + timedelta(minutes=self.buffer_after_minutes)
 
 
+def canonical_resource(value: str | None) -> str:
+    """How a bay or technician is saved: trimmed, one space between words, lower case (" Bay  1 " -> "bay 1")."""
+    return " ".join((value or "").split()).casefold()
+
+
+def resource_key(value: str | None) -> str:
+    """For comparing only: "Bay 1", " bay 1 ", "BAY-1" and "bay_1" are the same bay. Older rows were saved
+    however they were typed, so every conflict check compares this key instead of the stored text."""
+    return re.sub(r"[\s_\-]+", " ", (value or "").strip().casefold())
+
+
 def overlaps(left: AppointmentWindow, right: AppointmentWindow) -> bool:
     """Compares blocked time: mobile travel before, plus shop buffer after."""
     return (
-        left.resource_id == right.resource_id
+        resource_key(left.resource_id) == resource_key(right.resource_id)
         and left.blocked_from < right.blocked_until
         and right.blocked_from < left.blocked_until
     )

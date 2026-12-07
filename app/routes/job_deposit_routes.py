@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from app import job_deposits
 from app.database import get_db
 from app.models import RepairOrder
-from app.routes.invoices import require_user
+from app.routes.invoices import PAYMENT_ROLES, require_user
 
 router = APIRouter()
-RECORDERS = ("owner", "admin", "office")
+RECORDERS = PAYMENT_ROLES
 
 
 def _job(db, ro_id):

@@ -25,6 +25,7 @@ def verify_signature(payload: bytes, signature: str, secret: str) -> bool:
 # â”€â”€ Quo/OpenPhone API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 _phone_number_id_cache: str | None = None
+QUO_TIMEOUT = 15.0  # seconds for each Quo API call, so a slow Quo can't hold a request open
 
 async def get_phone_number_id() -> str | None:
     """Fetch the first phone number ID from the workspace (cached)."""
@@ -37,7 +38,7 @@ async def get_phone_number_id() -> str | None:
     if not OPENPHONE_API_KEY:
         print("[SMS] No OPENPHONE_API_KEY set â€” cannot look up phone number ID")
         return None
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=QUO_TIMEOUT) as client:
         resp = await client.get(
             "https://api.openphone.com/v1/phone-numbers",
             headers={"Authorization": OPENPHONE_API_KEY},
@@ -77,7 +78,7 @@ async def send_sms(to: str, body: str) -> dict:
 
     payload: dict = {"from": phone_number_id, "to": [to], "content": body}
 
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=QUO_TIMEOUT) as client:
         resp = await client.post(
             "https://api.openphone.com/v1/messages",
             headers={"Authorization": OPENPHONE_API_KEY},
