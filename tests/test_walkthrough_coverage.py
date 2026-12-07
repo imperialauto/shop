@@ -20,6 +20,7 @@ NOT_A_SCREEN = {
     "/mail/a/{attachment_id}", "/mail/connect", "/mail/m/{message_id}/html", "/mail/oauth/callback",
     "/mail/t/{thread_id}", "/owner-setup", "/robots.txt", "/sitemap.xml", "/settings/security-privacy/review/{key}",
     "/sign/invoice/{invoice_id}", "/site/status/view", "/uhaul/{req_id}", "/site/privacy", "/site/terms", "/site/rentals",
+    "/site/financing/apply",  # a redirect to Snap Finance's own application, not a page of ours
     "/board/panel",  # the piece the shop TV swaps into /board every few seconds, not a page of its own
     "/app/pulse", "/app/push/key", "/sw.js",  # app version: live-update stream, phone-alert key, offline worker script
 }
