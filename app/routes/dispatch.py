@@ -189,6 +189,8 @@ def _record(db: Session, message: IntakeMessage, result) -> DispatchItem:
         from app.lead_lifecycle import intake_from_quo
         intake_from_quo(db, message, result, item)
     db.add(DispatchEvent(quo_message_id=message.messageId, item_id=item.id))
+    from app import web_push  # every customer text or missed call reaches the owner's phone through the app
+    web_push.add_event(db, web_push.text_event(item, missed_call=missed))
     audit(db, item.id, "system", "message_received", f"{item.category}/{item.urgency}/{item.status}")
     db.commit()
     return item
