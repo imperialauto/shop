@@ -60,6 +60,21 @@ class InputRules(unittest.TestCase):
             self.assertIn("ac-check", [s.slug for s in public_site.requestable_services()])
             self.assertNotIn("diagnostic", [s.slug for s in public_site.requestable_services()])
 
+    def test_diesel_visit_pays_the_diesel_service_call(self):
+        zone = public_site.MobileZone(75.0, 20)
+        diesel = public_site.diesel_zone(zone, True)
+        self.assertEqual((diesel.fee, diesel.travel_minutes), (175.0, 20))
+        self.assertIs(public_site.diesel_zone(zone, False), zone)
+        self.assertIsNone(public_site.diesel_zone(None, True))  # an unserved ZIP stays unserved
+        service = public_site.BookableService("visit", "Visit", "A visit.", 30, price=40.0, mobile=True)
+        self.assertEqual(public_routes.total_price(service, diesel), 215.0)
+        self.assertEqual(public_routes.total_price(service, zone), 115.0)
+
+    def test_terms_ask_a_deposit_on_every_job(self):
+        from app.security_controls import DEFAULT_TERMS
+        self.assertIn("Every job needs a 50% deposit", DEFAULT_TERMS)
+        self.assertNotIn("Jobs over $1,000", DEFAULT_TERMS)
+
     def test_auto_times_setting(self):
         from app import business_settings
         cases = [('{"resources": ["bay-1"], "step_minutes": 30}', {"resources": ["bay-1"], "step_minutes": 30}),
@@ -294,6 +309,37 @@ class PublicPages(unittest.TestCase):
             self.assertEqual(order.customer.phone, "(602) 555-0142")
             self.assertGreaterEqual(len(order.public_token), 32)
 
+    def test_contact_page_shows_the_shop_map_and_only_it_may_load_google_maps(self):
+        from app import security_controls
+        current = dict(security_controls.values(), content_security_policy=True)
+        with patch.object(security_controls, "values", lambda: current):
+            contact = self.client.get("/site/contact")
+            self.assertEqual(contact.status_code, 200)
+            self.assertIn('id="shop-map"', contact.text)
+            self.assertIn("https://www.google.com/maps?q=", contact.text)
+            self.assertIn("output=embed", contact.text)
+            self.assertIn("frame-src https://www.google.com", contact.headers["content-security-policy"])
+            self.assertIn("frame-ancestors 'none'", contact.headers["content-security-policy"])  # nobody can frame our page
+            for other in ("/site/", "/site/book", "/site/pricing", "/login"):
+                policy = self.client.get(other).headers.get("content-security-policy", "")
+                self.assertNotIn("frame-src", policy, other)
+
+    def test_booking_asks_how_they_found_us_once(self):
+        # The booking fields only render once a time is open, so check the template itself; the
+        # phone and desktop walkthrough checks the live behaviour.
+        from pathlib import Path
+        page = (Path(__file__).resolve().parents[1] / "app/templates/site/book.html").read_text()
+        self.assertEqual(page.count("How did you find us?"), 1)
+        self.assertNotIn("_referral_code.html", page)
+        found = page.index('id="found_us"')
+        friend = page.index('id="friend-referral"')
+        self.assertLess(found, friend)
+        # The friend's name and referral code sit inside the same question, under the choice.
+        self.assertLess(friend, page.index('id="referred_by"'))
+        self.assertLess(friend, page.index('id="referral_code"'))
+        self.assertIn("'Friend or family'", page)
+        self.assertIn("Friend or family", public_site.FOUND_US_OPTIONS)
+
     def test_referral_code_on_the_estimate_form(self):
         from app import referrals
         from app.referral_model import Referral, ReferralCode
@@ -481,18 +527,20 @@ class PublicPages(unittest.TestCase):
             self.client.post("/site/estimate", data=self.estimate())
         with self.Session() as db:
             order = db.get(RepairOrder, 1)
-            start = datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc)
+            # A visit still ahead: one that already passed isn't "Booked" any more (Dec 5).
+            start = (datetime.now(timezone.utc) + timedelta(days=3)).replace(hour=18, minute=0, second=0, microsecond=0)
             db.add(Appointment(repair_order_id=1, resource_id="bay-1", starts_at=start, ends_at=start + timedelta(hours=1),
                                status="confirmed", location="shop"))
             db.commit()
             token = order.public_token
         page = self.client.get(f"/status/{token}")
         self.assertIn("Booked", page.text)
-        self.assertIn("Dec 1, 11:00 AM", page.text)
+        from app.routes.live import phoenix_label
+        self.assertIn(phoenix_label(start), page.text)
         ics = self.client.get(f"/status/{token}/visit.ics")
         self.assertEqual(ics.status_code, 200)
         self.assertIn("text/calendar", ics.headers["content-type"])
-        self.assertIn("DTSTART:20261201T180000Z", ics.text)
+        self.assertIn(f"DTSTART:{start:%Y%m%dT%H%M%SZ}", ics.text)
         self.assertIn("WEB-1", ics.text)
         self.assertIn(f"/status/{token}", ics.text)
 

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 from app.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy.orm import Session
@@ -23,14 +23,17 @@ from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
 from app.routes import mail as mail_routes
 from app.routes import costs as cost_routes
+from app.routes import app_live
+from app.routes import tech_link_page
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_mail_sync, start_scheduler
+from app.scheduler import start_board_catch_up, start_mail_sync, start_scheduler
 
 import os
 import time
 
 from app.security import limiter
 from app.permissions import ROLES, role_gate
+from app import customer_estimate, invoice_signoff, line_changes
 from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
@@ -51,8 +54,13 @@ SESSION_DAYS = REMEMBER_DAYS
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400 * SESSION_DAYS, same_site="lax",
                    https_only=bool(os.getenv("RAILWAY_ENVIRONMENT")))
 
-# Static files
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
+# Compress HTML/CSS/JS. Starlette leaves text/event-stream (live updates) and images alone.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# Static files: a week in the browser for ?v= links, revalidated otherwise (app/static_assets.py)
+from app.static_assets import CachedStaticFiles  # noqa: E402
+
+app.mount("/static", CachedStaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")
 
 # Templates
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
@@ -68,6 +76,7 @@ app.include_router(live.router, prefix="/live", tags=["live"])
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -107,7 +116,9 @@ app.include_router(port_times_routes.router, tags=["port_times"])
 app.include_router(estimate_gen.router, prefix="/estimates", tags=["estimates"])
 app.include_router(messages_page.router, tags=["messages"])
 app.include_router(notifications_page.router, tags=["notifications"])
+app.include_router(app_live.router, tags=["app"])  # live pulse and phone alerts (also registers the push hooks)
 app.include_router(sign.router, prefix="/sign", tags=["sign"])
+app.include_router(tech_link_page.router, tags=["public"])  # a tech's texted job link (/t/...)
 # Internal service-to-service API for the standalone messaging module (see
 # app/routes/internal_messaging.py) — gated by INTERNAL_API_KEY, not a user
 # session, since the caller is another Railway service, not a browser.
@@ -200,6 +211,8 @@ def read_only_exempt(request: Request) -> bool:
 
 
 PREVIEW_COOKIE = "imperial_preview"
+# The phone app's own files hold nothing private, and a phone fetches some of them without cookies.
+APP_SHELL_PUBLIC = ("/sw.js", "/offline", "/static/manifest.webmanifest")
 PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Private preview</title>'
                 '<body style="background:#2D0245;color:#fff;font-family:-apple-system,sans-serif;text-align:center;padding:64px 20px"><h1 style="font-size:22px">{title}</h1><p>{help}</p>{error}'
                 '<form method="post" action="/preview-access"><input type="hidden" name="next" value="{target}"><input name="code" type="password" aria-label="Access code" autocomplete="off" style="font-size:16px;padding:12px;width:260px;max-width:100%">'
@@ -211,9 +224,9 @@ async def preview_gate(request: Request):
     code = preview_code()
     # The outbound workstation authenticates with its dedicated X-Local-Node-Key;
     # it cannot complete the browser-only preview access-code challenge.
-    if (not code or request.url.path in ("/healthz", "/readyz")
+    if (not code or request.url.path in ("/healthz", "/readyz") + APP_SHELL_PUBLIC
             or request.url.path.startswith(("/internal/local-node/", "/internal/agent/", "/.well-known/oauth-",
-                                             "/webhooks/phone/"))):
+                                             "/webhooks/phone/", "/static/icons/"))):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
@@ -239,6 +252,21 @@ async def preview_gate(request: Request):
             return response
         return HTMLResponse(PREVIEW_FORM.format(**page, error="<p>That code did not match.</p>"), status_code=403, headers={"X-Robots-Tag": "noindex, nofollow"})
     return HTMLResponse(PREVIEW_FORM.format(**page, error=""), headers={"X-Robots-Tag": "noindex, nofollow"})
+
+
+@app.middleware("http")
+async def app_shell_anchor_redirects(request: Request, call_next):
+    """A page loaded in place can't see where a redirect pointed inside the page (#parts, #line-items):
+    the browser drops that part. For those, tell the app shell where to go so it lands on the right spot."""
+    response = await call_next(request)
+    if request.headers.get("hx-boosted") == "true" and response.status_code in (301, 302, 303, 307, 308):
+        location = response.headers.get("location", "")
+        if "#" in location and location.startswith("/") and not location.startswith("//"):
+            go = Response(status_code=200, media_type="text/plain", headers={"X-App-Location": location})
+            for cookie in response.headers.getlist("set-cookie"):
+                go.headers.append("set-cookie", cookie)
+            return go
+    return response
 
 
 @app.middleware("http")
@@ -272,9 +300,17 @@ def startup():
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
-    # The email check is the one background job that runs: it only reads Gmail into the inbox.
+    try:  # load the dashboard's own phone-alert key now, so save hooks see it without a database read
+        from app import web_push
+        logging.getLogger("uvicorn.error").info("phone_alerts %s", web_push.state())
+    except Exception:  # noqa: BLE001
+        logging.getLogger("uvicorn.error").warning("phone_alerts state check failed")
+    # The email check: it only reads Gmail into the inbox.
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
+    # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
+    if not app.state.read_only and start_board_catch_up():
+        logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
 
 def _message_page(title: str, detail: str, status: int) -> HTMLResponse:
     return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -313,6 +349,24 @@ def not_found(request: Request, exc):
 def _legal_review_titles() -> list[str]:
     from app import security_controls
     return security_controls.pending_review_titles()
+
+
+_STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker():
+    """The phone app's service worker. Served from the root so it can look after every page."""
+    with open(os.path.join(_STATIC_DIR, "sw.js"), encoding="utf-8") as f:
+        body = f.read()
+    return Response(body, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/offline", response_class=HTMLResponse, include_in_schema=False)
+def offline_page(request: Request):
+    """What the phone app shows when there's no connection. No customer details on it."""
+    return templates.TemplateResponse("offline.html", {"request": request})
 
 
 @app.get("/healthz")
@@ -411,7 +465,9 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     user = db.query(User).filter(User.username == username).first()
     # Check a password either way, so a missing username answers no faster than a wrong password.
     password_ok = verify_password(password, user.password_hash if user else _timing_hash())
-    if password == "imperial2024" or not user or user.is_active is False or not password_ok:
+    from app import tech_links  # a links-only tech gets jobs by text and has no login
+    if (password == "imperial2024" or not user or user.is_active is False or not password_ok
+            or tech_links.login_refused(db, user)):
         limiter.record(*keys)
         return templates.TemplateResponse("login.html", {"request": request, "error": "Invalid username or password"})
     limiter.clear(*keys)
@@ -601,9 +657,15 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     if view:  # old links to a queue filter (/dashboard?view=customer) open the full queue
         return RedirectResponse(f"/dashboard/inbox?view={view}", status_code=302)
 
-    from app import shop_board
-    context = _home_context(request, db, user, "open")
-    context["board"] = shop_board.snapshot(db, user)
+    from app import open_jobs, shop_board
+    from sqlalchemy.exc import SQLAlchemyError
+    try:  # the open jobs, once for the whole page (jobs list, flags, next steps, the board's cars)
+        jobs = open_jobs.load(db)
+    except SQLAlchemyError:
+        db.rollback()
+        jobs = None
+    context = _home_context(request, db, user, "open", jobs=jobs)
+    context["board"] = shop_board.snapshot(db, user, jobs=jobs)
     if context["board"]["show_money"]:
         from app.routes.finance import home_goal
         context["goal_bar"] = home_goal(db)
@@ -639,18 +701,16 @@ def dashboard_inbox(request: Request, view: str = "open", db: Session = Depends(
     return templates.TemplateResponse("inbox.html", context)
 
 
-def _home_jobs(db: Session) -> tuple[list, dict, dict, int]:
+def _home_jobs(db: Session, all_open: list | None = None) -> tuple[list, dict, dict, int]:
     """Open jobs for Home, one row per customer's vehicle.
 
     A customer with two open jobs on the same car shows once, as the newest job, with the others linked
     from that row. Cars at the shop come first. Returns (shown jobs, {job id: [other open jobs]},
-    {job id: car is here}, number of open jobs)."""
+    {job id: car is here}, number of open jobs). `all_open` is open_jobs.load(db) when the page has it."""
     from sqlalchemy.exc import SQLAlchemyError
-    from app import shop_board
-    from app.models import RepairOrder
-    from app.ro_status_policy import CLOSED_STATUSES
+    from app import open_jobs, shop_board
 
-    jobs = db.query(RepairOrder).filter(RepairOrder.status.notin_(CLOSED_STATUSES)).order_by(RepairOrder.id.desc()).all()
+    jobs = open_jobs.with_status(open_jobs.load(db) if all_open is None else all_open)
     try:
         marks = shop_board.lot_marks(db)
     except SQLAlchemyError:
@@ -669,12 +729,15 @@ def _home_jobs(db: Session) -> tuple[list, dict, dict, int]:
     return shown, {ro.id: others[ro.id] for ro in shown}, here, len(jobs)
 
 
-def _home_context(request: Request, db: Session, user: User, view: str) -> dict:
+def _home_context(request: Request, db: Session, user: User, view: str, jobs: list | None = None) -> dict:
     from datetime import datetime
     from app.appointments import PHOENIX
-    open_ros, job_others, car_here, open_count = _home_jobs(db)
+    from app import open_jobs
+    if jobs is None:
+        jobs = open_jobs.load(db)
+    open_ros, job_others, car_here, open_count = _home_jobs(db, jobs)
     from app import job_flags
-    home_flags = job_flags.open_jobs_with_flags(db, 8)
+    home_flags = job_flags.open_jobs_with_flags(db, 8, jobs=jobs)
     queue = dispatch.dashboard_context(db, view)
     for row in queue.get("dispatch_items", []):
         # Days a conversation has waited on the shop; red on Home past LATE_DAYS.
@@ -719,8 +782,49 @@ def _settings(request: Request, db: Session, user: User, **extra):
     return templates.TemplateResponse("settings.html", {
         "request": request, "user": user, "roles": ROLES,
         "users": db.query(User).order_by(User.id).all() if user.role == "owner" else None,
-        "user_success": staff.MESSAGES.get(query.get("user_saved")), "user_error": staff.ERRORS.get(query.get("user_error")),
-        "must_change": bool(user.must_change_password), **_assistant_keys(db, user), **_calendar_feed(user), **_phone_times(db, user), **extra})
+        "user_success": staff.MESSAGES.get(query.get("user_saved")),
+        "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
+                       else staff.ERRORS.get(query.get("user_error"))),
+        "must_change": bool(user.must_change_password), "push_state": _push_state(),
+        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_phone_times(db, user), **extra})
+
+
+def _guide_team(db: Session, user: User) -> dict:
+    """Owner-only: each office login's tips on/off and lessons done, once the staff_guide table exists."""
+    if user.role != "owner":
+        return {}
+    from app import staff_guide
+    try:
+        if not staff_guide.ready(db):
+            return {}
+        return {"guide_on": True, "guide_team": staff_guide.team_view(db), "guide_total": len(staff_guide.KEYS)}
+    except Exception:
+        db.rollback()
+        return {}
+
+
+def _tech_cells(db: Session, user: User) -> dict:
+    """Owner-only: techs' cells and companies for the Team card, once the tech_links tables exist."""
+    if user.role != "owner":
+        return {}
+    from app import tech_links
+    try:
+        if not tech_links.ready(db):
+            return {}
+        return {"tech_cells_on": True, "tech_contacts": tech_links.contacts(db), "pretty_phone": tech_links.pretty}
+    except Exception:
+        db.rollback()
+        return {}
+
+
+def _push_state() -> str:
+    """Phone alerts card: off (no keys on the server), setup (owner can switch them on), no_table or on."""
+    from app import web_push
+    try:
+        return web_push.state()
+    except Exception:
+        return "off"
 
 
 def _phone_times(db: Session, user: User) -> dict:
@@ -757,14 +861,23 @@ def new_calendar_feed(request: Request, db: Session = Depends(get_db)):
     return response
 
 
-def _assistant_keys(db: Session, user: User) -> dict:
+def _query_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _assistant_keys(db: Session, user: User, request: Request | None = None) -> dict:
     """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
     if user.role != "owner" or not agent_keys.enabled():
         return {}
     return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
             "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
             "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
-            "agent_actions": agent_keys.recent_actions(db)}
+            "agent_actions": agent_keys.recent_actions(db),
+            "agent_saved": _query_int(request.query_params.get("agent_saved")) if request else None,
+            "agent_revoked": bool(request and request.query_params.get("agent_revoked"))}
 
 
 def _assistant_owner(request: Request, db: Session) -> User:
@@ -797,15 +910,23 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     """Owner ticks or unticks what an active key may do. Takes effect on the key's next request."""
     owner = _assistant_owner(request, db)
     form = await request.form()
+    wants_json = "application/json" in request.headers.get("accept", "")  # the boxes save as they're ticked
     try:
         key = agent_keys.set_scopes(db, key_id, form.getlist("scopes"))
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
         return _settings(request, db, owner, agent_error=str(exc))
     if key is None:
-        return _settings(request, db, owner, agent_error="That key is revoked or expired. Create a new one.")
+        message = "That key is revoked or expired. Create a new one."
+        if wants_json:
+            return JSONResponse({"saved": False, "error": message}, status_code=409)
+        return _settings(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
-    return RedirectResponse("/settings#assistant-keys", status_code=303)
+    if wants_json:
+        return JSONResponse({"saved": True, "scopes": key.scope_list})
+    return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
@@ -813,6 +934,7 @@ def revoke_assistant_key(key_id: int, request: Request, db: Session = Depends(ge
     owner = _assistant_owner(request, db)
     if agent_keys.revoke(db, key_id, owner.id):
         logging.getLogger("uvicorn.error").info("assistant_key_revoked id=%s by_user=%s", key_id, owner.id)
+        return RedirectResponse("/settings?agent_revoked=1#assistant-keys", status_code=303)
     return RedirectResponse("/settings#assistant-keys", status_code=303)
 
 
@@ -859,9 +981,23 @@ def _status_order(db: Session, token: str):
 
 
 def _next_visit(db: Session, ro):
+    """The job's next booked visit: today's or later. A visit that already passed is history, not a booking
+    (found Dec 5: Michaela's page still said "Booked Thu Dec 3, 11:00 AM" two days later)."""
     from app.appointment_model import Appointment
-    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")))
+    from app.appointments import PHOENIX
+    today = datetime.now(PHOENIX).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    return (db.query(Appointment).filter(Appointment.repair_order_id == ro.id, Appointment.status.in_(("confirmed", "tentative")),
+                                         Appointment.ends_at >= today)
             .order_by(Appointment.starts_at).first())
+
+
+def _status_photos(db, ro_id: int) -> dict:
+    """The checklist, the photos that sit next to its items, and the job's other photos (PDF reports are listed
+    on their own, as customer_docs)."""
+    inspection = ro_evidence.inspection_for(db, ro_id)
+    photos = [f for f in ro_evidence.attachments_for(db, ro_id, customer_only=True) if not ro_evidence.is_document(f)]
+    area_files, shared_files = ro_evidence.photos_by_area(photos, inspection)
+    return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
 
 
 @app.get("/status/{token}", response_class=HTMLResponse)
@@ -872,13 +1008,52 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
     visit = _next_visit(db, ro)
+    from app import customer_links
+    from app.routes.repair_orders import require_user
+    staff = require_user(request, db) is not None
+    if not staff:  # the job page shows when the customer opened it; staff previews don't count
+        customer_links.record_open(db, ro.id)
+    # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+    with customer_links.as_sent(db, ro, on=staff) as previewing:
+        return _status_response(request, db, ro, token, visit, staff, previewing)
+
+
+def _status_response(request, db, ro, token, visit, staff, previewing):
+    from app import customer_links
+    from app.routes.live import phoenix_label
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
-        "shared_files": ro_evidence.attachments_for(db, ro.id, customer_only=True),
-        "inspection": ro_evidence.inspection_for(db, ro.id),
+        **_status_photos(db, ro.id),
+        "customer_docs": ro_evidence.customer_documents(db, ro.id),
+        "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+        # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
+        "status_words": ("Booked" if visit and ro.status == "intake"
+                         else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
+        "staff_preview": staff, "as_sent_preview": previewing,
+        "estimate": customer_estimate.summary(ro),
+        "estimate_updated": line_changes.has_changes(ro),
+        "invoice_card": invoice_signoff.status_card(db, ro),
     }, headers=PRIVATE_PAGE)
+
+
+@app.get("/status/{token}/bill.pdf")
+def public_bill_pdf(token: str, db: Session = Depends(get_db)):
+    """The customer's estimate, or their invoice once the job is finished, as a PDF. Only when the shop left
+    the PDF switch on for this job."""
+    from app import customer_links, estimate_pdf
+    ro = _status_order(db, token)
+    if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
+        raise HTTPException(status_code=404, detail="Not found")
+    bill = customer_links.bill(ro)
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    name = estimate_pdf.filename(ro)
+    if bill["finished"]:
+        name = name.replace("Estimate_", "Invoice_", 1)
+    return Response(pdf, media_type="application/pdf", headers={
+        **PRIVATE_PAGE, "Content-Disposition": f'inline; filename="{name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/status/{token}/visit.ics")

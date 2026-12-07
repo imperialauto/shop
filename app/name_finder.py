@@ -28,6 +28,16 @@ def unnamed(customer: Customer) -> bool:
     return (customer.first_name or "").strip().lower() in ("", "unknown")
 
 
+PLACEHOLDER_WORDS = {"unknown", "customer", "guest", "lead", "new", "quo", "none", "na", "n/a"}
+
+
+def placeholder(value) -> bool:
+    """A name part written in place of a real one: blank, "-", "Unknown", "Customer", or the Quo import's
+    "(0142)" or a phone number. Anything else is a real name and is never replaced automatically."""
+    text = (value or "").strip().strip("()").strip()
+    return not any(c.isalpha() for c in text) or text.casefold() in PLACEHOLDER_WORDS
+
+
 def ask_bridge(phone: str):
     """POST /find-name on the messaging service. Returns (result, problem)."""
     base = os.environ.get("MESSAGING_BRIDGE_URL", "").rstrip("/")

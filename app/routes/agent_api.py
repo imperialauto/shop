@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app import line_changes, agent_keys, estimate_pdf, next_action, ro_status_policy, website_alerts
+from app import line_changes, agent_keys, estimate_pdf, job_closeout, next_action, ro_status_policy, website_alerts
 from app.agent_keys import AgentKey
 from app.appointment_model import Appointment
 from app.database import get_db
@@ -108,7 +108,13 @@ def job_json(ro: RepairOrder) -> dict:
     return {"id": ro.id, "po_number": ro.po_number, "customer_id": ro.customer_id, "vehicle_id": ro.vehicle_id,
             "status": ro.status, "concern": ro.concern, "tech_notes": ro.tech_notes, "mileage_in": ro.mileage_in,
             "invoiced": bool(ro.invoices), "lines": [line_json(li) for li in ro.line_items],
-            "totals": estimate_pdf.totals(ro)}
+            "totals": estimate_pdf.totals(ro), "deposits_paid": _deposits_paid(ro)}
+
+
+def _deposits_paid(ro: RepairOrder) -> float:
+    """Deposits the customer already paid on the job (the same amount the approval page shows as paid)."""
+    from app import job_deposits
+    return job_deposits.total(ro)
 
 
 # ---------------------------------------------------------------- inputs
@@ -297,7 +303,8 @@ def search_customers(q: str = Query(default="", max_length=100), db: Session = D
     term = q.strip()
     digits = _digits(term)
     if len(digits) >= 7:
-        found = [c for c in query.filter(Customer.phone.isnot(None)).all() if digits in _digits(c.phone)]
+        from app import phone_lookup
+        found = [c for c in phone_lookup.candidates(db, digits, query) if digits in _digits(c.phone)]
         return [customer_json(c) for c in found[:25]]
     if term:
         like = f"%{term}%"
@@ -320,7 +327,8 @@ def create_customer(payload: CustomerIn, db: Session = Depends(get_db),
     """A phone number already on file returns that customer instead of a duplicate."""
     digits = _digits(payload.phone)
     if len(digits) == 10:
-        for existing in db.query(Customer).filter(Customer.phone.isnot(None)).all():
+        from app import phone_lookup
+        for existing in phone_lookup.candidates(db, digits):
             if _digits(existing.phone) == digits:
                 return {"existing": True, "customer": customer_json(existing, detail=True)}
     customer = Customer(first_name=payload.first_name.strip(), last_name=payload.last_name.strip(),
@@ -512,6 +520,13 @@ def add_lines(ro_id: int, lines: list[LineIn], db: Session = Depends(get_db),
     return job_json(ro)
 
 
+def _stop_clock(db: Session, ro: RepairOrder, key: AgentKey) -> None:
+    """A job the assistant finished or closed stops its running work clock, as on the job page."""
+    from app import shop_board  # late import, as below: the board module is large
+
+    shop_board.stop_clock_when_finished(db, ro, f"assistant:{key.key_prefix}")
+
+
 def _next_step(db: Session, ro: RepairOrder) -> dict | None:
     step = next_action.for_job(db, ro, "owner")
     return {"who": step["who"], "title": step["title"], "detail": step.get("detail")} if step else None
@@ -541,10 +556,13 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
     before = ro.status
     if target != before:
         ro.status = target
+        if target == "cancelled":
+            job_closeout.not_going_ahead(db, ro, f"assistant:{key.key_prefix}")
         if target != "intake":
             website_alerts.close_for_job(db, ro, f"assistant:{key.key_prefix}", f"job moved to {target}")
         summary = f"{before} -> {target}" + (f"; {payload.note}" if payload.note else "")
         agent_keys.record(db, key, "job.status", "repair_order", ro.id, summary)
+        _stop_clock(db, ro, key)
         db.commit()
         db.refresh(ro)
     data = job_json(ro)
@@ -554,7 +572,7 @@ def set_job_status(ro_id: int, payload: JobStatusIn, db: Session = Depends(get_d
     return data
 
 
-def _editable_line(db: Session, ro_id: int, line_id: int) -> LineItem:
+def _editable_line(db: Session, ro_id: int, line_id: int, removing: bool = False) -> LineItem:
     """Same rules as the job page's line editor: any line on an open job with no invoice, except
     discount lines and lines marked done. A line the customer was already asked about goes back to
     waiting on them when it changes (see app.line_changes); nothing is texted from here."""
@@ -564,7 +582,7 @@ def _editable_line(db: Session, ro_id: int, line_id: int) -> LineItem:
     ro = li.repair_order
     if ro.status in ("complete", "delivered", "cancelled"):
         raise HTTPException(409, "This job is finished or closed. Staff must review charges.")
-    problem = line_changes.edit_problem(li)
+    problem = line_changes.edit_problem(li, removing=removing)
     if problem:
         raise HTTPException(problem.status, problem.message)
     return li
@@ -610,7 +628,7 @@ def remove_line(ro_id: int, line_id: int, db: Session = Depends(get_db),
                 key: AgentKey = Depends(agent("estimates:write"))):
     """Take a line off. A line the customer was asked about shows to them as removed until they next
     answer. Totals come back recalculated. Nothing is sent to anyone."""
-    li = _editable_line(db, ro_id, line_id)
+    li = _editable_line(db, ro_id, line_id, removing=True)
     ro = li.repair_order
     removed = line_json(li)
     agent_keys.record(db, key, "estimate.remove_line", "repair_order", ro_id, f"line {li.id}: {_line_brief(li)}"[:500])
@@ -654,6 +672,7 @@ def close_out(ro_id: int, payload: CloseOutIn, db: Session = Depends(get_db),
         raise HTTPException(exc.status, exc.message) from None
     agent_keys.record(db, key, "job.close_out", "repair_order", ro.id,
                       f"{result['previous']} -> {result['status']}; approved {result['approved']}, not agreed {result['declined']}"[:500])
+    _stop_clock(db, ro, key)
     db.commit()
     db.refresh(ro)
     data = job_json(ro)

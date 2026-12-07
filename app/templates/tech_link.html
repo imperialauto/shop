@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex,nofollow" />
+  <meta name="referrer" content="same-origin" />
+  <title>{% if gone %}Job link{% else %}Job #{{ ro.id }}{% endif %} · Imperial Auto Care</title>
+  <link rel="stylesheet" href="/static/imperial.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--imp-paper); color: var(--imp-ink); font-family: var(--imp-sans, -apple-system, system-ui, sans-serif); min-height: 100dvh; font-size: 16px; }
+    .topbar { background: var(--imp-header); border-bottom: 3px solid var(--imp-gold); padding: 14px 18px; display: flex; align-items: center; gap: 12px; }
+    .logo { width: 34px; height: 34px; border-radius: 9px; border: 2px solid var(--imp-gold); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 19px; color: var(--imp-gold); flex: none; }
+    .shop { font-size: 18px; font-weight: 700; color: var(--imp-gold); }
+    .sub { font-size: 12px; color: var(--imp-muted); }
+    .wrap { max-width: 520px; margin: 0 auto; padding: 18px 16px 40px; }
+    .card { background: var(--imp-surface); border: 1px solid var(--imp-line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .label { font-size: 11px; font-weight: 600; color: var(--imp-muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: 4px; }
+    h1 { font-size: 22px; font-weight: 700; line-height: 1.25; }
+    .muted { color: var(--imp-muted); font-size: 14px; line-height: 1.5; }
+    .big { font-size: 17px; line-height: 1.45; }
+    a { color: var(--imp-gold); }
+    .btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; border-radius: 10px; border: 1px solid var(--imp-gold); background: transparent; color: var(--imp-gold); font-size: 16px; font-weight: 700; text-decoration: none; cursor: pointer; }
+    .btn.primary { background: var(--imp-gold); color: var(--imp-purple-deep); }
+    .btn:disabled { opacity: .45; cursor: default; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .step { text-align: center; }
+    .step .when { font-size: 12px; color: var(--imp-ok); margin-top: 4px; min-height: 16px; }
+    textarea { width: 100%; min-height: 110px; background: var(--imp-paper); color: var(--imp-ink); border: 1px solid var(--imp-line); border-radius: 10px; padding: 12px; font: inherit; font-size: 16px; margin-bottom: 10px; }
+    input[type=file] { width: 100%; color: var(--imp-muted); font-size: 16px; margin-bottom: 10px; }
+    .flash { border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; font-size: 15px; }
+    .ok { background: var(--imp-ok-tint, #1F3A2C); color: var(--imp-ok); }
+    .bad { background: #3a1f24; color: #f4b4bd; }
+    .note { border-top: 1px solid var(--imp-line); padding-top: 8px; margin-top: 8px; font-size: 14px; line-height: 1.45; }
+    .foot { text-align: center; font-size: 13px; color: var(--imp-muted); margin-top: 18px; }
+    @media (min-width: 900px) { .wrap { padding-top: 32px; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="logo">I</span>
+    <div><div class="shop">Imperial Auto Care</div><div class="sub">Job link</div></div>
+  </div>
+  <div class="wrap">
+  {% if gone %}
+    <div class="card"><h1>Link closed</h1><p class="muted" style="margin-top:8px">{{ gone }}</p></div>
+    <p class="foot"><a href="tel:{{ shop_tel }}">Call the shop {{ shop_phone }}</a></p>
+  {% else %}
+    {% if said %}<div class="flash ok" role="status">{{ said }}</div>{% endif %}
+    {% if problem %}<div class="flash bad" role="alert">{{ problem }}</div>{% endif %}
+
+    <div class="card">
+      <div class="label">Job #{{ ro.id }} for {{ tech }}</div>
+      <h1>{{ vehicle }}</h1>
+      <p class="muted">{% if color %}{{ color }}{% endif %}{% if color and engine %} · {% endif %}{% if engine %}{{ engine }}{% endif %}{% if plate %}{% if color or engine %} · {% endif %}Plate {{ plate }}{% endif %}</p>
+      {% if vin %}<p class="muted" style="font-family:monospace; font-size:13px;">VIN {{ vin }}</p>{% endif %}
+    </div>
+
+    <div class="card">
+      <div class="label">{{ 'Where' if mobile else 'At the shop' }}</div>
+      {% if mobile and address %}
+        <p class="big">{{ address }}</p>
+        <p style="margin-top:10px"><a class="btn" href="https://maps.apple.com/?q={{ address|urlencode }}" rel="noreferrer">Open in Maps</a></p>
+      {% elif mobile %}
+        <p class="muted">No address on the job yet. Text the shop for it.</p>
+      {% else %}
+        <p class="big">{{ shop_address }}</p>
+      {% endif %}
+      {% if customer %}<p class="muted" style="margin-top:10px">Customer: {{ customer }}</p>{% endif %}
+    </div>
+
+    {% if concern %}
+    <div class="card">
+      <div class="label">What's going on</div>
+      <p class="big">{{ concern }}</p>
+    </div>
+    {% endif %}
+
+    {% if trip %}
+    <div class="card" id="trip">
+      <div class="label">Your trip</div>
+      <div class="steps" style="margin-top:6px">
+        {% for s, name in [('left', 'On the way'), ('on_site', 'On site'), ('done', 'Done')] %}
+        <form method="post" action="/t/{{ token }}/step" class="step">
+          <input type="hidden" name="to" value="{{ s }}">
+          <button type="submit" class="btn {{ 'primary' if trip.next == s else '' }}" {% if trip.next != s %}disabled{% endif %}>{{ name }}</button>
+          <div class="when">{{ trip.done[s] }}</div>
+        </form>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card" id="found">
+      <div class="label">What you found</div>
+      <form method="post" action="/t/{{ token }}/note">
+        <label for="note" class="muted" style="display:block; margin-bottom:6px">Readings, parts needed, anything the shop should know.</label>
+        <textarea id="note" name="note" maxlength="1000" required placeholder="e.g. Battery tested bad, 9.8V at rest. Alternator charging 14.2V."></textarea>
+        <button type="submit" class="btn primary">Send to the shop</button>
+      </form>
+      {% for n in notes %}<p class="note">{{ n }}</p>{% endfor %}
+    </div>
+
+    <div class="card">
+      <div class="label">Photos{% if photos %} · {{ photos }} sent{% endif %}</div>
+      <form method="post" action="/t/{{ token }}/photo" enctype="multipart/form-data">
+        <label for="files" class="muted" style="display:block; margin-bottom:6px">A test result, a part, the damage. Only the shop sees these.</label>
+        <input id="files" type="file" name="files" accept="image/*" multiple required>
+        <button type="submit" class="btn">Add photos</button>
+      </form>
+    </div>
+
+    <p class="foot">Questions? Reply to the text, or <a href="tel:{{ shop_tel }}">call the shop {{ shop_phone }}</a>.<br>This link stops working when the job closes.</p>
+  {% endif %}
+  </div>
+</body>
+</html>

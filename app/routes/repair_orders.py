@@ -2,6 +2,7 @@ import math
 from html import escape
 from fastapi import APIRouter, Request, Depends, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from app import staff_guide
 from app import job_stage
 from app.ro_status_policy import CLOSED_STATUSES
 from app.templating import Jinja2Templates
@@ -17,7 +18,7 @@ from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
 from app.sending_pause import DASHBOARD_REPLY, is_paused
 from app.routes import local_node
 from app import parts_tracking, po_numbers
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 import os, secrets
 from datetime import datetime, timezone
 
@@ -106,18 +107,25 @@ def _job_number(search: str) -> int:
     return int(text) if text.isdigit() and len(text) <= 9 else 0
 
 
+PAGE_SIZE = 50  # jobs per page; "Show more" loads the next page under them
+
+
 @router.get("/", response_class=HTMLResponse)
-def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = ""):
+def list_ros(request: Request, db: Session = Depends(get_db), status: str = "open", search: str = "", page: int = 1):
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
 
-    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed.
+    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed. While the search
+    # box is still being typed in (htmx), the job is listed instead, so "PO 2" doesn't jump before "PO 21" is done.
     po_job = po_numbers.parse(search)
-    if po_job and db.get(RepairOrder, po_job) is not None:
+    live = request.headers.get("HX-Request") == "true"
+    if po_job and not live and db.get(RepairOrder, po_job) is not None:
         return RedirectResponse(f"/ro/{po_job}?po_found={quote(po_numbers.for_job(po_job))}", status_code=303)
 
-    query = db.query(RepairOrder)
+    from sqlalchemy.orm import selectinload
+    query = db.query(RepairOrder).options(selectinload(RepairOrder.customer), selectinload(RepairOrder.vehicle),
+                                          selectinload(RepairOrder.assigned_tech))
     if status == "open":
         query = query.filter(RepairOrder.status.notin_(CLOSED_STATUSES))
     elif status in dict(RO_STATUSES):
@@ -126,18 +134,23 @@ def list_ros(request: Request, db: Session = Depends(get_db), status: str = "ope
         tagged = tags.matching(db, "job", search) | {
             ro_id for (ro_id,) in db.query(RepairOrder.id).filter(
                 RepairOrder.customer_id.in_(tags.matching(db, "customer", search) or [0]))}
-        query = query.join(Customer).filter(
-            (Customer.first_name.ilike(f"%{search}%")) |
-            (Customer.last_name.ilike(f"%{search}%")) |
-            (Customer.fleet_name.ilike(f"%{search}%")) |
-            (RepairOrder.id.in_(tagged or [0])) |
-            (RepairOrder.id == _job_number(search))
-        )
+        found = ((Customer.first_name.ilike(f"%{search}%")) |
+                 (Customer.last_name.ilike(f"%{search}%")) |
+                 (Customer.fleet_name.ilike(f"%{search}%")) |
+                 (RepairOrder.id.in_(tagged or [0])) |
+                 (RepairOrder.id == _job_number(search)))
+        if live and po_job:
+            found = found | (RepairOrder.id == po_job)
+        query = query.join(Customer).filter(found)
 
-    ros = query.order_by(RepairOrder.created_at.desc()).all()
+    page = max(1, page)
+    rows = query.order_by(RepairOrder.created_at.desc(), RepairOrder.id.desc()).offset(
+        (page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).all()
+    ros, more = rows[:PAGE_SIZE], len(rows) > PAGE_SIZE
+    next_page = urlencode({"status": status, "search": search, "page": page + 1}) if more else None
     return templates.TemplateResponse("repair_orders/list.html", {
         "request": request, "user": user, "ros": ros, "job_tags": tags.names_for(db, "job", [r.id for r in ros]),
-        "status_filter": status, "search": search, "statuses": RO_STATUSES,
+        "status_filter": status, "search": search, "statuses": RO_STATUSES, "page": page, "next_page": next_page,
     })
 
 
@@ -172,6 +185,11 @@ def create_ro(
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
+    vehicle = db.get(Vehicle, vehicle_id)
+    if db.get(Customer, customer_id) is None or vehicle is None:
+        raise HTTPException(404, "Customer or vehicle not found.")
+    if vehicle.customer_id != customer_id:  # same check as the assistant's open_job
+        raise HTTPException(422, "That vehicle belongs to another customer. Pick one of this customer's vehicles.")
 
     ro = RepairOrder(
         customer_id=customer_id,
@@ -224,7 +242,11 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     from app import part_images
     part_pics = part_images.for_job(db, ro, sourced_parts)
     from app import port_times  # Port to port card on mobile jobs
+    from app import tech_links  # techs' companies in the dropdown, and the Text job link button
+    tech_contacts = tech_links.contacts(db)
     return templates.TemplateResponse("repair_orders/detail.html", {
+        "tech_contacts": tech_contacts, "tech_label": tech_links.label, "tech_link_on": tech_links.ready(db),
+        "tech_link": _tech_link_card(db, request, ro, user, tech_contacts),
         "uhaul_job": uhaul_job,
         "trip": port_times.card(db, ro) if uhaul_job is None else None,
         "trip_note": _trip_note(request, ro.id),
@@ -243,8 +265,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "open_invoice": next((i for i in ro.invoices if i.status != "void"), None),
         "ai_review": local_node.job_panel(db, ro),
         "attachments": _evidence().attachments_for(db, ro.id),
+        "customer_link": __import__("app.routes.customer_link", fromlist=["card"]).card(db, ro, user.role)
+        if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
+        "job_media": _evidence().job_media(db, ro) if uhaul_job is None else [],
         **_checklist_context(ro),
+        "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
         "can_text_link": user.role in SENDERS and uhaul_job is None,
         "progress": _evidence().progress(ro),
@@ -265,6 +291,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "job_timer": _job_timer().for_job(db, ro, user),
         "recommended": _recommended().for_job(db, ro) if ro.status not in ("delivered", "cancelled") else [],
     })
+
+
+def _stop_clock(db: Session, ro: RepairOrder, actor: str) -> None:
+    from app import shop_board
+
+    shop_board.stop_clock_when_finished(db, ro, actor)
 
 
 def _recommended():
@@ -350,8 +382,11 @@ def update_status(
                              detail=f"job {ro.id} {ro.status} -> waiting_parts with no deposit on file (owner override)"[:255]))
     prev_status = ro.status
     ro.status = status
+    if status == "cancelled" and prev_status != "cancelled":
+        job_closeout.not_going_ahead(db, ro, user.username)
     if status != "intake":
         website_alerts.close_for_job(db, ro, user.username, f"job moved to {status}")
+    _stop_clock(db, ro, user.username)  # finished or closed: the work clock stops with it
     db.commit()
     if status != prev_status:
         job_events.fire(db, ro, status)
@@ -399,7 +434,9 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
     for li in fresh:
         li.approval = "pending"
     if fresh:
-        ro.status = "waiting_approval"
+        # Work already under way keeps its column; only a job still before approval moves.
+        if line_changes.can_reask(ro.status):
+            ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, user.username, "approval requested")
     db.commit()
     link = "none"
@@ -417,6 +454,7 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
                                        offer_snap=snap_offer.checked(offer_snap))
             db.commit()
             link = f"queued{item.id}"
+    staff_guide.mark_done(db, user, "quote")
     return RedirectResponse(f"/ro/{ro_id}?asked={len(fresh)}&link={link}", status_code=302)
 
 
@@ -546,6 +584,7 @@ async def close_out_job(request: Request, ro_id: int, db: Session = Depends(get_
                                source=form.get("source", "in_person"), note=str(form.get("note", ""))[:200])
     except job_closeout.CloseOutError as exc:
         raise HTTPException(exc.status, exc.message) from None
+    _stop_clock(db, ro, user.username)
     db.commit()
     return RedirectResponse(f"/ro/{ro_id}?closed_out={ro.status}", status_code=303)
 
@@ -563,6 +602,52 @@ def set_estimate_location(request: Request, ro_id: int, offsite: str = Form(""),
     return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)
 
 
+TECH_LINK_SENDERS = ("owner", "admin", "office")
+
+
+def _tech_link_card(db: Session, request: Request, ro: RepairOrder, user, contacts: dict) -> dict | None:
+    """The job page's "Text job link" line under the Tech dropdown, or None when it doesn't apply."""
+    from app import tech_links
+    if user.role not in TECH_LINK_SENDERS or not tech_links.ready(db) or ro.assigned_tech is None:
+        return None
+    tech = ro.assigned_tech
+    if tech.role != "tech":
+        return None
+    note = request.session.get("tech_link_note")
+    if isinstance(note, dict) and note.get("ro") == ro.id:
+        request.session.pop("tech_link_note", None)
+    else:
+        note = None
+    return {"name": tech_links.first_name(tech), "problem": tech_links.why_not(db, ro, tech),
+            "has_cell": bool(contacts.get(tech.id) and contacts[tech.id].phone),
+            "latest": tech_links.latest(db, ro), "note": note, "paused": is_paused(db)}
+
+
+@router.post("/{ro_id}/text-tech-link")
+def text_tech_link(request: Request, ro_id: int, db: Session = Depends(get_db)):
+    """Texts the job's tech a private link to this one job, from the shop line. Pressing it is the yes."""
+    from app import tech_links
+    user = require_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=302)
+    if user.role not in TECH_LINK_SENDERS:
+        raise HTTPException(403, "Only the office can text a tech from here.")
+    ro = db.get(RepairOrder, ro_id)
+    if not ro:
+        raise HTTPException(status_code=404)
+    tech = ro.assigned_tech
+    try:
+        link, url = tech_links.queue_text(db, ro, tech, user.username)
+        db.commit()
+        note = {"ro": ro.id, "ok": True, "url": url,
+                "said": f"Job link queued to text {tech_links.first_name(tech)} from the shop line."}
+    except ValueError as exc:
+        db.rollback()
+        note = {"ro": ro.id, "ok": False, "said": str(exc)[:200]}
+    request.session["tech_link_note"] = note
+    return RedirectResponse(f"/ro/{ro_id}#tech", status_code=303)
+
+
 @router.post("/{ro_id}/assign")
 def assign(request: Request, ro_id: int, db: Session = Depends(get_db), assigned_tech_id: str = Form("")):
     user = require_user(request, db)
@@ -571,6 +656,8 @@ def assign(request: Request, ro_id: int, db: Session = Depends(get_db), assigned
     ro = db.get(RepairOrder, ro_id)
     if not ro:
         raise HTTPException(status_code=404)
+    if assigned_tech_id == "add":  # "+ Add a tech" in the dropdown
+        return RedirectResponse("/settings#team" if user.role == "owner" else f"/ro/{ro_id}", status_code=303)
     if assigned_tech_id:
         worker = db.get(User, int(assigned_tech_id)) if assigned_tech_id.isdigit() else None
         if worker is None or worker not in workers(db):
@@ -614,6 +701,8 @@ def add_line_item(
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
     if not ro:
         raise HTTPException(404, "Job not found.")
+    if ro_status_policy.lines_locked(ro):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=closed#line-items", status_code=303)
     pic_note = ""
     if not description.strip():
         return RedirectResponse(f"/ro/{ro_id}?line_error=description#line-items", status_code=303)
@@ -681,8 +770,10 @@ def add_recommendation(request: Request, ro_id: int, line_id: int, db: Session =
     if not user:
         return RedirectResponse("/login", status_code=302)
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
-    if not ro or ro.status in ("delivered", "cancelled"):
+    if not ro:
         raise HTTPException(404, "Job not found.")
+    if ro_status_policy.lines_locked(ro):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=closed#line-items", status_code=303)
     line = next((li for li in _recommended().for_job(db, ro) if li.id == line_id), None)
     if line is None:
         return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)  # already added or removed
@@ -708,13 +799,15 @@ def line_item_revision(li):
 
 def editable_line_item(db, ro_id, li_id, sent_ok=False):
     """The line, locked for the change. Lines already sent to the customer only where sent_ok (edits:
-    the line goes back to waiting on them). Never on a picked-up job, an invoiced job, a discount
-    line or a line marked done."""
+    the line goes back to waiting on them). Never on a finished or closed job, an invoiced job, a
+    discount line or a line marked done."""
     li = db.query(LineItem).filter(
         LineItem.id == li_id, LineItem.repair_order_id == ro_id
     ).with_for_update().first()
     if li is None:
         raise HTTPException(404, "Line item not found.")
+    if ro_status_policy.lines_locked(li.repair_order):
+        raise HTTPException(409, ro_status_policy.LINES_LOCKED)
     if li.approval is not None and not sent_ok:
         raise HTTPException(409, "This item was already sent to the customer. Edit it instead, or the owner can remove it.")
     problem = line_changes.edit_problem(li)
@@ -828,6 +921,8 @@ def remove_sent_line(request: Request, ro_id: int, li_id: int, db: Session = Dep
     ).with_for_update().first()
     if li is None:
         raise HTTPException(404, "Line item not found.")
+    if ro_status_policy.lines_locked(li.repair_order):
+        raise HTTPException(409, ro_status_policy.LINES_LOCKED)
     try:
         line_changes.remove_sent(db, li, user.username)
     except line_changes.LineChangeError as exc:

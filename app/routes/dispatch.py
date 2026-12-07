@@ -14,6 +14,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from app import staff_guide
 from app.ro_status_policy import CLOSED_STATUSES
 from app import calendar_feed, pricing
 from app.appointments import PHOENIX
@@ -24,7 +25,7 @@ from app.dispatch import AUTO_POLICIES, LOCKED_POLICIES, MAKES, POLICIES, PROMIS
 from app.appointment_model import Appointment
 from app import alert_rules, business_settings, approval_links, dispatch_anchor, name_finder, next_action, quo_import, snap_offer, website_alerts
 from app.sending_pause import is_paused, pause, resume
-from app import quick_replies, reply_context, reply_drafts
+from app import line_changes, quick_replies, reply_context, reply_drafts
 from app.dispatch_model import DispatchAudit, DispatchEvent, DispatchItem, DispatchOutbound, DispatchPolicy, DispatchSync, OPEN_STATUSES
 from app.models import Communication, Customer, LineItem, PartsOrder, RepairOrder, Vehicle
 from app.ro_status_policy import CLOSED_STATUSES
@@ -523,9 +524,17 @@ def intake(message: IntakeMessage, db: Session = Depends(get_db), _auth: bool = 
             db.rollback()
         return {"recorded": False, "reaction": True}
     result = assess(message.body)
+    from app import tech_links
+    tech = tech_links.tech_for_phone(db, message.phone)
     for attempt in (1, 2):  # a concurrent delivery can win the unique index once
         try:
             item = _record(db, message, result)
+            if tech is not None:  # one of the shop's techs answering a job link: never a customer auto-reply
+                if not item.contact_name:
+                    item.contact_name = f"Tech {tech_links.name_of(tech)}"[:64]
+                    db.commit()
+                return {"recorded": True, "itemId": item.id, "status": item.status,
+                        "vehicleText": item.vehicle_text, "category": item.category, "autoReply": None, "tech": True}
             if message.kind == "message" and not is_paused(db):
                 from app import snap_link
                 if snap_link.maybe_queue(db, item, message.body, result, message.recovery):
@@ -812,8 +821,17 @@ def tick(request: Request, background: BackgroundTasks, owner_texts: bool = True
         except (SQLAlchemyError, HTTPException, ValueError) as exc:
             db.rollback()
             print(f"booking_confirmations_unavailable {type(exc).__name__}")
+    tech_texts = []
+    if owner_texts and not request.app.state.read_only:
+        from app import tech_links
+        try:  # job links the office pressed Text job link for: one text each to the job's tech
+            tech_texts = tech_links.due(db, now)
+        except (SQLAlchemyError, HTTPException, ValueError) as exc:
+            db.rollback()
+            print(f"tech_links_unavailable {type(exc).__name__}")
     return {"ownerPhone": OWNER_PHONE or None, "messages": messages,
-            "customerReplies": replies, "customerFollowups": due_followups, "bookingConfirmations": booked}
+            "customerReplies": replies, "customerFollowups": due_followups, "bookingConfirmations": booked,
+            "techLinks": tech_texts}
 
 
 class FollowupCheck(BaseModel):
@@ -966,8 +984,8 @@ def _owner_part_cost(db: Session, request_: OwnerAction) -> dict:
         customer_id = item.customer_id
         if customer_id is None:
             phone = _normalize_phone(item.customer_phone)
-            matches = [c for c in db.query(Customer).filter(Customer.phone.isnot(None)).all()
-                       if _normalize_phone(c.phone) == phone]
+            from app import phone_lookup
+            matches = [c for c in phone_lookup.candidates(db, phone) if _normalize_phone(c.phone) == phone]
             if len(matches) != 1:
                 return {"ownerReply": "Cannot uniquely match the customer. Please provide the RO number; nothing changed."}
             customer_id = matches[0].id
@@ -1219,7 +1237,9 @@ def _owner_prepare_link(db: Session, request_: OwnerAction) -> dict:
         task = approval_links.queue(db, ro, request_.customerMessageId, "owner_sms")
     except ValueError:
         return {"ownerReply": "Couldn't prepare the approval link safely; review the RO in the dashboard."}
-    ro.status = "waiting_approval"
+    if line_changes.can_reask(ro.status):
+        # Work already under way keeps its column while the customer answers the added lines.
+        ro.status = "waiting_approval"
     # The pricing task is superseded by one actionable customer-approval item.
     old = db.query(DispatchItem).filter(
         DispatchItem.quo_conversation_id == f"PARTPRICE{ro.id}",
@@ -1392,6 +1412,8 @@ def decide(
         if PROMISE.search(text):
             audit(db, item.id, "system", "follow_up_due", (item.decided_at + PROMISE_AFTER).isoformat())
     _commit_send(db)
+    if decision == "approve" and text:
+        staff_guide.mark_done(db, user, "reply")
     return RedirectResponse(back_to(next_page), status_code=303)
 
 
@@ -1485,6 +1507,7 @@ def compose(
     if PROMISE.search(text):
         audit(db, item.id, "system", "follow_up_due", (now + PROMISE_AFTER).isoformat())
     _commit_send(db)
+    staff_guide.mark_done(db, user, "reply")
     return RedirectResponse(back_to(next_page), status_code=303)
 
 

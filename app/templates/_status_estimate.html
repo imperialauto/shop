@@ -1,0 +1,66 @@
+{# The customer's estimate at the top of their status page: what they approved and its total, what still
+   needs their OK with prices, and what was done at no charge. The button to approve comes first, so it's
+   never buried under the photos. The quick look (view_only) shows no prices. #}
+{% if view_only %}
+  {% if estimate_waiting %}
+  <div class="card" id="estimate-summary" style="border-color: rgba(203,176,107,0.3);">
+    <div style="font-size:14px; font-weight:600; color:var(--imp-ink); margin-bottom:6px;">Your approval is needed</div>
+    <div style="font-size:13px; color:var(--imp-muted); margin-bottom:6px;">{{ estimate_waiting }} item{{ 's' if estimate_waiting != 1 }} to approve or decline.</div>
+    <div style="font-size:13px; color:var(--imp-ink);">Open the link we texted you to review and approve.</div>
+  </div>
+  {% elif ro.signed_at %}
+  <div class="signed-badge" style="margin-bottom:14px;">✓ Estimate signed by {{ ro.approved_by }} on {{ (ro.signed_at|shop_time).strftime('%B %d, %Y') }}</div>
+  {% endif %}
+{% elif estimate and (estimate.approved or estimate.to_answer or estimate.no_charge) %}
+  {% set waiting = estimate.to_answer|length %}
+  <div class="card" id="estimate-summary" style="{% if waiting %}border-color: rgba(203,176,107,0.45);{% endif %}">
+    <div class="label">Your estimate</div>
+    {% if waiting %}
+    <div style="font-size:16px; font-weight:700; color:var(--imp-ink); margin:4px 0 4px;">{% if estimate_updated %}Your estimate was updated{% else %}Your approval is needed{% endif %}</div>
+    <div id="waiting-count" style="font-size:13.5px; color:var(--imp-muted); margin-bottom:10px;">{{ waiting }} item{{ 's' if waiting != 1 }} to approve or decline. You only pay for what you approve.</div>
+    <a href="/sign/ro/{{ ro.public_token }}" class="sign-btn" id="review-approve">Review &amp; Approve →</a>
+    {% elif ro.signed_at %}
+    <div class="signed-badge" style="margin:6px 0 4px;">✓ Estimate signed by {{ ro.approved_by }} on {{ (ro.signed_at|shop_time).strftime('%B %d, %Y') }}</div>
+    {% endif %}
+
+    {% macro rows(lines, free=false) -%}
+    <table style="width:100%; border-collapse:collapse; margin-top:6px;">
+      <tbody>
+        {% for li in lines %}
+        <tr class="estimate-line" data-line="{{ li.id }}">
+          <td style="padding:7px 8px 7px 0; font-size:13.5px; color:var(--imp-ink); line-height:1.4; vertical-align:top; overflow-wrap:anywhere;">{{ li.description }}</td>
+          <td style="padding:7px 0; font-size:13.5px; color:var(--imp-ink); text-align:right; white-space:nowrap; vertical-align:top;">{% if free %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {%- endmacro %}
+
+    {% if waiting %}
+    <div style="margin-top:16px; font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--imp-gold-dark, #8a6d1f);">Waiting for your OK</div>
+    {{ rows(estimate.to_answer + (estimate.waiting_credits or [])) }}
+    {% if estimate.options %}
+    <div style="font-size:12.5px; color:var(--imp-muted); margin-top:4px;">These are {{ estimate.options|length }} options. You pick one on the next page.</div>
+    {% else %}
+    <div style="display:flex; justify-content:space-between; gap:10px; border-top:1px solid var(--imp-line); padding-top:8px; margin-top:4px; font-size:13.5px; color:var(--imp-ink);">
+      <span>If you approve all of these{% if estimate.to_answer_tax %}, with tax{% endif %}</span>
+      <strong id="waiting-total">{{ estimate.to_answer_total|money }}</strong>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if estimate.approved %}
+    <div style="margin-top:16px; font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--imp-muted);">Work you already approved</div>
+    {{ rows(estimate.approved) }}
+    <div style="display:flex; justify-content:space-between; gap:10px; border-top:1px solid var(--imp-line); padding-top:8px; margin-top:4px; font-size:14.5px; color:var(--imp-ink);">
+      <span>Approved work total{% if estimate.approved_tax %}, with tax{% endif %}</span>
+      <strong id="approved-total">{{ estimate.approved_total|money }}</strong>
+    </div>
+    {% endif %}
+
+    {% if estimate.no_charge %}
+    <div style="margin-top:16px; font-size:12px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--imp-ok);">Done at no charge to you</div>
+    {{ rows(estimate.no_charge, true) }}
+    {% endif %}
+  </div>
+{% endif %}

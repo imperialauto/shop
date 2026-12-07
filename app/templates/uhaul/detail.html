@@ -90,7 +90,7 @@
   <h2>From U-Haul</h2>
   <dl>
     <dt>Came in</dt><dd>{{ local(r.received_at) }} ({{ age(r.received_at) }}){% if r.resend_count %} · sent {{ r.resend_count + 1 }} times{% endif %}</dd>
-    {% if r.sender %}<dt>From</dt><dd>{{ r.sender }}</dd>{% endif %}
+    {% if r.sender %}<dt>From</dt><dd>{{ r.sender }}{% if email %} · <a class="underline" href="/mail/t/{{ email.thread_id }}">Open the email</a>{% endif %}</dd>{% endif %}
     {% if r.rpo_number %}<dt>RPO</dt><dd class="font-mono">{{ r.rpo_number }}</dd>{% endif %}
     {% if r.hotline_ref %}<dt>Hotline #</dt><dd>{{ r.hotline_ref }}</dd>{% endif %}
     {% if r.equipment_number %}<dt>Equipment</dt><dd>{{ r.equipment_number }}{% if r.year_make %} · {{ r.year_make }}{% endif %}</dd>{% endif %}
@@ -239,6 +239,8 @@
       .catch(function () { sent = false; });
   }, function () { el.textContent = 'Location is off for this page. Tap On site when you get there.'; },
   { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  // Stop following the phone's location once another page loads in its place.
+  if (window.appOnLeave) window.appOnLeave(function () { navigator.geolocation.clearWatch(watch); });
 })();
 document.querySelectorAll('.uh .copy').forEach(function (b) {
   b.addEventListener('click', function () {

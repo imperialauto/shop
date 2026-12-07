@@ -14,7 +14,7 @@ PostgreSQL lock the staff booking API uses. Confirmation appears on screen only.
 import logging
 
 from app.ro_status_policy import CLOSED_STATUSES
-from app import appointment_followup, booking_confirmations, business_settings, referrals, calendar_feed, estimate_prefill, launch_offer, lead_lifecycle, site_financing, website_alerts
+from app import appointment_followup, booking_confirmations, business_settings, referrals, calendar_feed, estimate_prefill, launch_offer, lead_lifecycle, name_finder, phone_lookup, site_financing, website_alerts
 import os
 import re
 import secrets
@@ -32,12 +32,12 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.appointment_model import Appointment, BookingSlot
-from app.appointments import PHOENIX, AppointmentValidationError, AppointmentWindow, validate_slot
+from app.appointments import PHOENIX, AppointmentValidationError, AppointmentWindow, canonical_resource, resource_key, validate_slot
 from app.database import get_db
 from app.models import Customer, RepairOrder, Vehicle
 from app.public_site import (GOOGLE_RATING, REVIEWS, visible_lines, hidden_slugs, BUSINESS, ROADSIDE_LINES, SERVICE_LINE_BY_SLUG, SERVICE_LINES, VEHICLE_CLASSES, line_actions, FormError, SubmissionLimiter, auto_times, requestable_services,
                              approved_bookable_services, bookable_service, bookable_services, booking_closed_days, clean_text, format_phone,
-                             forms_enabled, indexable, mobile_rules, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
+                             forms_enabled, indexable, mobile_rules, diesel_zone, FOUND_US_OPTIONS, found_us, referred_by, mobile_zone, normalize_email, normalize_mileage, normalize_phone,
                              normalize_vin, normalize_year, phone_digits, NAME_LIMIT, TEXT_LIMIT)
 from app.routes.appointments import ACTIVE_STATUSES, MAX_TRAVEL_MINUTES, as_window, configured_hours, shop_buffer_minutes
 from app.routes.live import open_slots, phoenix_label, utc
@@ -297,6 +297,7 @@ def status_view(request: Request, db: Session = Depends(get_db)):
     from app.main import PRIVATE_PAGE, _next_visit
     from app.routes.live import phoenix_label
     from app.security_controls import link_expired
+    from app import customer_estimate, invoice_signoff
     seen = request.session.get("site_status_view")
     seen = seen if isinstance(seen, dict) else {}
     try:
@@ -312,6 +313,8 @@ def status_view(request: Request, db: Session = Depends(get_db)):
         "request": request, "ro": order, "reference": f"WEB-{order.id}", "view_only": True,
         "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
         "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
+        "estimate_waiting": customer_estimate.waiting_count(order),
+        "invoice_card": invoice_signoff.status_card(db, order),
     }, headers=PRIVATE_PAGE)
 
 
@@ -390,11 +393,23 @@ def vehicle_fields(form, require_make: bool = True) -> dict:
 
 
 def find_or_create_customer(db: Session, person: dict) -> tuple[Customer, bool]:
-    """Reuses a record only when both phone and last name match, so one customer keeps one record.
-    The website never shows what is on file, so a match reveals nothing to the visitor."""
-    same_name = db.query(Customer).filter(func.lower(Customer.last_name) == person["last"].lower()).limit(200).all()
-    match = next((c for c in same_name if phone_digits(c.phone) == person["phone"]), None)
+    """Reuses the record with this phone (last 10 digits) or email (any case) when its name fits: the same
+    last name, or a name the Quo import left as a placeholder ("Unknown", "-", "(0142)"). A placeholder is
+    filled with the name typed here; a real name on file is never changed, and someone with a different
+    real name on the same phone keeps a record of their own. The website never shows what is on file,
+    so a match reveals nothing to the visitor."""
+    found = sorted((c for c in phone_lookup.candidates(db, person["phone"]) if phone_digits(c.phone)[-10:] == person["phone"]),
+                   key=lambda c: c.id)
+    if person["email"]:
+        found += [c for c in db.query(Customer).filter(func.lower(func.trim(Customer.email)) == person["email"].lower())
+                  .order_by(Customer.id).limit(50) if c not in found]
+    last = person["last"].strip().casefold()
+    match = next((c for c in found if (c.last_name or "").strip().casefold() == last), None)
+    if match is None:
+        match = next((c for c in found if name_fits_placeholder(c, person)), None)
     if match is not None:
+        if name_fits_placeholder(match, person):
+            fill_placeholder_name(match, person)
         if person["email"] and not match.email:
             match.email = person["email"]
         return match, True
@@ -408,11 +423,38 @@ def find_or_create_customer(db: Session, person: dict) -> tuple[Customer, bool]:
     return customer, False
 
 
+def name_fits_placeholder(customer: Customer, person: dict) -> bool:
+    """Part of the name on file is a placeholder, and any real part already agrees with the typed name."""
+    pairs = ((customer.first_name, person["first"]), (customer.last_name, person["last"]))
+    if not any(name_finder.placeholder(on_file) for on_file, _ in pairs):
+        return False
+    return all(name_finder.placeholder(on_file) or on_file.strip().casefold() == typed.strip().casefold()
+               for on_file, typed in pairs)
+
+
+def fill_placeholder_name(customer: Customer, person: dict) -> None:
+    before = f"{customer.first_name or ''} {customer.last_name or ''}".strip()
+    if name_finder.placeholder(customer.first_name):
+        customer.first_name = person["first"][:64]
+    if name_finder.placeholder(customer.last_name):
+        customer.last_name = person["last"][:64]
+    customer.name_source = "website"
+    note = f'Name filled in from a website booking on {datetime.now(PHOENIX):%Y-%m-%d} (was "{before}"). Confirm before contacting.'
+    customer.notes = f"{customer.notes}\n{note}" if customer.notes else note
+
+
 def find_or_create_vehicle(db: Session, customer: Customer, matched: bool, details: dict) -> Vehicle:
     if matched and details["vin"]:
         existing = db.query(Vehicle).filter(Vehicle.customer_id == customer.id, Vehicle.vin == details["vin"]).first()
         if existing is not None:
             return existing
+    elif matched and details["make"] and details["model"]:
+        # No VIN typed: a returning customer's same year, make and model is the same car, unless they have two alike.
+        same = [v for v in db.query(Vehicle).filter(Vehicle.customer_id == customer.id).limit(50)
+                if v.year == details["year"] and (v.make or "").strip().lower() == details["make"].strip().lower()
+                and (v.model or "").strip().lower() == details["model"].strip().lower()]
+        if len(same) == 1:
+            return same[0]
     vehicle = Vehicle(customer_id=customer.id, year=details["year"], make=details["make"] or "Unknown",
                       model=details["model"] or "Unknown", vin=details["vin"] or None, mileage=details["mileage"],
                       notes="Entered by the customer on the public website.")
@@ -426,7 +468,7 @@ def concern_text(heading: str, person: dict, matched: bool, lines: list[str]) ->
              f"Preferred contact: {CONTACT_OPTIONS[person['contact']]}.",
              "Submitted on the public website. No message has been sent to the customer."]
     if matched:
-        parts.append("Matched an existing customer by phone and last name. Confirm before contacting.")
+        parts.append("Matched an existing customer by phone or email. Confirm before contacting.")
     return "\n".join(parts)[:4000]
 
 
@@ -495,8 +537,8 @@ def generated_openings(now: datetime) -> list[Opening]:
 
 def openings(db: Session, now: datetime) -> list[Opening]:
     published = [Opening(str(s.id), s.resource_id, utc(s.starts_at)) for s in open_slots(db, now)]
-    taken = {(o.resource_id, o.starts_at) for o in published}
-    extra = [o for o in generated_openings(now) if (o.resource_id, o.starts_at) not in taken]
+    taken = {(resource_key(o.resource_id), o.starts_at) for o in published}
+    extra = [o for o in generated_openings(now) if (resource_key(o.resource_id), o.starts_at) not in taken]
     return sorted(published + extra, key=lambda o: (o.starts_at, o.resource_id))
 
 
@@ -515,7 +557,7 @@ def resolve_opening(db: Session, slot_id: str, lock: bool = False) -> Opening | 
         if local.second or (local.hour * 60 + local.minute) % setup["step_minutes"]:
             return None
         if lock:
-            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource})
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource_key(resource)})
         return Opening(slot_id, resource, start)
     if not slot_id.isdigit():
         return None
@@ -524,7 +566,7 @@ def resolve_opening(db: Session, slot_id: str, lock: bool = False) -> Opening | 
         return None
     if lock:
         # Same transaction-scoped lock as the staff booking API, released on commit or rollback.
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": slot.resource_id})
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:resource))"), {"resource": resource_key(slot.resource_id)})
         db.refresh(slot)
         if slot.removed_at is not None:
             return None
@@ -543,7 +585,7 @@ def booking_window(slot: BookingSlot, service, zone) -> AppointmentWindow:
 
 def bay_key(resource_id: str | None) -> str:
     """Staff save "bay 1", online times use "bay-1": both are the same bay."""
-    return re.sub(r"[\s_\-]+", " ", (resource_id or "").strip().casefold())
+    return resource_key(resource_id)
 
 
 def schedule_conflict(db: Session, window: AppointmentWindow, mobile: bool):
@@ -643,7 +685,8 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     where = values.get("where") or query.get("where", "shop")
     where = "mobile" if where == "mobile" and service and service.mobile else "shop"
     zip_code = clean_text(values.get("zip") or query.get("zip"), 5)
-    zone = mobile_zone(zip_code) if where == "mobile" else None
+    diesel = where == "mobile" and (values.get("diesel") or query.get("diesel")) == "yes"
+    zone = diesel_zone(mobile_zone(zip_code), diesel) if where == "mobile" else None
     ready = bool(service) and not reason and (where == "shop" or zone is not None)
     vehicle_class = values.get("vehicle_class") or query.get("vehicle_class", "")
     axles = 2 if (values.get("axles") or query.get("axles")) == "2" else 1
@@ -653,7 +696,7 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
     return render(request, "site/book.html", status_code=status_code, form_page=True, active="book",
                   services=bookable_services(), requestable=requestable_services(), vehicle_class=vehicle_class, axles=axles,
                   service=service, days=booking_times(db, service, zone) if ready else {},
-                  where=where, zip_code=zip_code, zone=zone, total=total, ready=ready,
+                  where=where, zip_code=zip_code, zone=zone, diesel=diesel, total=total, ready=ready,
                   unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
                   found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
 
@@ -687,7 +730,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         where = values.get("where", "shop")
         zone, street = None, ""
         if where == "mobile":
-            zone = mobile_zone(values.get("zip")) if service.mobile else None
+            zone = diesel_zone(mobile_zone(values.get("zip")), values.get("diesel") == "yes") if service.mobile else None
             street = clean_text(form.get("street"), 200)
             if zone is None:
                 raise FormError("We can't book that address online. Please send an estimate request.")
@@ -740,6 +783,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         concern = concern_text(f"Online booking: {service.name} on {label}.", person, matched, [
             package,
             f"Mobile visit: {street}, {values.get('zip')}. Travel {zone.travel_minutes} minutes each way." if zone else "At the shop.",
+            f"Diesel vehicle: ${zone.fee:,.2f} diesel service call." if zone and values.get("diesel") == "yes" else "",
             f"Price shown: {service.price_label}." + (f" {'Starting total' if service.price_type == 'starting' else 'Total'} shown: ${total:,.2f}." if total is not None else " No final price yet."),
             f"Customer notes: {notes}" if notes else "",
             f"Found us: {source}." if source else "",
@@ -752,7 +796,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         estimate_prefill.oil_change_line(db, order, service)
         # A mobile visit is a request until the owner taps Confirm on the calendar.
         pending = bool(zone) and mobile_rules().needs_approval
-        appointment = Appointment(repair_order_id=order.id, resource_id=slot.resource_id, starts_at=starts_at, ends_at=candidate.ends_at,
+        appointment = Appointment(repair_order_id=order.id, resource_id=canonical_resource(slot.resource_id), starts_at=starts_at, ends_at=candidate.ends_at,
                            status="tentative" if pending else "confirmed", booked_value=total or 0, location="mobile" if zone else "shop",
                            travel_before_minutes=candidate.travel_before_minutes, buffer_after_minutes=candidate.buffer_after_minutes)
         db.add(appointment)

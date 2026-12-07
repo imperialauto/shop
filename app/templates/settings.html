@@ -38,6 +38,34 @@
     <strong>Two-step login</strong>
     <p class="text-stone-400 text-sm" style="margin:4px 0 0;">Add a code from your phone at sign-in.</p>
   </a>
+  <div class="card max-w-md" id="phone-alerts" data-push-card data-push-state="{{ push_state|default('off') }}">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Phone Alerts</h3>
+    <p class="text-sm text-stone-400 mb-3">{% if user.role == 'owner' %}New Needs-you items, estimate answers, payments and web bookings show up on this phone, so you don't need texts or calls for them.{% elif user.role in ('office', 'admin') %}When {{ owner_name() }} answers a question you asked, it shows up on this phone. Other shop alerts go to {{ owner_name() }}'s devices.{% else %}Shop alerts go to the owner's devices. On your login, this device gets test alerts only for now.{% endif %}</p>
+    <p class="text-sm text-stone-400 mb-3">On iPhone it works after you add this app to your Home Screen (Share, then Add to Home Screen; iOS 16.4 or newer) and open it from there.</p>
+    {% if push_state == 'on' %}
+    <p class="text-sm mb-3">This device: <strong data-push-status>Checking…</strong></p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn-primary" data-push-on style="display:none">Turn On</button>
+      <button type="button" class="btn-secondary" data-push-test style="display:none">Send Test</button>
+      <button type="button" class="btn-danger" data-push-off style="display:none">Turn Off</button>
+    </div>
+    <p class="text-sm text-stone-400 mt-2" data-push-note role="status"></p>
+    <script src="/static/app-push.js"></script>
+    {% elif push_state == 'setup' %}
+    {% if user.role == 'owner' %}
+    <p class="text-sm mb-3">This device: <strong>Off</strong>. Switch phone alerts on for the dashboard first, then turn them on for this device.</p>
+    <form method="post" action="/app/push/setup" data-confirm="Switch phone alerts on for the dashboard?">
+      <button type="submit" class="btn-primary">Set Up Phone Alerts</button>
+    </form>
+    {% else %}
+    <p class="text-sm">This device: <strong>Off</strong>. The owner switches phone alerts on from their Settings.</p>
+    {% endif %}
+    {% elif push_state == 'no_table' %}
+    <p class="text-sm">This device: <strong>Off</strong>. Phone alerts are waiting on a database update.</p>
+    {% else %}
+    <p class="text-sm">This device: <strong>Off</strong>. Phone alerts aren't switched on for the dashboard yet.</p>
+    {% endif %}
+  </div>
   <div class="card max-w-md">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-4">Change Password</h3>
 
@@ -62,7 +90,7 @@
   </div>
 
   {% if users %}
-  <div class="card">
+  <div class="card" id="team">
     <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-4">Team Members</h3>
 
     {% if user_error %}
@@ -84,13 +112,42 @@
         </thead>
         <tbody>
           {% for u in users %}
+          {% set tc = (tech_contacts or {}).get(u.id) %}
           <tr>
-            <td>{{ u.full_name or u.username }}</td>
-            <td>{{ u.username }}</td>
             <td>
-              <span class="badge {% if u.role == 'admin' %}badge-fleet{% else %}badge-intake{% endif %}">{{ roles.get(u.role, u.role|capitalize) }}</span>{% if not u.is_active %} <span class="text-stone-400 text-sm">Off</span>{% endif %}
+              {{ u.full_name or u.username }}
+              {% if tc and (tc.phone or tc.company) %}<div class="text-stone-400 text-xs">{% if tc.company %}{{ tc.company }}{% endif %}{% if tc.company and tc.phone %} · {% endif %}{% if tc.phone %}{{ pretty_phone(tc.phone) }}{% endif %}</div>{% endif %}
+            </td>
+            <td>{% if tc and tc.links_only %}<span class="text-stone-400 text-sm">No login</span>{% else %}{{ u.username }}{% endif %}</td>
+            <td>
+              <span class="badge {% if u.role == 'admin' %}badge-fleet{% else %}badge-intake{% endif %}">{{ roles.get(u.role, u.role|capitalize) }}</span>{% if tc and tc.links_only %} <span class="text-stone-400 text-xs">Text links only</span>{% endif %}{% if not u.is_active %} <span class="text-stone-400 text-sm">Off</span>{% endif %}
             </td>
             <td>
+              <details style="display:inline-block; margin-right: 8px;">
+                <summary class="btn-secondary" style="display:inline-flex; cursor:pointer;">Edit</summary>
+                <form method="post" action="/settings/users/{{ u.id }}/edit" class="space-y-2 mt-2" style="max-width: 280px;">
+                  <div>
+                    <label class="form-label" for="edit-name-{{ u.id }}">Name</label>
+                    <input id="edit-name-{{ u.id }}" type="text" name="full_name" required maxlength="128" value="{{ u.full_name or '' }}" class="form-input" />
+                  </div>
+                  {% if tech_cells_on and u.role == 'tech' %}
+                  <div>
+                    <label class="form-label" for="edit-phone-{{ u.id }}">Cell (job links text here)</label>
+                    <input id="edit-phone-{{ u.id }}" type="tel" name="phone" inputmode="tel" value="{{ pretty_phone(tc.phone) if tc and tc.phone else '' }}" placeholder="(602) 555-0142" class="form-input" />
+                  </div>
+                  <div>
+                    <label class="form-label" for="edit-company-{{ u.id }}">Company (optional)</label>
+                    <input id="edit-company-{{ u.id }}" type="text" name="company" maxlength="80" value="{{ tc.company if tc and tc.company else '' }}" class="form-input" />
+                  </div>
+                  <label class="flex items-center gap-2 text-sm text-stone-300" style="min-height:44px;">
+                    <input type="checkbox" name="links_only" {% if tc and tc.links_only %}checked{% endif %} />
+                    Text links only, no login
+                  </label>
+                  {% if not (tc and tc.links_only) %}<p class="text-stone-400 text-xs">Ticking this turns their login off and signs them out. Reset password gives it back.</p>{% endif %}
+                  {% endif %}
+                  <button type="submit" class="btn-primary">Save</button>
+                </form>
+              </details>
               {% if u.role != 'owner' %}
               <details style="display:inline-block; margin-right: 8px;">
                 <summary class="btn-secondary" style="display:inline-flex; cursor:pointer;">Reset password</summary>
@@ -102,6 +159,13 @@
                   <button type="submit" class="btn-primary">Set</button>
                 </form>
               </details>
+              {% if guide_on and u.role == 'office' %}
+              {% set gt = guide_team.get(u.id) or {'on': True, 'count': 0} %}
+              <form method="post" action="/settings/users/{{ u.id }}/guide" style="display:inline; margin-right: 8px;" data-guide-team>
+                <input type="hidden" name="on" value="{{ '0' if gt.on else '1' }}">
+                <button type="submit" class="btn-secondary" aria-label="Guided tips for {{ u.full_name or u.username }}: {{ 'on' if gt.on else 'off' }}. {{ 'Turn off' if gt.on else 'Turn back on' }}">Tips {{ 'on' if gt.on else 'off' }} · {{ gt.count }}/{{ guide_total }} · {{ 'Turn off' if gt.on else 'Turn back on' }}</button>
+              </form>
+              {% endif %}
               <form method="post" action="/settings/users/{{ u.id }}/{{ 'delete' if u.is_active else 'activate' }}" style="display:inline;">
                 <button type="submit" class="{{ 'btn-danger' if u.is_active else 'btn-secondary' }}">{{ 'Turn off' if u.is_active else 'Turn on' }}</button>
               </form>
@@ -115,7 +179,29 @@
 
     <div class="divider"></div>
 
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Add a Team Member</h4>
+    {% if tech_cells_on %}
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">Add a Tech</h4>
+    <p class="text-stone-400 text-sm mb-3">For a tech who gets jobs by text, like an outside mobile tech. They show in the Tech dropdown on every job, and the job link texts to their cell from the shop line. No login.</p>
+    <form method="post" action="/settings/users/add-tech" class="space-y-4 max-w-md mb-6">
+      <div>
+        <label class="form-label" for="tech-name">Name</label>
+        <input id="tech-name" type="text" name="full_name" required maxlength="128" placeholder="e.g. Alex" class="form-input" />
+      </div>
+      <div>
+        <label class="form-label" for="tech-phone">Cell</label>
+        <input id="tech-phone" type="tel" name="phone" required inputmode="tel" placeholder="(602) 555-0142" class="form-input" />
+      </div>
+      <div>
+        <label class="form-label" for="tech-company">Company (optional)</label>
+        <input id="tech-company" type="text" name="company" maxlength="80" placeholder="e.g. Legacy Mobile Solutions" class="form-input" />
+      </div>
+      <button type="submit" class="btn-primary">Add Tech</button>
+    </form>
+
+    <div class="divider"></div>
+    {% endif %}
+
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Add a Team Member{% if tech_cells_on %} With a Login{% endif %}</h4>
     <form method="post" action="/settings/users/create" class="space-y-4 max-w-md">
       <div>
         <label class="form-label">Full Name</label>
@@ -150,6 +236,9 @@
     {% if agent_error %}
     <div class="bg-red-900 border border-red-700 text-red-200 text-sm rounded px-3 py-2 mb-4">{{ agent_error }}</div>
     {% endif %}
+    {% if agent_revoked %}
+    <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-4" role="status">Key revoked. It no longer works.</div>
+    {% endif %}
     {% if agent_new_key %}
     <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-3 mb-4">
       <p class="mb-2"><strong>Key for {{ agent_new_name }} created.</strong> Copy it now. It is shown only this once.</p>
@@ -159,45 +248,39 @@
     {% endif %}
 
     {% if agent_keys %}
-    <div class="table-wrap mb-6">
-      <table>
-        <thead><tr><th>Name</th><th>Key</th><th>Can</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
-        <tbody>
-          {% for k in agent_keys %}
-          <tr>
-            <td>{{ k.name }}</td>
-            <td style="font-family: monospace;">{{ k.key_prefix }}…</td>
-            <td class="text-sm">
-              {{ k.scope_list|join(', ') }}
-              {% if k.status == 'active' %}
-              <details class="mt-1">
-                <summary class="cursor-pointer text-stone-300">Change what it may do</summary>
-                <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes" class="mt-2">
-                  {% for scope, label in agent_scopes.items() %}
-                  <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope in k.scope_list %} checked{% endif %} /> {{ label }}</label>
-                  {% endfor %}
-                  <button type="submit" class="btn-primary mt-1">Save</button>
-                </form>
-              </details>
-              {% endif %}
-            </td>
-            <td class="text-sm">{{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'Never' }}</td>
-            <td class="text-sm">{{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</td>
-            <td>
-              {% if k.status == 'active' %}
-              <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke" style="display:inline;">
-                <button type="submit" class="btn-danger">Revoke</button>
-              </form>
-              {% else %}<span class="text-stone-400 text-sm">{{ k.status|capitalize }}</span>{% endif %}
-            </td>
-          </tr>
+    <div class="space-y-3 mb-6" id="assistant-key-list">
+      {% for k in agent_keys if k.status == 'active' %}
+      <div class="rounded border border-stone-700 p-3" id="key-{{ k.id }}" style="max-width: 640px;">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <strong>{{ k.name }}</strong>
+            <span class="text-stone-400 text-sm" style="font-family: monospace;">{{ k.key_prefix }}…</span>
+            <div class="text-sm text-stone-400">Last used {{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'never' }} · expires {{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</div>
+          </div>
+          <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke">
+            <button type="submit" class="btn-danger" style="min-height: 44px;">Revoke</button>
+          </form>
+        </div>
+        {% if agent_saved == k.id %}<p class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-2" role="status">Saved. {{ k.name }} can now do what's ticked below.</p>{% endif %}
+        <p class="text-sm text-stone-300 mb-1">What it may do. <span data-autosave-hint>Tick or untick, then press Save changes.</span></p>
+        <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes" data-autosave>
+          {% for scope, label in agent_scopes.items() %}
+          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="flex: none;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
           {% endfor %}
-        </tbody>
-      </table>
+          <p class="text-sm text-stone-400" data-autosave-note role="status" aria-live="polite"></p>
+          <button type="submit" class="btn-primary mt-1" style="min-height: 44px; width: 100%; max-width: 320px;" data-autosave-button>Save changes</button>
+        </form>
+      </div>
+      {% endfor %}
+      {% set old_keys = agent_keys|rejectattr('status', 'equalto', 'active')|list %}
+      {% if old_keys %}
+      <p class="text-sm text-stone-400">{{ old_keys|length }} older key{{ '' if old_keys|length == 1 else 's' }} no longer work{{ 's' if old_keys|length == 1 else '' }}.</p>
+      {% endif %}
     </div>
     {% endif %}
 
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">New Key</h4>
+    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">New Key</h4>
+    <p class="text-sm text-stone-400 mb-3">Only for connecting a new assistant. To change what an existing key may do, use its boxes above.</p>
     <form method="post" action="/settings/users/assistant-keys/create" class="space-y-4 max-w-md">
       <div>
         <label class="form-label">Name</label>

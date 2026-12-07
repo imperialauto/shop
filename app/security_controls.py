@@ -72,7 +72,7 @@ Diagnostics. Diagnostic time is charged at the posted rate whether or not you go
 
 Bookings and requests. An online booking reserves a time for the listed service. An estimate request, roadside request or towing request is not a booking or a dispatch until we confirm it with you.
 
-Deposits. Jobs over $1,000 need a 50% deposit before parts are ordered. Jobs from $500 to $1,000 may need a card on file.
+Deposits. Every job needs a 50% deposit before parts are ordered.
 
 Customer-supplied parts. We install customer-supplied parts at the customer-supplied-parts labor rate and do not warranty those parts or labor caused by their failure.
 
@@ -309,7 +309,7 @@ def page_rows() -> list[dict]:
 # ── Browser headers ──────────────────────────────────────────────────────────
 CSP = "; ".join((
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com",
+    "script-src 'self' 'unsafe-inline' https://unpkg.com",  # Tailwind and htmx are served from /static now
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https:",
@@ -321,6 +321,9 @@ CSP = "; ".join((
 ))
 
 
+MAP_PAGES = frozenset({"/site/contact"})
+
+
 def apply_headers(response, path: str, secure: bool) -> None:
     """Adds the protections the owner has on. Existing headers set by a route win."""
     current = values()
@@ -329,7 +332,9 @@ def apply_headers(response, path: str, secure: bool) -> None:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     if current["content_security_policy"]:
         frame = "frame-ancestors *" if overlay else "frame-ancestors 'none'"
-        response.headers.setdefault("Content-Security-Policy", f"{CSP}; {frame}")
+        # The Contact page shows the shop on a Google map; only that page may load one, and only from Google Maps.
+        maps = "; frame-src https://www.google.com" if path in MAP_PAGES else ""
+        response.headers.setdefault("Content-Security-Policy", f"{CSP}; {frame}{maps}")
     if current["block_framing"] and not overlay:
         response.headers.setdefault("X-Frame-Options", "DENY")
     if current["permissions_policy"]:

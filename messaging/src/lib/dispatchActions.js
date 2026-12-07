@@ -12,6 +12,7 @@ const { callContext } = require("./callIntake");
 const { verifyApprovedReplyContext } = require("./replyContext");
 const { sendCustomerFollowup } = require("./customerFollowups");
 const { sendBookingConfirmation } = require("./bookingConfirmations");
+const { sendTechLink } = require("./techLinks");
 const { optedOut, isAutomaticKey } = require("./optOut");
 const { rememberAutomatic } = require("./automaticSends");
 
@@ -56,7 +57,15 @@ async function deliverOwnerMessages({ quo, shopClient }) {
   const confirmations = enabled("BOOKING_CONFIRMATIONS_ENABLED");
   if (!ownerTexts && !followups && !confirmations) return { sent: 0 };
   const tick = await shopClient.dispatchTick({ ownerTexts, followups, confirmations });
-  const { ownerPhone, messages = [], customerReplies = [], customerFollowups = [], bookingConfirmations = [] } = tick;
+  const { ownerPhone, messages = [], customerReplies = [], customerFollowups = [], bookingConfirmations = [],
+    techLinks = [] } = tick;
+  for (const link of techLinks) {
+    if (!ownerTexts) {  // handed over while the office's texts are off: never send it, never leave it hanging
+      await shopClient.dispatchOutbound({ key: link.key, status: "skipped" });
+      continue;
+    }
+    await sendTechLink({ link, quo, shopClient });
+  }
   for (const confirmation of bookingConfirmations) {
     if (!confirmations) {  // the dashboard handed one over anyway: never send it, never leave it hanging
       await shopClient.dispatchOutbound({ key: confirmation.key, status: "skipped" });
@@ -141,7 +150,9 @@ Confirm the customer selling price and make a new draft.`;
     }
   } catch (err) {
     console.error("Approved reply failed:", err.message);
-    notice = `#${reply.itemId} NOT sent: the current customer or owner context could not be verified.`;
+    notice = err && err.rateLimited
+      ? `#${reply.itemId} NOT sent: Quo was too busy to take it. Press Send again on the job.`
+      : `#${reply.itemId} NOT sent: the current customer or owner context could not be verified.`;
   }
   await shopClient.dispatchOutbound(messageId ? { key: reply.key, status, messageId } : { key: reply.key, status });
   await quo.sendMessage({ to: ownerPhone, content: notice }).catch((err) => console.error("Owner notice failed:", err.message));

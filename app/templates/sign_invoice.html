@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sign Invoice — Imperial Auto Care</title>
+  <title>{{ label }} · Imperial Auto Care</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <meta property="og:title" content="Your invoice from Imperial Auto Care" />
+  <meta property="og:description" content="Imperial Auto Care, Glendale AZ. Tap to see your invoice." />
+  <meta property="og:site_name" content="Imperial Auto Care" />
+  <meta property="og:type" content="website" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/imperial.css">
@@ -56,85 +61,106 @@
 
 <div class="container">
 
-  {% if invoice.customer_signed_at %}
-  <div class="already-signed" style="margin-top:20px;">
-    ✓ Invoice signed by {{ invoice.customer_approved_by }} on {{ (invoice.customer_signed_at|shop_time).strftime('%B %d, %Y') }}
+  {% if signed %}
+  <div class="already-signed" id="signed-badge" style="margin-top:20px;">
+    ✓ Signed by {{ signoff.signed_name if signoff and signoff.signed_at else invoice.customer_approved_by }} on {{ ((signoff.signed_at if signoff and signoff.signed_at else invoice.customer_signed_at)|shop_time).strftime('%B %d, %Y') }}
+    {% if signoff and signoff.signed_at %}<div style="margin-top:10px;"><a id="signed-pdf" href="/sign/invoice/{{ invoice.id }}/signed.pdf?token={{ ro.public_token }}" style="color:var(--imp-ink); font-weight:600;">Download your signed copy (PDF)</a></div>{% endif %}
   </div>
   {% endif %}
 
-  <h2 style="font-size:18px; font-weight:700; color:var(--imp-ink); margin:16px 0 14px;">{% if invoice.status == "paid" %}Paid Receipt{% else %}Final Invoice{% endif %} #{{ invoice.id }}</h2>
+  <h2 id="invoice-heading" style="font-size:18px; font-weight:700; color:var(--imp-ink); margin:16px 0 14px;">{% if paid_in_full %}Paid receipt{% else %}{{ label }}{% endif %}{% if paid_in_full %} · {{ label }}{% endif %}</h2>
 
   {% if error %}
-  <div class="error-msg">{{ error }}</div>
+  <div class="error-msg" role="alert">{{ error }}</div>
+  {% endif %}
+
+  {% if paid_in_full %}
+  <div class="card" id="receipt-card">
+    <div class="section-title">Receipt</div>
+    <div style="font-size:15px; color:var(--imp-ink); margin-bottom:10px;">Paid in full. Nothing is owed on {{ label }}.</div>
+    <a id="receipt-pdf" class="submit-btn" style="display:block; text-align:center; text-decoration:none; margin-top:0;" href="/sign/invoice/{{ invoice.id }}/receipt.pdf?token={{ ro.public_token }}">Download your receipt (PDF)</a>
+  </div>
   {% endif %}
 
   <div class="card">
     <div class="section-title">Vehicle</div>
-    <div class="vehicle-line">{{ ro.vehicle.label }}</div>
-    {% if ro.vehicle.engine %}<div class="vehicle-sub">{{ ro.vehicle.engine }}</div>{% endif %}
+    <div class="vehicle-line">{{ ro.vehicle.label if ro.vehicle else "Your vehicle" }}</div>
+    {% if ro.vehicle and ro.vehicle.engine_label %}<div class="vehicle-sub">{{ ro.vehicle.engine_label }}</div>{% endif %}
     {% if ro.customer %}
     <div class="vehicle-sub" style="margin-top:6px;">{{ ro.customer.first_name }} {{ ro.customer.last_name }}</div>
     {% endif %}
   </div>
 
-  {% if ro.line_items %}
-  <div class="card">
-    <div class="section-title">Work Performed</div>
+  <div class="card" id="invoice-lines">
+    <div class="section-title">Work on this invoice</div>
     <table>
       <thead>
         <tr><th>Description</th><th class="td-right">Amount</th></tr>
       </thead>
       <tbody>
-        {% for li in ro.line_items if li.billable %}
-        <tr>
+        {% for li in lines %}
+        <tr class="invoice-line" data-line="{{ li.id }}">
           <td class="td-desc">
             {{ li.description }}
-            <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount{% else %}{{ li.item_type | title }} × {{ li.quantity }}{% endif %}</div>
+            <div style="font-size:11.5px; color:var(--imp-muted); margin-top:1px;">{% if li.item_type == 'discount' %}Discount{% else %}{{ li.item_type | title }} × {{ '%g'|format(li.quantity or 0) }}{% endif %}</div>
           </td>
-          <td class="td-right">{{ li.total|money }}</td>
+          <td class="td-right">{% if li.item_type != 'discount' and (li.total|round(2)) == 0 %}No charge{% else %}{{ li.total|money }}{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     <div class="total-section">
-      <div class="total-line"><span>Subtotal</span><span>${{ "%.2f"|format(invoice.subtotal) }}</span></div>
+      <div class="total-line"><span>Subtotal</span><span id="inv-subtotal">${{ "{:,.2f}".format(invoice.subtotal or 0) }}</span></div>
       {% if invoice.tax_amount > 0 %}
-      <div class="total-line"><span>Tax ({{ "%.1f"|format(invoice.tax_rate * 100) }}%)</span><span>${{ "%.2f"|format(invoice.tax_amount) }}</span></div>
+      <div class="total-line"><span>Sales tax ({{ "%.1f"|format(invoice.tax_rate * 100) }}% on parts)</span><span id="inv-tax">${{ "{:,.2f}".format(invoice.tax_amount) }}</span></div>
       {% endif %}
-      <div class="total-final"><span>Invoice Total</span><span>${{ "%.2f"|format(invoice.total) }}</span></div>
-      {% set paid = invoice.payments | sum(attribute="amount") %}
-      {% if invoice.waived_amount %}<div class="total-line"><span>Discount</span><span>-${{ "%.2f"|format(invoice.waived_amount) }}</span></div>{% endif %}
-      <div class="total-line"><span>Paid</span><span>${{ "%.2f"|format(paid) }}</span></div>
-      <div class="total-line"><span>Balance</span><span>${{ "%.2f"|format([invoice.total - paid - (invoice.waived_amount or 0), 0]|max) }}</span></div>
+      <div class="total-final"><span>Invoice total</span><span id="inv-total">${{ "{:,.2f}".format(invoice.total or 0) }}</span></div>
+      {% if invoice.waived_amount %}<div class="total-line"><span>Discount</span><span>-${{ "{:,.2f}".format(invoice.waived_amount) }}</span></div>{% endif %}
+      <div class="total-line"><span>Paid</span><span id="inv-paid">${{ "{:,.2f}".format(paid_amount) }}</span></div>
+      <div class="total-line" style="font-weight:700; color:var(--imp-ink);"><span>Balance due</span><span id="inv-balance">${{ "{:,.2f}".format(balance_due) }}</span></div>
       {% if share %}<p style="margin-top:14px;padding:12px;border:1px solid #EAD272;border-radius:8px;font-size:14px;color:var(--imp-ink)">{{ share }}</p>{% endif %}
     </div>
     {% if next_visit %}<p style="margin-top:14px;padding:12px;border:1px solid #EAD272;border-radius:8px;font-size:14px;color:var(--imp-ink)">{{ next_visit }}</p>{% endif %}
   </div>
+
+  {% if statements %}
+  <div class="card" id="signoff-statements">
+    <div class="section-title">{% if signed %}What you agreed to{% else %}Please read before you sign{% endif %}</div>
+    <ol style="padding-left:20px; font-size:14px; line-height:1.55; color:var(--imp-ink);">
+      {% for s in statements %}<li style="margin-bottom:8px;">{{ s }}</li>{% endfor %}
+    </ol>
+  </div>
   {% endif %}
 
-  {% if not invoice.customer_signed_at and invoice.status == "sent" %}
+  {% if can_sign %}
   <form method="post" id="sign-form">
     <input type="hidden" name="signature_data" id="sig-data" />
     <div class="card">
-      <div class="section-title">Your Name</div>
+      {% if statements %}
+      <label style="display:flex; gap:10px; align-items:flex-start; font-size:14px; color:var(--imp-ink); margin-bottom:14px;">
+        <input type="checkbox" name="agree" value="yes" id="agree" required style="width:22px; height:22px; flex:0 0 22px; margin-top:1px;">
+        <span>I have read each statement above and I agree to them. ${{ "{:,.2f}".format(invoice.total or 0) }} is the full amount I owe on {{ label }}.</span>
+      </label>
+      {% endif %}
+      <div class="section-title">Your full name</div>
       <input class="name-input" type="text" name="approved_by" placeholder="Full name" autocomplete="name" required />
       <div class="section-title" style="margin-top:14px;">Signature</div>
       <div class="sig-pad-wrap">
         <canvas id="sig-canvas"></canvas>
-        <div class="sig-hint" id="sig-hint">Sign here</div>
+        <div class="sig-hint" id="sig-hint">Sign here with your finger</div>
       </div>
       <div class="sig-actions">
         <button type="button" class="btn-clear" onclick="clearSig()">Clear</button>
       </div>
-      <p class="auth-notice">By signing, I confirm the work listed above was completed satisfactorily and authorize payment of the total amount shown.</p>
+      <p class="auth-notice">{% if statements %}Your signature, the time and the device you sign from are saved with this invoice. You can download a signed copy right after.{% else %}By signing, I confirm the work listed above was completed satisfactorily and authorize payment of the total amount shown.{% endif %}</p>
     </div>
-    <button type="submit" class="submit-btn" onclick="return prepareSubmit()">✓ Sign &amp; Confirm Receipt</button>
+    <button type="submit" class="submit-btn" id="sign-submit" onclick="return prepareSubmit()">✓ Sign {{ label }}</button>
   </form>
-
   {% endif %}
+  <p style="text-align:center; font-size:13px; color:var(--imp-muted); margin-top:18px;">Questions? Text or call us at (480) 914-4144</p>
 </div>
 
-{% if not invoice.customer_signed_at and invoice.status == "sent" %}
+{% if can_sign %}
 <script>
   const canvas = document.getElementById('sig-canvas');
   const hint = document.getElementById('sig-hint');

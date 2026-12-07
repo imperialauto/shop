@@ -435,6 +435,99 @@ def _call_estimate_pdf(db, key, a: _Job):
     ]}
 
 
+class _Photo(BaseModel):
+    job_id: int = Field(gt=0)
+    image_base64: str = Field(min_length=8, max_length=14_000_000,
+                              description="The photo (JPG, PNG, WebP or HEIC), short video (MP4, MOV, WebM) or PDF, "
+                                          "base64 encoded. Up to 10 MB here; bigger videos go up from the job page.")
+    filename: str | None = Field(default=None, max_length=200)
+    caption: str | None = Field(default=None, max_length=140, description="Short caption the customer reads.")
+    line_id: int | None = Field(default=None, gt=0, description="Estimate line it shows, so it sits under that line.")
+    finding: str | None = Field(default=None, max_length=80,
+                                description="Inspection area it shows (e.g. Fluids and leaks), so it sits under that finding.")
+    job: str | None = Field(default=None, max_length=80,
+                            description="Estimate job it shows (the [Job name] on its lines, e.g. Front air struts), so it "
+                                        "sits inside that job where the customer approves or declines it.")
+    show_customer: bool = Field(default=False, description="True only when the owner said the customer should see it.")
+
+
+def _call_customer_link(db, key, a: _Job):
+    """The job's private customer page and what it shows. Never sends it."""
+    from app import customer_links
+    from app.models import RepairOrder
+
+    ro = db.get(RepairOrder, a.job_id)
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    made = not ro.public_token
+    customer_links.ensure_token(db, ro)
+    if made:
+        agent_keys.record(db, key, "customer_link.make", "repair_order", ro.id, "made the job's private link")
+    db.commit()
+    link = customer_links.settings(db, ro.id)
+    bill = customer_links.bill(ro)
+    rec = customer_links.recommended(ro)
+    shared = customer_links.photos(db, ro, link["photo_notes"])["all"]
+    return {"job_id": ro.id, "url": customer_links.url(ro), "shows": link["shows"],
+            "title": bill["title"], "total": bill["total"], "paid": bill["paid"], "balance": bill["balance"],
+            "waiting_on_customer_okay": bill["pending"], "recommended_total": rec["total"] if rec["lines"] else 0,
+            "photos_shown": len(shared), "top_note": link["top_note"], "card_link_set": bool(link["pay_link"]),
+            "opened": link["last_opened_at"], "open_count": link["open_count"],
+            "expires": customer_links.expires_on(ro),
+            "note": "Nothing was sent. The owner decides whether to text it; it opens on imperialautophx.com."}
+
+
+def _call_add_photo(db, key, a: _Photo):
+    from app import customer_links
+    from app.models import LineItem, RepairOrder, RoAttachment
+    from app.routes import ro_evidence
+
+    ro = db.get(RepairOrder, a.job_id)
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    try:
+        data = base64.b64decode(a.image_base64, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(422, "image_base64 isn't valid base64.")
+    kind = ro_evidence.sniff(data[:16])
+    if not data or len(data) > ro_evidence.MAX_BYTES:
+        raise HTTPException(422, "The file has to be under 10 MB.")
+    if kind is None:
+        raise HTTPException(422, "That isn't a photo (JPG, PNG, WebP, HEIC), video (MP4, MOV, WebM) or PDF.")
+    if a.line_id is not None and db.query(LineItem).filter(
+            LineItem.id == a.line_id, LineItem.repair_order_id == ro.id).first() is None:
+        raise HTTPException(422, "That line isn't on this job.")
+    finding = " ".join((a.finding or "").split())
+    if finding and finding.casefold() not in {r.area.casefold() for r in ro_evidence.inspection_for(db, ro.id)}:
+        raise HTTPException(422, "That finding isn't on this job's inspection. Use one of its areas, or leave it out.")
+    job = None
+    if a.job and not a.line_id and not finding:
+        names = {n.casefold(): n for n in ro_evidence.jobs_on_estimate(ro)}
+        job = names.get(" ".join(a.job.split()).casefold())
+        if job is None:
+            raise HTTPException(422, "That job isn't on this estimate. Use the [Job name] on its lines, or leave it out.")
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic",
+           "application/pdf": "pdf", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm"}[kind]
+    name = ((a.filename or "").rsplit("/", 1)[-1].strip() or f"photo.{ext}")[:200]
+    att = RoAttachment(repair_order_id=ro.id, line_item_id=a.line_id, estimate_job=job, filename=name, content_type=kind,
+                       size=len(data), data=data, visibility="customer" if a.show_customer else "internal",
+                       uploaded_by=f"assistant:{key.name}"[:64])
+    db.add(att)
+    db.flush()
+    caption = " ".join((a.caption or "").split())[:customer_links.CAPTION_MAX]
+    noted = True
+    if caption or finding:
+        noted = customer_links.set_photo_note(db, ro.id, att.id, caption, finding, f"assistant:{key.name}")
+    agent_keys.record(db, key, "job.photo", "repair_order", ro.id,
+                      f"{name} ({'customer sees it' if a.show_customer else 'shop only'})")
+    db.commit()
+    return {"job_id": ro.id, "photo_id": att.id, "shown_to_customer": a.show_customer, "line_id": a.line_id,
+            "finding": finding or None, "job": job, "caption": caption or None,
+            "caption_saved": noted if (caption or finding) else None,
+            "note": "Saved on the job. Nothing was sent to anyone."
+                    + ("" if noted else " The caption and finding wait for the customer-link database update.")}
+
+
 def _call_search(db, key, a: _Search):
     return agent_api.search_customers(a.query, db, key)
 
@@ -470,6 +563,15 @@ TOOLS = {
     "get_job": ("estimates:read", "One job (repair order) with its estimate lines and its parts PO number. A PO "
                 "like IAC-PO-0021 on a parts receipt is job 21.", _Job,
                 lambda db, key, a: agent_api.get_job(a.job_id, db, key), True),
+    "get_customer_link": ("estimates:write", "A job's private customer link (on imperialautophx.com): the page with "
+                          "their bill or estimate, ways to pay, what we found, photos and recommended next work. Returns "
+                          "the link, what it shows, the total, paid and balance it shows, and when the customer last "
+                          "opened it. Makes the link if the job has none. Never sends it: the owner decides whether to "
+                          "text it.", _Job, _call_customer_link, False),
+    "add_job_photo": ("estimates:write", "Save a photo, short video or PDF on a job, with an optional caption, the "
+                      "estimate job, line or inspection finding it shows, and whether the customer sees it on their link "
+                      "(show_customer, only when the owner says so; otherwise shop only). Nothing is sent to anyone.",
+                      _Photo, _call_add_photo, False),
     "start_estimate": ("estimates:write", "Start a job with draft estimate lines. Nothing is sent to the customer.",
                        agent_api.EstimateIn, lambda db, key, a: agent_api.create_estimate(a, db, key), False),
     "open_job": ("estimates:write", "Open a job (repair order) for a customer's vehicle with no lines yet, "

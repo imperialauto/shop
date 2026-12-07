@@ -10,19 +10,11 @@
   <meta name="apple-mobile-web-app-title" content="Imperial" />
   <meta name="format-detection" content="telephone=no" />
   <title>{% block title %}Imperial Auto Care{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    // Brand names for the few Tailwind color classes templates use.
-    tailwind.config = { theme: { extend: { colors: {
-      gold: { 500: '#CBB06B', 400: '#B39545', 300: '#8C7434' },
-      plum: { 900: '#16111C', 800: '#362E40', 700: '#463C52', 600: '#5A4E68' },
-    } } } }
-  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:wght@600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/imperial.css">
-  <link rel="stylesheet" href="/static/imperial-ui.css">
-  <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+  <link rel="stylesheet" href="/static/imperial.css?v={{ static_v('imperial.css') }}">
+  <link rel="stylesheet" href="/static/imperial-ui.css?v={{ static_v('imperial-ui.css') }}">
+  <script src="/static/vendor/htmx.min.js?v={{ static_v('vendor/htmx.min.js') }}"></script>
   <style>
     * { box-sizing: border-box; }
     html { -webkit-tap-highlight-color: transparent; }
@@ -183,13 +175,25 @@
     .imp-bell-desk { position: absolute; top: 12px; right: 10px; z-index: 2; background: var(--imp-surface); border: 1px solid var(--imp-line); }
     .nav-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #D9534F; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
   </style>
-  <link rel="stylesheet" href="/static/imperial-brand.css">
+  <link rel="stylesheet" href="/static/imperial-brand.css?v={{ static_v('imperial-brand.css') }}">
+  <link rel="manifest" href="/static/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="stylesheet" href="/static/app-shell.css?v={{ static_v('app-shell.css') }}">
+  <script src="/static/app-shell.js?v={{ static_v('app-shell.js') }}"></script>
+  <script src="/static/imperial-ui.js?v={{ static_v('imperial-ui.js') }}" defer></script>
+  <script src="/static/reply-desk.js?v={{ static_v('reply-desk.js') }}" defer></script>
+  {% if user is defined and user %}<script src="/static/app-live.js?v={{ static_v('app-live.js') }}" defer></script>{% endif %}
+  {% if user is defined and user and user.role == 'office' %}<link rel="stylesheet" href="/static/staff-guide.css?v={{ static_v('staff-guide.css') }}"><script src="/static/staff-guide.js?v={{ static_v('staff-guide.js') }}" defer></script>{% endif %}
+  {# Prebuilt Tailwind (scripts/build_css.sh). Last in <head>, where the old CDN script put its styles. #}
+  <link rel="stylesheet" href="/static/tw.css?v={{ static_v('tw.css') }}">
 </head>
-<body>
+<body{% if user is defined and user %} hx-boost="true"{% endif %}>
 {% if request.app.state.read_only %}<div role="status" style="position:relative;z-index:60;background:var(--imp-warn-tint);color:var(--imp-warn);padding:12px;text-align:center">Recovery audit mode · Production changes and automatic customer actions are paused.</div>{% endif %}
 
 {% if user is defined and user %}
 {% set bell_n = bell_count(user) if bell_count is defined and user.role != 'tech' else 0 %}
+{% set g = guide_state(user) if guide_state is defined and user.role == 'office' else None %}
 
 <!-- Mobile top header -->
 <div class="mob-header">
@@ -197,7 +201,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
   </button>
   <div class="mob-brand" aria-label="Imperial"><img class="imp-swoosh" src="/static/brand/swoosh-gold.png" alt="" width="74" height="11"><span class="imp-wordmark imp-foil">Imperial</span></div>
+  {% if g and g.on %}<div style="display:flex;align-items:center;gap:2px"><button type="button" class="sg-pill sg-pill-mob" data-guide-open aria-label="Guide, {{ g.count }} of {{ g.total }} done">Guide {{ g.count }}/{{ g.total }}</button>{% endif %}
   {% if user.role != 'tech' %}<a href="/notifications" class="imp-bell{% if bell_n %} has{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% else %}<div style="width:32px;"></div>{% endif %}
+  {% if g and g.on %}</div>{% endif %}
 </div>
 
 <!-- Sidebar backdrop -->
@@ -209,6 +215,7 @@
     <div class="brand imp-wordmark imp-foil">Imperial</div><div class="sub">Operations</div>
     {% if user.role != 'tech' %}<a href="/notifications" class="imp-bell imp-bell-desk{% if bell_n %} has{% endif %}{% if request.url.path.startswith('/notifications') %} on{% endif %}" aria-label="Notifications{% if bell_n %}, {{ bell_n }} new{% endif %}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="21" height="21" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>{% if bell_n %}<span class="imp-bell-n">{{ bell_n if bell_n < 100 else '99+' }}</span>{% endif %}</a>{% endif %}
   </div>
+  {% if g and g.on %}<button type="button" class="sg-pill sg-pill-desk" data-guide-open>Guide · {{ g.count }} of {{ g.total }} done</button>{% endif %}
 
   <nav class="sidebar-nav">
     <div class="nav-section">Main</div>
@@ -255,6 +262,10 @@
       Invoices
     </a>
     {% endif %}
+    {% if user.role in ('office', 'admin') %}<a href="/questions" class="nav-item {% if request.url.path.startswith('/questions') %}active{% endif %}" onclick="closeSidebar()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      Questions for {{ owner_name() }}
+    </a>{% endif %}
 
     {% if user.role == 'owner' %}
     <div class="nav-section">Owner</div>
@@ -309,12 +320,13 @@
   <div class="sidebar-footer">
     <div class="username">{{ user.full_name or user.username }}</div>
     <a href="/settings">Settings</a>
+    <button type="button" class="sidebar-problem" data-problem-open>Report a problem</button>
     <a href="/logout" style="color:#F4B4B4; margin-top:4px;">Sign out</a>
   </div>
 </div>
 {% endif %}
 
-<div class="{% if user is defined and user %}main-content{% endif %}">
+<div{% if user is defined and user %} id="app-main" class="main-content" data-app-shell{% endif %}>
   {% block content %}{% endblock %}
 </div>
 
@@ -329,6 +341,7 @@
 {% endif %}
 
 {% if user is defined and user %}
+{% include "_staff_guide.html" %}
 <button type="button" id="problem-fab" class="problem-fab" aria-haspopup="dialog">Report a problem</button>
 <dialog id="problem-dialog" class="problem-dialog" aria-labelledby="problem-title">
   <form method="post" action="/problems" style="display:grid; gap:10px;">
@@ -344,8 +357,6 @@
 </dialog>
 {% endif %}
 
-<script src="/static/imperial-ui.js" defer></script>
-<script src="/static/reply-desk.js" defer></script>
 <script>
   function toggleSidebar() {
     const s = document.getElementById('sidebar');
@@ -365,7 +376,10 @@
       const link = row.querySelector('a[href]:not(.part-thumb):not(.part-link)');  // a part picture is not the record
       if (!link || row.querySelector('form')) return;
       row.style.cursor = 'pointer';
-      row.addEventListener('click', (event) => { if (!event.target.closest('a,button')) window.location = link.href; });
+      row.addEventListener('click', (event) => {
+        if (event.target.closest('a,button')) return;
+        if (window.appGo) window.appGo(link.href); else window.location = link.href;
+      });
     });
   }
   function closeSidebar() {

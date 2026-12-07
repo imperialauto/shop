@@ -4,6 +4,8 @@ Jobs:
   - followup_job: daily 9am Phoenix time — texts customers whose estimates are 3+ days old and unscheduled
   - finance_rollover_job: daily 12:15am Phoenix time — adds the next weekly/monthly bill on the Money page once
     a due day passes (owner's own figures only; sends nothing, never marks a bill paid)
+The app starts only the email check (start_mail_sync) and, with SHOP_BOARD_ALERTS on, the TV board's alert
+catch-up (start_board_catch_up); start_scheduler is not called at startup.
 """
 
 import json
@@ -95,6 +97,31 @@ def start_mail_sync() -> bool:
     if not mail_sync_wanted():
         return False
     _add_mail_job()
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
+async def board_alert_catch_up_job():
+    """Every few minutes: shop TV to-dos for customer items that need the owner, in case a change was missed."""
+    import asyncio
+    from app import shop_board
+    await asyncio.to_thread(shop_board.reconcile_in_background)
+
+
+def board_catch_up_wanted() -> bool:
+    from app import shop_board
+    return shop_board.alerts_enabled()
+
+
+def start_board_catch_up() -> bool:
+    """Only the shop TV's alert catch-up (SHOP_BOARD_ALERTS on). It used to run inside the TV's refresh,
+    so a page view wrote to the database. Touches only board to-dos; sends nothing. True when scheduled."""
+    if not board_catch_up_wanted():
+        return False
+    from app import shop_board
+    scheduler.add_job(board_alert_catch_up_job, "interval", seconds=shop_board.RECONCILE_EVERY,
+                      id="board_alert_catch_up_job", replace_existing=True, max_instances=1, coalesce=True)
     if not scheduler.running:
         scheduler.start()
     return True
