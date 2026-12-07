@@ -130,6 +130,9 @@ def store_message(db: Session, acct: MailAccount, raw: dict, alert: bool) -> Mai
     if alert and not outgoing and sort.category == "uhaul":
         from app import uhaul  # U-Haul's emails land on the U-Haul page by themselves
         filed_as, filed = uhaul.file_mail(db, msg, thread.gmail_thread_id)
+    if not outgoing:
+        from app import scan_reports  # the scan tool's report waits here, then lands on its job by VIN
+        scan_reports.note_mail(db, msg)
     if outgoing:
         close_alert(db, thread, "mail", "replied by email")
     elif alert and sort.urgent and "UNREAD" in labels:
@@ -302,6 +305,7 @@ def _scheduled_sync_blocking():
     try:
         result = sync(db)
         db.commit()
+        _file_scans(db, log)
         if not result.get("ok"):
             log.warning("mail_sync failed: %s", result.get("reason"))
         elif result.get("new"):
@@ -325,3 +329,18 @@ def unread_total(db: Session) -> int:
     if acct is None:
         return 0
     return sum(thread_counts(db, acct).values())
+
+
+def _file_scans(db, log) -> None:
+    """After each mailbox check: download and file waiting scan tool reports (app/scan_reports.py).
+    A failure here never stops the mail check."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from app import scan_reports
+    try:
+        counts = scan_reports.process_waiting(db)
+        db.commit()
+        if any(counts.values()):
+            log.info("scan_reports: %s", counts)
+    except SQLAlchemyError as e:
+        db.rollback()
+        log.warning("scan_reports skipped: %s", e.__class__.__name__)

@@ -15,7 +15,7 @@ WALKTHROUGH = Path(__file__).parent / "e2e" / "walkthrough.py"
 # Not pages a person reads: data feeds, files, sign-in hand-offs, machine endpoints and pages that need a
 # one-time token. Each still has its own unit tests.
 NOT_A_SCREEN = {
-    "/calendar-feed/{name}", "/connect/authorize", "/dispatch/queue-rows", "/dispatch/{item_id}/draft",
+    "/calendar-feed/{name}", "/connect/authorize", "/dispatch/queue-rows", "/dispatch/{item_id}/draft", "/dispatch/{item_id}/state",
     "/live/control/data", "/live/overlay/{token}", "/live/overlay/{token}/data", "/login/verify", "/logout",
     "/mail/a/{attachment_id}", "/mail/connect", "/mail/m/{message_id}/html", "/mail/oauth/callback",
     "/mail/t/{thread_id}", "/owner-setup", "/robots.txt", "/sitemap.xml", "/settings/security-privacy/review/{key}",
@@ -23,6 +23,7 @@ NOT_A_SCREEN = {
     "/board/panel",  # the piece the shop TV swaps into /board every few seconds, not a page of its own
     "/app/pulse", "/app/push/key", "/sw.js",  # app version: live-update stream, phone-alert key, offline worker script
     "/ro/receipts/unmatched/{receipt_id}",  # the saved AutoZone PDF itself, opened in the browser's own viewer
+    "/scans/{scan_id}/file",  # the saved scan report PDF itself, opened in the browser's own viewer
 }
 SKIP_PREFIXES = ("/internal", "/static", "/docs", "/redoc", "/openapi", "/.well-known", "/oauth", "/healthz", "/readyz", "/api/")
 

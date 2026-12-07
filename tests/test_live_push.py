@@ -383,10 +383,15 @@ class LivePushRouteTests(unittest.TestCase):
         self.assertEqual(endpoints, {"https://fcm.googleapis.com/fcm/send/made-up-1"})
         got = self.received(device, auth)
         titles = [m["title"] for m in got]
-        self.assertEqual(titles, ["Needs you: Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
+        self.assertEqual(titles, ["Text from Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
                                   "New web booking: Pat Sample", "Pat Sample answered the estimate",
-                                  "Needs you: Pat Sample", "Needs you"])
+                                  "Text from Pat Sample", "Text from a new number"])
         self.assertNotIn("555", json.dumps(got))
+        c1 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c1").one().id
+        c2 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c2").one().id
+        self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={c1}")  # a text opens that customer's reply sheet
+        self.assertEqual(got[6]["url"], f"/dashboard/inbox?reply={c2}")
+        self.assertTrue(got[0]["body"].startswith("Asks if the Focus is ready"))  # the customer's own words
         self.assertEqual(got[1]["url"], "/invoices/1")
         self.assertEqual(got[4]["url"], f"/ro/{self.job}")
         self.assertEqual(got[0]["tag"], got[5]["tag"])  # same item: the newer alert replaces the older one
@@ -505,10 +510,10 @@ class LivePushRouteTests(unittest.TestCase):
             send("m2", "", conversation="CNb", kind="call", callOutcome="missed")
         got = self.received(device, auth)
         self.assertEqual(len(got), 2)
-        self.assertEqual(got[0]["title"], "Text from Pat Sample")
+        self.assertEqual(got[0]["title"], "Text from Pat Sample · 2016 Ford Focus")  # the car on file, as on the sheet
         self.assertIn("Focus ready", got[0]["body"])
         self.assertNotIn("555", json.dumps(got))
-        self.assertEqual(got[1]["title"], "Missed call from Pat Sample")
+        self.assertTrue(got[1]["title"].startswith("Missed call from Pat Sample"), got[1]["title"])
         self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={first['itemId']}")  # opens that customer's texts
         self.assertIn(TestClient(app).get(got[0]["url"], follow_redirects=False).status_code, (200, 302))
         self.assertEqual(len(self.sent), 2)  # one alert per text, not one for the text and one for its queue item

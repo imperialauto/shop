@@ -287,6 +287,8 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "flags": job_flags.for_job(db, ro),
         "parts_card": parts_tracking.card(db, ro, user.role),
         "receipts_card": _receipts().card(db, ro, user.role),
+        "scans_card": __import__("app.scan_reports", fromlist=["card"]).card(db, ro, user.role),
+        "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         "canned_jobs": canned_jobs.menu(),
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
