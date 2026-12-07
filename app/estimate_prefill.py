@@ -6,7 +6,7 @@ and says what still needs checking. Parts, labor hours and travel are never gues
 """
 from app import pricing
 from app.models import LineItem, RepairOrder
-from app.public_site import approved_bookable_services
+from app.public_site import EXTRA_OIL_QUART_PRICE, approved_bookable_services
 
 DIAGNOSE_FIRST = {"auto-repair", "diesel", "european-sprinter", "dps6-transmission", "fleet"}
 CUSTOM_QUOTE = {"towing", "mobile-roadside", "heavy-duty", "rentals",
@@ -39,11 +39,11 @@ def prefill(db, order: RepairOrder, line_slug: str, where: str) -> str:
 
 
 OIL_CHANGE = "oil-change"
-OIL_QUART_PRICE = 10.99   # owner's per-quart price for full synthetic from shop stock (Nov 24)
+OIL_QUART_PRICE = 10.99   # per-quart split of the 5 qt inside the special (Nov 24); extra quarts: EXTRA_OIL_QUART_PRICE
 OIL_FILTER_PRICE = 12.99  # owner's price for an STP Extended Life filter (Nov 24)
 OIL_QUARTS = 5
 OIL_CHANGE_LINE = ("Full synthetic oil change special: labor and multi-point inspection. "
-                   f"Extra quarts are ${OIL_QUART_PRICE:.2f} each; a special filter is quoted before work.")
+                   f"Extra quarts are ${EXTRA_OIL_QUART_PRICE:.2f} each; a special filter is quoted before work.")
 OIL_LINE = "Full synthetic motor oil, per quart (oil change special)"
 FILTER_LINE = "Oil filter (oil change special)"
 
