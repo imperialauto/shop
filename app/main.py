@@ -311,8 +311,12 @@ def startup():
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
     # Phone reminders for anything left waiting too long (only does anything once phone alerts are on).
-    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off" and start_idle_alerts():
-        logging.getLogger("uvicorn.error").info("idle alerts scheduled")
+    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off":
+        try:  # a reminder timer that can't start must never stop the dashboard from starting
+            if start_idle_alerts():
+                logging.getLogger("uvicorn.error").info("idle alerts scheduled")
+        except Exception:  # noqa: BLE001
+            logging.getLogger("uvicorn.error").warning("idle alerts not scheduled", exc_info=True)
     # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
     if not app.state.read_only and start_board_catch_up():
         logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
