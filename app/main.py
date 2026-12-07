@@ -80,6 +80,10 @@ app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).r
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+from app.routes import scan_reports as scan_report_routes  # noqa: E402  (scan tool reports by VIN)
+app.include_router(scan_report_routes.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(scan_report_routes.pages_router, tags=["repair_orders"])
+app.include_router(scan_report_routes.public_router, tags=["public"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
@@ -1044,6 +1048,7 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"
