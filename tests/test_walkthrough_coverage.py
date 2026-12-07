@@ -15,7 +15,7 @@ WALKTHROUGH = Path(__file__).parent / "e2e" / "walkthrough.py"
 # Not pages a person reads: data feeds, files, sign-in hand-offs, machine endpoints and pages that need a
 # one-time token. Each still has its own unit tests.
 NOT_A_SCREEN = {
-    "/calendar-feed/{name}", "/connect/authorize", "/dispatch/queue-rows", "/dispatch/{item_id}/draft",
+    "/calendar-feed/{name}", "/connect/authorize", "/dispatch/queue-rows", "/dispatch/{item_id}/draft", "/dispatch/{item_id}/state",
     "/live/control/data", "/live/overlay/{token}", "/live/overlay/{token}/data", "/login/verify", "/logout",
     "/mail/a/{attachment_id}", "/mail/connect", "/mail/m/{message_id}/html", "/mail/oauth/callback",
     "/mail/t/{thread_id}", "/owner-setup", "/robots.txt", "/sitemap.xml", "/settings/security-privacy/review/{key}",
