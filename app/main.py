@@ -26,7 +26,7 @@ from app.routes import costs as cost_routes
 from app.routes import app_live
 from app.routes import tech_link_page
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_board_catch_up, start_mail_sync, start_scheduler
+from app.scheduler import start_board_catch_up, start_idle_alerts, start_mail_sync, start_scheduler
 
 import os
 import time
@@ -310,6 +310,9 @@ def startup():
     # The email check: it only reads Gmail into the inbox.
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
+    # Phone reminders for anything left waiting too long (only does anything once phone alerts are on).
+    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off" and start_idle_alerts():
+        logging.getLogger("uvicorn.error").info("idle alerts scheduled")
     # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
     if not app.state.read_only and start_board_catch_up():
         logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
@@ -688,15 +691,18 @@ HOME_QUEUE_ROWS = 5  # Home shows the top of the queue; the rest is one tap away
 
 
 @app.get("/dashboard/inbox", response_class=HTMLResponse)
-def dashboard_inbox(request: Request, view: str = "open", db: Session = Depends(get_db)):
-    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules."""
+def dashboard_inbox(request: Request, view: str = "open", reply: int = 0, db: Session = Depends(get_db)):
+    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules.
+    ?reply=<id> (what a phone alert opens) draws that one customer's reply sheet on top."""
     try:
         user = get_current_user(request, db)
     except HTTPException:
+        request.session["next"] = f"/dashboard/inbox?reply={reply}" if reply > 0 else "/dashboard/inbox"
         return RedirectResponse("/login", status_code=302)
     context = _home_context(request, db, user, view)
     context["queue_path"] = "/dashboard/inbox"
     context["queue_back"] = f"/dashboard/inbox?view={context['dispatch_view']}"
+    context["sheet"] = dispatch.sheet_context(db, reply, user) if reply > 0 else None
     return templates.TemplateResponse("inbox.html", context)
 
 
@@ -785,7 +791,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
                        else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_push_devices(db, user), **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
 
 
@@ -824,6 +830,18 @@ def _push_state() -> str:
         return web_push.state()
     except Exception:
         return "off"
+
+
+def _push_devices(db: Session, user: User) -> dict:
+    """Settings: this login's devices that get phone alerts, and whether their last alerts went through."""
+    from app import web_push
+    try:
+        if web_push.state() != "on":
+            return {}
+        return {"push_devices": web_push.devices(db, user.id)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _phone_times(db: Session, user: User) -> dict:
