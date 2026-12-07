@@ -687,15 +687,18 @@ HOME_QUEUE_ROWS = 5  # Home shows the top of the queue; the rest is one tap away
 
 
 @app.get("/dashboard/inbox", response_class=HTMLResponse)
-def dashboard_inbox(request: Request, view: str = "open", db: Session = Depends(get_db)):
-    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules."""
+def dashboard_inbox(request: Request, view: str = "open", reply: int = 0, db: Session = Depends(get_db)):
+    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules.
+    ?reply=<id> (what a phone alert opens) draws that one customer's reply sheet on top."""
     try:
         user = get_current_user(request, db)
     except HTTPException:
+        request.session["next"] = f"/dashboard/inbox?reply={reply}" if reply > 0 else "/dashboard/inbox"
         return RedirectResponse("/login", status_code=302)
     context = _home_context(request, db, user, view)
     context["queue_path"] = "/dashboard/inbox"
     context["queue_back"] = f"/dashboard/inbox?view={context['dispatch_view']}"
+    context["sheet"] = dispatch.sheet_context(db, reply, user) if reply > 0 else None
     return templates.TemplateResponse("inbox.html", context)
 
 

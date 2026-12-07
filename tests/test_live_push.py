@@ -383,10 +383,15 @@ class LivePushRouteTests(unittest.TestCase):
         self.assertEqual(endpoints, {"https://fcm.googleapis.com/fcm/send/made-up-1"})
         got = self.received(device, auth)
         titles = [m["title"] for m in got]
-        self.assertEqual(titles, ["Needs you: Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
+        self.assertEqual(titles, ["Text from Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
                                   "New web booking: Pat Sample", "Pat Sample answered the estimate",
-                                  "Needs you: Pat Sample", "Needs you"])
+                                  "Text from Pat Sample", "Text from a new number"])
         self.assertNotIn("555", json.dumps(got))
+        c1 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c1").one().id
+        c2 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c2").one().id
+        self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={c1}")  # a text opens that customer's reply sheet
+        self.assertEqual(got[6]["url"], f"/dashboard/inbox?reply={c2}")
+        self.assertTrue(got[0]["body"].startswith("Asks if the Focus is ready"))  # the customer's own words
         self.assertEqual(got[1]["url"], "/invoices/1")
         self.assertEqual(got[4]["url"], f"/ro/{self.job}")
         self.assertEqual(got[0]["tag"], got[5]["tag"])  # same item: the newer alert replaces the older one

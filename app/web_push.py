@@ -546,8 +546,13 @@ def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
                 title, url, tag = f"{who or 'Customer'} answered the estimate", f"/ro/{order}", f"approval-{order}"
             elif order and e.get("category") == "estimate":
                 title, url, tag = f"New web request: {who or 'a customer'}", f"/ro/{order}", f"web-{order}"
-            else:
+            elif key.startswith("WEB"):  # website requests and emails: called or answered from their own screens
                 title, url, tag = f"Needs you: {who}" if who else "Needs you", "/dashboard/inbox", f"queue-{e['id']}"
+            else:  # a customer text or call on the shop line: opens that customer's reply sheet
+                car = e.get("vehicle") or ""
+                lead = "Missed call" if e.get("missed_call") else "Text"
+                title = f"{lead} from {who or 'a new number'}" + (f" · {car}" if car else "")
+                url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
             alerts.append((payload(title, e.get("summary", ""), url, tag), "high" if e.get("urgent") else "normal"))
     return alerts[:MAX_ALERTS_PER_CHANGE]
 
@@ -569,7 +574,8 @@ _PENDING = "web_push_events"
 def _item_event(obj, kind: str) -> dict:
     return {"kind": kind, "id": obj.id, "category": obj.category, "key": obj.quo_conversation_id or "",
             "summary": obj.summary or "", "name": obj.contact_name or "", "customer_id": obj.customer_id,
-            "urgent": (obj.urgency or "normal") != "normal"}
+            "urgent": (obj.urgency or "normal") != "normal", "vehicle": (obj.vehicle_text or "").strip()[:40],
+            "missed_call": "missed_call" in (obj.approval_reasons or "")}
 
 
 def _question_events(session) -> list[dict]:

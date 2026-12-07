@@ -15,4 +15,6 @@
   {% include "_dispatch.html" %}
   </div>
 </div>
+{% if sheet %}{% include "_reply_sheet.html" %}
+<script src="/static/reply-sheet.js?v={{ static_v('reply-sheet.js') }}"></script>{% endif %}
 {% endblock %}
