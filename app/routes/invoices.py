@@ -34,6 +34,8 @@ def enabled_methods() -> tuple[str, ...]:
     chosen = tuple(m for m in (x.strip().lower() for x in raw.split(",")) if m in METHOD_LABELS)
     return chosen or DEFAULT_METHODS
 DUPLICATE_WINDOW = timedelta(minutes=2)
+# Who may record money that came in (payments and deposits). Technicians can't; the owner always can.
+PAYMENT_ROLES = ("owner", "admin", "office")
 
 
 def _balance(invoice):
@@ -374,9 +376,12 @@ def _settle(invoice, picked_up=False):
 
 
 def _schedule_review(db, ro):
-    """Owner's setting: the Google review text goes out the day after pickup (app/review_requests.py)."""
+    """Owner's setting: the Google review text goes out the day after pickup (app/review_requests.py).
+    A job marked picked up here also stops any work clock still running on it."""
     if ro is None:
         return
+    from app import shop_board
+    shop_board.stop_clock_when_finished(db, ro, "system:picked-up")
     from app import review_requests
     try:
         with db.begin_nested():
@@ -399,6 +404,8 @@ def add_payment(
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
+    if user.role not in PAYMENT_ROLES:
+        raise HTTPException(403, "Only the owner or the office can record payments.")
     invoice = db.query(Invoice).filter(Invoice.id == invoice_id).with_for_update().first()
     if not invoice:
         raise HTTPException(status_code=404)
