@@ -581,7 +581,7 @@ def parse_lines(lines: list[str]) -> dict:
         c["system"] = " ".join((c["system"] or "").split())[:120]
     tested = _tested_at(_field(lines, "Test Time"))
     return {"vin": vin if VIN_RE.fullmatch(vin or "") else "", "make": _field(lines, "Make")[:64],
-            "model": _field(lines, "Model")[:128], "year": int(year) if year[:4].isdigit() and len(year) >= 4 else None,
+            "model": _field(lines, "Model")[:128], "year": int(year[:4]) if year[:4].isdigit() else None,  # LAUNCH can write "2015.07"
             "odometer": int(odo) if odo.isdigit() and len(odo) < 8 else None, "tested_at": tested, "kind": kind,
             "codes": codes, "ok_systems": ok[:80], "report_type": report_type,
             "readable": bool(lines) and any("diagnostic report" in ln.casefold() for ln in lines[:20])}
@@ -1145,6 +1145,11 @@ def process_waiting(db: Session, fetch=None, limit: int = 10) -> dict:
             db.rollback()
             log.warning("scan_reports: couldn't file scan %s", scan.id, exc_info=True)
             continue
+        except Exception as exc:  # a report it can't read stops only itself, never the import or the mail check
+            log.warning("scan_reports: couldn't read scan %s", scan.id, exc_info=True)
+            scan.status, scan.last_error = "failed", f"Couldn't read the report: {exc.__class__.__name__}"[:255]
+            db.flush()
+            outcome = "failed"
         counts[outcome] = counts.get(outcome, 0) + 1
     for scan in db.query(ScanReport).filter(ScanReport.status == "needs_job", ScanReport.vin.isnot(None)).limit(50).all():
         found = candidates(db, scan.vin)

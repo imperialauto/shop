@@ -59,6 +59,8 @@ def database_audit(include_counts=True):
                     continue  # Optional: only needed for the server-made phone alert key (its own approved migration)
                 if not mail_model.enabled() and name in mail_model.TABLES:
                     continue  # Email inbox tables are uncreated until separately approved migration
+                if name == "job_report_items" and name not in existing:
+                    continue  # Repair report: the app shows no report until its approved migration is applied
                 if name not in existing:
                     result["missing_tables"].append(name)
                     continue

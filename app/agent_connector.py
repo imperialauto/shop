@@ -34,6 +34,7 @@ import secrets
 import threading
 import time
 from datetime import datetime
+from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -449,6 +450,48 @@ class _Photo(BaseModel):
                             description="Estimate job it shows (the [Job name] on its lines, e.g. Front air struts), so it "
                                         "sits inside that job where the customer approves or declines it.")
     show_customer: bool = Field(default=False, description="True only when the owner said the customer should see it.")
+    stage: Literal["before", "after"] | None = Field(
+        default=None, description="Before or after the repair, for the before-and-after photos on the customer's "
+                                  "repair report. Use with job so the pair sits under that repair.")
+
+
+class _ReportItem(BaseModel):
+    job_id: int = Field(gt=0)
+    kind: Literal["note", "test", "next"] = Field(description="note: a tech note (what was found or done); test: a "
+                                                              "test result; next: a recommended next step.")
+    text: str = Field(min_length=1, max_length=600, description="The note, the test's name (e.g. Battery load test) "
+                                                                "or the next step (e.g. Recheck the battery in six months).")
+    reading: str | None = Field(default=None, max_length=120, description="A test's reading, e.g. 12.4 V, 380 of 650 CCA.")
+    result: Literal["pass", "watch", "fail"] | None = Field(default=None, description="A test's result.")
+    job: str | None = Field(default=None, max_length=80, description="The estimate job it belongs to ([Job name]), if any.")
+    photo_id: int | None = Field(default=None, gt=0, description="A photo already on the job that shows the test "
+                                                                 "(add it with add_job_photo first).")
+    show_customer: bool = Field(default=True, description="New report items show on the customer's link and invoice. "
+                                                          "False keeps it shop only. A note with a price, cost, PO, "
+                                                          "supplier or a reminder for the shop is saved shop only anyway.")
+
+
+def _call_report_item(db, key, a: _ReportItem):
+    from app import job_report
+    from app.models import RepairOrder
+
+    ro = db.get(RepairOrder, a.job_id)
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    try:
+        item = job_report.add(db, ro, a.kind, a.text, f"assistant:{key.name}", reading=a.reading or "",
+                              result=a.result or "", estimate_job=a.job or "", attachment_id=a.photo_id,
+                              shown=a.show_customer, share_photo=a.show_customer)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    agent_keys.record(db, key, "job.report", "repair_order", ro.id,
+                      f"{a.kind} ({'customer sees it' if item.shown else 'shop only'})")
+    db.commit()
+    return {"job_id": ro.id, "item_id": item.id, "kind": item.kind, "shown_to_customer": item.shown,
+            "hidden_because": item.hidden_reason,
+            "note": "Saved on the job's repair report. Nothing was sent to anyone."
+                    + (" It reads like a shop note, so it was saved shop only; the office can switch it on."
+                       if item.hidden_reason else "")}
 
 
 def _call_customer_link(db, key, a: _Job):
@@ -468,7 +511,11 @@ def _call_customer_link(db, key, a: _Job):
     bill = customer_links.bill(ro)
     rec = customer_links.recommended(ro)
     shared = customer_links.photos(db, ro, link["photo_notes"])["all"]
+    from app import job_report
+    report = job_report.items(db, ro.id)
     return {"job_id": ro.id, "url": customer_links.url(ro), "shows": link["shows"],
+            "report_items_shown": sum(1 for r in report if r.shown),
+            "report_items_shop_only": sum(1 for r in report if not r.shown),
             "title": bill["title"], "total": bill["total"], "paid": bill["paid"], "balance": bill["balance"],
             "waiting_on_customer_okay": bill["pending"], "recommended_total": rec["total"] if rec["lines"] else 0,
             "photos_shown": len(shared), "top_note": link["top_note"], "card_link_set": bool(link["pay_link"]),
@@ -516,14 +563,15 @@ def _call_add_photo(db, key, a: _Photo):
     db.flush()
     caption = " ".join((a.caption or "").split())[:customer_links.CAPTION_MAX]
     noted = True
-    if caption or finding:
-        noted = customer_links.set_photo_note(db, ro.id, att.id, caption, finding, f"assistant:{key.name}")
+    if caption or finding or a.stage:
+        noted = customer_links.set_photo_note(db, ro.id, att.id, caption, finding, f"assistant:{key.name}",
+                                              stage=a.stage or "")
     agent_keys.record(db, key, "job.photo", "repair_order", ro.id,
                       f"{name} ({'customer sees it' if a.show_customer else 'shop only'})")
     db.commit()
     return {"job_id": ro.id, "photo_id": att.id, "shown_to_customer": a.show_customer, "line_id": a.line_id,
-            "finding": finding or None, "job": job, "caption": caption or None,
-            "caption_saved": noted if (caption or finding) else None,
+            "finding": finding or None, "job": job, "caption": caption or None, "stage": a.stage,
+            "caption_saved": noted if (caption or finding or a.stage) else None,
             "note": "Saved on the job. Nothing was sent to anyone."
                     + ("" if noted else " The caption and finding wait for the customer-link database update.")}
 
@@ -570,8 +618,14 @@ TOOLS = {
                           "text it.", _Job, _call_customer_link, False),
     "add_job_photo": ("estimates:write", "Save a photo, short video or PDF on a job, with an optional caption, the "
                       "estimate job, line or inspection finding it shows, and whether the customer sees it on their link "
-                      "(show_customer, only when the owner says so; otherwise shop only). Nothing is sent to anyone.",
+                      "(show_customer, only when the owner says so; otherwise shop only). stage marks it before or "
+                      "after the repair for the customer's repair report. Nothing is sent to anyone.",
                       _Photo, _call_add_photo, False),
+    "add_report_item": ("estimates:write", "Add a tech note, test result (with reading, pass/watch/fail and an "
+                        "optional photo) or recommended next step to a job's repair report, which the customer reads "
+                        "on their link and invoice. Shows by default; anything with a price, cost, PO, supplier or a "
+                        "reminder for the shop is saved shop only. Never put parts cost or internal notes here. "
+                        "Nothing is sent to anyone.", _ReportItem, _call_report_item, False),
     "start_estimate": ("estimates:write", "Start a job with draft estimate lines. Nothing is sent to the customer.",
                        agent_api.EstimateIn, lambda db, key, a: agent_api.create_estimate(a, db, key), False),
     "open_job": ("estimates:write", "Open a job (repair order) for a customer's vehicle with no lines yet, "
@@ -710,7 +764,8 @@ TOOLS = {
                       "changes only the clock.", board_agent.JobClock,
                       lambda db, key, a: board_agent.set_clock(db, key, a), False),
     "update_job_notes": ("estimates:write", "Add a dated line to a job's tech notes and/or set its concern, as on the "
-                         "job page. Nothing is sent to anyone.", _JobNotes, _call_job_notes, False),
+                         "job page. The tech notes are shop only; for what the customer reads use add_report_item. "
+                         "Nothing is sent to anyone.", _JobNotes, _call_job_notes, False),
     "change_appointment": ("appointments:write", "Cancel a visit or mark a confirmed one completed, as the calendar's "
                            "buttons do. Closes the owner's reminder task. Nothing is sent to the customer.",
                            _AppointmentChange, _call_appointment_change, False),

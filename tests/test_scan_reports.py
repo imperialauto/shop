@@ -115,6 +115,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(p["ok_systems"], ["EGS (Transmission)", "DSC (Dynamic Stability Control)"])
         self.assertEqual(scan_reports.parse_pdf(bmw_pdf(kind="Post-Repair"))["kind"], "post")
 
+    def test_year_with_month_reads_as_the_year(self):
+        lines = [ln.replace("Year: 2016", "Year: 2015.07") for ln in bmw_lines()]
+        self.assertEqual(scan_reports.parse_lines(lines)["year"], 2015)
+        self.assertIsNone(scan_reports.parse_lines([ln.replace("Year: 2016", "Year: n/a") for ln in bmw_lines()])["year"])
+
     def test_not_a_pdf_reads_as_nothing(self):
         self.assertEqual(scan_reports.pdf_lines(b"<html>not found</html>"), [])
         self.assertEqual(scan_reports.parse_pdf(b"")["codes"], [])
@@ -316,6 +321,25 @@ class MailIntakeTests(_Scans):
         self.assertEqual((scan.status, scan.repair_order_id), ("filed", ro))
         task, _ = self.question(scan.id)
         self.assertNotEqual(task.status, owner_questions.WAITING)
+
+    def test_report_it_cant_read_fails_alone_and_the_next_one_still_files(self):
+        from unittest.mock import patch
+        self.job(BMW_VIN)
+        self.email("m1", url=BMW_URL)
+        self.email("m2", url=BMW_URL.replace("bmw-report", "bmw-report-2"), stamp="20261207094111")
+        self.files[BMW_URL.replace("bmw-report", "bmw-report-2")] = bmw_pdf(kind="Post-Repair")
+        real = scan_reports.parse_pdf
+        calls = []
+
+        def flaky(data):
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError("made-up unreadable report")
+            return real(data)
+        with patch.object(scan_reports, "parse_pdf", flaky):
+            out = self.run_mail()
+        self.assertEqual((out["failed"], out["filed"]), (1, 1), (out, [(s.status, s.source_url, s.last_error) for s in self.scans()]))
+        self.assertEqual(sorted(s.status for s in self.scans()), ["failed", "filed"])
 
     def test_download_failure_retries_then_gives_up(self):
         self.job(BMW_VIN)

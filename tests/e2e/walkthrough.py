@@ -1226,6 +1226,63 @@ def flows(page, device):
     step("a customer text alerts the owner's device and shows in Settings", device, phone_alerts)
 
 
+    def repair_report():
+        """Dec 7, Jae: every job's final invoice shows the tech notes (with a switch for shop-only ones), test results
+        with their reading, what's next, and before and after photos. Add a note, a test, a next step and a shop-only
+        note on the job page, then open the customer's link with no sign-in: the report shows exactly the shown
+        ones, the shop's own notes never show, the bill doesn't move, and the before and after pair fits the screen."""
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/12", wait_until="networkidle")
+        card = page.locator("#job-report")
+        card.scroll_into_view_if_needed()
+        for kind, body, reading in (("note", f"Cleaned the cable ends ({device})", ""),
+                                    ("test", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA"),
+                                    ("next", f"Recheck the battery in six months ({device})", ""),
+                                    ("note", f"Battery cost us $142 ({device})", "")):
+            form = page.locator("form[data-report-add]")
+            form.locator("[name=kind]").select_option(kind)
+            form.locator("[name=body]").fill(body)
+            if reading:
+                form.locator("[name=reading]").fill(reading)
+                form.locator("[name=result]").select_option("pass")
+            box = form.get_by_role("button", name="Add to the report").bounding_box()
+            assert box and box["height"] >= 43 and box["x"] + box["width"] <= page.viewport_size["width"] + 1, box
+            with page.expect_navigation():
+                form.get_by_role("button", name="Add to the report").click()
+            page.wait_for_load_state("networkidle")
+        hidden = page.locator("[data-report-item]", has_text=f"Battery cost us $142 ({device})")
+        expect(hidden).to_contain_text("Shop only: it has a price in it")
+        expect(hidden.get_by_role("button", name="Show the customer")).to_be_visible()
+        assert not errors, errors
+        measure(page, "repair-report-staff", device, 200, [])
+
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-report-token", wait_until="networkidle")
+            assert "/login" not in v.url, "customer page asked for a sign-in"
+            report = v.locator("#report")
+            text = report.inner_text()
+            for want in (f"Cleaned the cable ends ({device})", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA",
+                         "Passed", f"Recheck the battery in six months ({device})", "Old battery, corroded posts",
+                         "New battery installed", "Before", "After"):
+                assert want in text, f"{want!r} missing from the report"
+            body = v.inner_text("body")
+            for never in ("$142", "AutoZone", "gas cap"):
+                assert never not in body, f"shop-only {never!r} reached the customer"
+            assert v.locator("[data-total]").first.get_attribute("data-total") == "75.00", "the bill moved"
+            pics = report.locator(".report-pair img")
+            assert pics.count() == 2, pics.count()
+            for i in range(2):
+                b = pics.nth(i).bounding_box()
+                assert b and b["width"] >= 80 and b["x"] + b["width"] <= v.viewport_size["width"] + 1, b
+            measure(v, "customer-repair-report", device, 200, [])
+        finally:
+            visitor_context.close()
+    step("repair report on the job and the customer's link", device, repair_report)
+
+
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
                   "desktop": {"viewport": {"width": 1440, "height": 900}}}
 
