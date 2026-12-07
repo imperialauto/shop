@@ -34,7 +34,7 @@ import time
 from app.security import limiter
 from app.permissions import ROLES, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_seed, public_links, system_health
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
 import hashlib
@@ -80,6 +80,10 @@ app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).r
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+from app.routes import scan_reports as scan_report_routes  # noqa: E402  (scan tool reports by VIN)
+app.include_router(scan_report_routes.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(scan_report_routes.pages_router, tags=["repair_orders"])
+app.include_router(scan_report_routes.public_router, tags=["public"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
@@ -298,6 +302,7 @@ def startup():
     preview_seed.seed()
     preview_check.start()
     preview_receipts_check.start()  # does nothing unless PREVIEW_RUN_RECEIPTS_CHECK is on in a preview
+    preview_scans_check.start()  # does nothing unless PREVIEW_RUN_SCANS_CHECK is on in a preview
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
@@ -1044,6 +1049,7 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"

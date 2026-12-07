@@ -23,6 +23,7 @@ NOT_A_SCREEN = {
     "/board/panel",  # the piece the shop TV swaps into /board every few seconds, not a page of its own
     "/app/pulse", "/app/push/key", "/sw.js",  # app version: live-update stream, phone-alert key, offline worker script
     "/ro/receipts/unmatched/{receipt_id}",  # the saved AutoZone PDF itself, opened in the browser's own viewer
+    "/scans/{scan_id}/file",  # the saved scan report PDF itself, opened in the browser's own viewer
 }
 SKIP_PREFIXES = ("/internal", "/static", "/docs", "/redoc", "/openapi", "/.well-known", "/oauth", "/healthz", "/readyz", "/api/")
 
