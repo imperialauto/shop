@@ -16,7 +16,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("ro-new", "/ro/new"), ("ro-detail", "/ro/1"), ("estimates", "/estimates/"), ("invoices", "/invoices/"), ("invoice-detail", "/invoices/1"),
          ("finance", "/finance/"), ("customers", "/customers/"), ("fleet", "/customers/?type_filter=fleet"), ("missing-page", "/ro/99999"), ("customer-new", "/customers/new"),
          ("customer-detail", "/customers/1"), ("vehicle-new", "/vehicles/new?customer_id=1"), ("vehicle-detail", "/vehicles/1"),
-         ("calendar", "/appointments/calendar"), ("settings", "/settings"), ("business-settings", "/settings/business"), ("alert-center", "/alerts"), ("my-day", "/my-day"), ("live-control", "/live/control"),
+         ("calendar", "/appointments/calendar"), ("settings", "/settings"), ("business-settings", "/settings/business"), ("alert-center", "/alerts"), ("reply-sheet", "/dashboard/inbox?reply=1"), ("my-day", "/my-day"), ("live-control", "/live/control"),
          ("site-home", "/site/"), ("site-services", "/site/services"), ("site-diesel", "/site/services/diesel"),
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
@@ -27,7 +27,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
          ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
          ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
-         ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
+         ("parts-receipts", "/ro/receipts"), ("scan-waiting", "/scans/1"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
          ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
          ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
@@ -1295,6 +1295,55 @@ def flows(page, device):
             visitor_context.close()
     step("photos and videos on each job, on her link and approval page", device, job_photos_and_videos)
 
+    def reply_sheet():
+        # The screen a text alert opens: right customer and job, money that adds up, the job link goes into the
+        # reply, Send answers once, and the sheet locks when someone else answers while it's open.
+        answer, other = (20, 22) if device == "phone" else (21, 23)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/dashboard/inbox?reply={answer}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        expect(sheet).to_be_visible()
+        text = sheet.inner_text()
+        assert "Robin" in text and "2016 BMW X3" in text, text[:300]
+        assert f"(sheet {answer})" in text, "the sheet shows another text"
+        money = sheet.locator(".rs-money").inner_text().replace("\n", " ")
+        assert "$300.00" in money and "$100.00" in money and "$200.00" in money, money
+        box, width = sheet.bounding_box(), page.viewport_size["width"]
+        assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, box
+        if device == "desktop":
+            assert box["width"] <= 540, "the sheet should be a centred card on a computer"
+        measure(page, "reply-sheet-open", device, 200, [])
+        reply = sheet.locator("textarea[name=reply_text]")
+        assert "ready after 4" in reply.input_value(), "suggested reply missing"
+        sheet.get_by_role("button", name="Job link").click()
+        assert "/status/walkthrough-reply-sheet-token" in reply.input_value(), reply.input_value()
+        reply.fill("Walkthrough reply: ready after 4.")
+        sheet.get_by_role("button", name="Send to Robin").click()
+        expect(page.locator(".rs-done")).to_contain_text("answered", timeout=15000)
+        expect(page.locator("section.rs button.rs-send")).to_be_disabled()
+        again = page.request.post(f"{BASE}/dispatch/{answer}/decide", headers={"Accept": "application/json"},
+                                  form={"decision": "approve", "expected_message_id": f"MSGsheet{answer}",
+                                        "reply_text": "second tap", "next": "/dashboard/inbox"}, max_redirects=0)
+        assert again.status == 409, f"a second send was not refused: {again.status}"
+        measure(page, "reply-sheet-sent", device, 200, [])
+
+        page.goto(f"{BASE}/dashboard/inbox?reply={other}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        sheet.locator("textarea[name=reply_text]").fill("This should never go out.")
+        closed = page.request.post(f"{BASE}/dispatch/{other}/decide", headers={"Accept": "application/json"},
+                                   form={"decision": "decline", "expected_message_id": f"MSGsheet{other}",
+                                         "next": "/dashboard/inbox"}, max_redirects=0)
+        assert closed.status in (200, 303), closed.status
+        page.evaluate("document.dispatchEvent(new Event('app:changed'))")
+        expect(page.locator("[data-sheet-live]")).to_contain_text("already answered", timeout=10000)
+        expect(sheet.get_by_role("button", name="Send to Robin")).to_be_disabled()
+        measure(page, "reply-sheet-locked", device, 200, [])
+        page.locator("[data-sheet-close]").last.click()
+        expect(page.locator("section.rs")).to_have_count(0)
+        assert "reply=" not in page.url, page.url
+        assert not errors, errors
+    step("text alert reply sheet: right job, money, send once, locks", device, reply_sheet)
     def phone_alerts():
         # A customer text reaches the owner's device: the dashboard tries the alert right away and Settings shows
         # how it went. The device is made up, so Apple turns it away; a real phone shows "Working" instead.

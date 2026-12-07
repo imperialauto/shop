@@ -606,17 +606,22 @@ def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
             key = e.get("key") or ""
             order = _web_order(key)
             who = _name(db, e.get("customer_id")) or e.get("name") or ""
-            if e["kind"] == "text":
-                # Same wording as the reply-sheet change (PR 339); ?reply= opens that customer's reply sheet once it
-                # is in, and until then the page ignores it and shows the whole Needs-you list.
-                title = f"{'Missed call' if e.get('missed') else 'Text'} from {who or 'a new number'}"
+            if e["kind"] == "text":  # a customer's text or missed call: opens that customer's reply sheet
+                car = e.get("vehicle") or ""
+                lead = "Missed call" if e.get("missed") or e.get("missed_call") else "Text"
+                title = f"{lead} from {who or 'a new number'}" + (f" · {car}" if car else "")
                 url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
             elif key.endswith("-decision") and order:
                 title, url, tag = f"{who or 'Customer'} answered the estimate", f"/ro/{order}", f"approval-{order}"
             elif order and e.get("category") == "estimate":
                 title, url, tag = f"New web request: {who or 'a customer'}", f"/ro/{order}", f"web-{order}"
-            else:
+            elif key.startswith("WEB"):  # website requests and emails: called or answered from their own screens
                 title, url, tag = f"Needs you: {who}" if who else "Needs you", "/dashboard/inbox", f"queue-{e['id']}"
+            else:  # a customer text or call on the shop line: opens that customer's reply sheet
+                car = e.get("vehicle") or ""
+                lead = "Missed call" if e.get("missed_call") else "Text"
+                title = f"{lead} from {who or 'a new number'}" + (f" · {car}" if car else "")
+                url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
             alerts.append((payload(title, e.get("summary", ""), url, tag), "high" if e.get("urgent") else "normal"))
     return alerts[:MAX_ALERTS_PER_CHANGE]
 
@@ -654,7 +659,8 @@ def text_event(item, missed_call: bool = False) -> dict:
 def _item_event(obj, kind: str) -> dict:
     return {"kind": kind, "id": obj.id, "category": obj.category, "key": obj.quo_conversation_id or "",
             "summary": obj.summary or "", "name": obj.contact_name or "", "customer_id": obj.customer_id,
-            "urgent": (obj.urgency or "normal") != "normal",
+            "urgent": (obj.urgency or "normal") != "normal", "vehicle": (obj.vehicle_text or "").strip()[:40],
+            "missed_call": "missed_call" in (obj.approval_reasons or ""),
             "uhaul_mail": "U-Haul page (request #" in (obj.proposed_action or "")}
 
 

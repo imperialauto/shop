@@ -680,6 +680,7 @@
       });
     })();
   </script>
+  {% if scans_card %}{% include "repair_orders/_scans_card.html" %}{% endif %}
 </div>
 
 {% if customer_link %}{% include "repair_orders/_customer_link_card.html" %}{% endif %}
