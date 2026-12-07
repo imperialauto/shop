@@ -547,7 +547,10 @@ def flows(page, device):
         page.locator("details[open] button[value=approve]").first.click()
         page.wait_for_load_state("networkidle")
         page.goto(BASE + ("/dashboard?view=urgent" if device == "phone" else "/dashboard/inbox"))
-        assert page.locator("button[value=approve]").count() < before, "item still waiting after sending"
+        # The queue shows at most 25 rows, so once more than 25 wait, sending one lets the next one in and the
+        # button count stays the same. Check the thing that matters: this customer's message no longer waits.
+        assert page.locator("details summary", has_text=name).count() == 0, "item still waiting after sending"
+        assert page.locator("button[value=approve]").count() <= before, "sending added a waiting item"
 
     def signature():
         page.goto(f"{BASE}/ro/{context['ro']}")
