@@ -131,7 +131,7 @@ def reopen_line(request: Request, ro_id: int, li_id: int, db: Session = Depends(
 async def upload(request: Request, ro_id: int, db: Session = Depends(get_db),
                  files: list[UploadFile | str] = File(...), line_item_id: str = Form(""),
                  inspection_area: str = Form(""), visibility: str = Form("internal"),
-                 estimate_job: str = Form(""), caption: str = Form("")):
+                 estimate_job: str = Form(""), caption: str = Form(""), stage: str = Form("")):
     user = _staff(request, db)
     if user is None:
         return RedirectResponse("/login", status_code=302)
@@ -174,13 +174,14 @@ async def upload(request: Request, ro_id: int, db: Session = Depends(get_db),
         db.expire(row, ["data"])
         del data
     caption = " ".join((caption or "").split())
-    if rows and caption:
+    stage = stage if stage in ("before", "after") else ""  # before-and-after photos for the repair report
+    if rows and (caption or stage):
         from app import customer_links
         from app.customer_links import CAPTION_MAX
         try:
             notes = customer_links.settings(db, ro_id)["photo_notes"]
             for r in rows:
-                notes[str(r.id)] = {"caption": caption[:CAPTION_MAX], "area": area or ""}
+                notes[str(r.id)] = {"caption": caption[:CAPTION_MAX], "area": area or "", "stage": stage}
             if customer_links.table_ready(db):
                 customer_links.save(db, ro_id, user.username, photo_notes=notes)
                 db.commit()

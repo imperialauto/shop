@@ -77,6 +77,7 @@ app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.job_report", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -1045,8 +1046,11 @@ def public_bill_pdf(token: str, db: Session = Depends(get_db)):
     ro = _status_order(db, token)
     if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
         raise HTTPException(status_code=404, detail="Not found")
+    from app import job_report
     bill = customer_links.bill(ro)
-    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    shows = customer_links.settings(db, ro.id)["shows"]
+    report = job_report.for_pdf(db, ro) if shows.get("report") else None
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill, report=report)
     name = estimate_pdf.filename(ro)
     if bill["finished"]:
         name = name.replace("Estimate_", "Invoice_", 1)
