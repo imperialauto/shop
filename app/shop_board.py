@@ -30,7 +30,7 @@ from app.appointments import PHOENIX
 from app.imperial_task_model import BOARD_CATEGORY, ImperialTask, ImperialTaskAudit
 from app.dispatch_model import DispatchItem, DispatchOutbound
 from app.models import Communication, Customer, JobDeposit, LineItem, PartsOrder, Payment, RepairOrder, User, Vehicle
-from app.ro_status_policy import CLOSED_STATUSES, is_open
+from app.ro_status_policy import CLOSED_STATUSES, LINES_LOCKED_STATUSES, is_open
 
 log = logging.getLogger(__name__)
 GOAL_KEY = "daily_sales_goal"
@@ -386,13 +386,7 @@ def set_clock(db: Session, user: User, ro_id: int, on: bool, now: datetime | Non
         if entry["on"] is None:
             entry["on"] = now
     else:
-        for who, entry in clock["by"].items():
-            if entry["on"] is None or (only_mine and who != me):
-                continue
-            for day, seconds in _split_by_day(entry["on"], now).items():
-                clock["days"][day] = clock["days"].get(day, 0) + seconds
-            entry["spent"] = _entry_seconds(entry, now)
-            entry["on"] = None
+        _stop_entries(clock, now, me if only_mine else None)
     keep_after = (now - timedelta(days=CLOCK_KEEP_DAYS)).replace(tzinfo=None)
     kept = {o.id for o in db.query(RepairOrder.id).filter(
         (RepairOrder.status != "delivered") | (RepairOrder.updated_at >= keep_after))}
@@ -403,6 +397,48 @@ def set_clock(db: Session, user: User, ro_id: int, on: bool, now: datetime | Non
         db.commit()
         business_settings.clear_cache()
     return True
+
+
+def _stop_entries(clock: dict, now: datetime, only: str | None = None) -> bool:
+    """Stops the running clocks on one job (only one worker's when `only` is given), adding the time
+    worked to each worker and each Phoenix day. Returns whether any clock was running."""
+    stopped = False
+    for who, entry in clock["by"].items():
+        if entry["on"] is None or (only is not None and who != only):
+            continue
+        for day, seconds in _split_by_day(entry["on"], now).items():
+            clock["days"][day] = clock["days"].get(day, 0) + seconds
+        entry["spent"] = _entry_seconds(entry, now)
+        entry["on"] = None
+        stopped = True
+    return stopped
+
+
+def stop_job_clock(db: Session, ro_id: int, actor: str, now: datetime | None = None) -> bool:
+    """A job that is finished or closed stops every work clock still running on it, so the time worked
+    ends when the job did instead of running on. Returns whether one was running. Caller commits."""
+    now = (now or now_local()).astimezone(timezone.utc)
+    clocks = job_clocks(db, _locked_clock_text(db))
+    clock = clocks.get(ro_id)
+    if clock is None or not _stop_entries(clock, now):
+        return False
+    value = json.dumps({str(k): _clock_json(v) for k, v in sorted(clocks.items())})
+    business_settings.save(db, CLOCK_KEY, value, (actor or "system")[:64])
+    business_settings.clear_cache()
+    return True
+
+
+def stop_clock_when_finished(db: Session, order, actor: str) -> bool:
+    """Called wherever a job moves to Complete, Picked up or Closed: stops its running work clocks. In its own
+    savepoint, so a clock that can't be saved never blocks the status change. Caller commits."""
+    if getattr(order, "status", None) not in LINES_LOCKED_STATUSES:
+        return False
+    try:
+        with db.begin_nested():
+            return stop_job_clock(db, order.id, actor)
+    except SQLAlchemyError as exc:
+        print(f"job_clock_stop_failed job={order.id} {type(exc).__name__}")
+        return False
 
 
 def _start_work(db: Session, order, actor: str) -> bool:

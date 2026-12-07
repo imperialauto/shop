@@ -285,6 +285,7 @@
   {% if qp.get('line_error') == 'amount' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the quantity has to be more than 0, and only a misc line can have a negative price. For money off, pick Discount and type the amount off.</p>
   {% elif qp.get('line_error') == 'discount_too_big' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: the discounts would be more than the job's charges.</p>
   {% elif qp.get('line_error') == 'description' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: give the line a description.</p>
+  {% elif qp.get('line_error') == 'closed' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: this job is finished or closed, so its estimate lines can't change. If work was missed, move the job back to In progress first.</p>
   {% elif qp.get('line_error') == 'invoiced' %}<p class="text-sm text-amber-300 mb-2" role="alert">Nothing was added: this job's invoice was already sent, signed or paid. Void it and create a new one to add charges.</p>
   {% elif qp.get('line_added') == 'invoice' %}<p class="text-sm text-green-400 mb-2" role="status">Line added, and the draft invoice total was updated to match.</p>{% endif %}
   {% if qp.get('pic') == 'none' %}<p class="text-sm text-amber-300 mb-2" role="status">Saved the part link, but no picture could be read from that page. Paste a picture link instead (right-click or long-press the part's photo, then copy the image address).</p>
@@ -324,15 +325,15 @@
           {% else %}<span class="text-stone-500 text-xs">{{ 'Not approved' if li.approval == 'declined' else 'Waiting on approval' }}</span>{% endif %}
         </td>
         <td>
-          {% if user.role in ("owner", "admin", "office") and li.item_type != 'discount' and not li.completed_at and ro.status not in ('delivered', 'cancelled') and not ro.invoices|selectattr('status', 'ne', 'void')|list %}
+          {% if user.role in ("owner", "admin", "office") and li.item_type != 'discount' and not li.completed_at and ro.status not in ('complete', 'delivered', 'cancelled') and not ro.invoices|selectattr('status', 'ne', 'void')|list %}
           <a href="/ro/{{ ro.id }}/edit-line-item/{{ li.id }}" class="btn-secondary text-xs" style="display:inline-flex;align-items:center;min-height:44px" aria-label="Edit {{ li.description }}">Edit</a>
           {% endif %}
-          {% if user.role in ("owner", "admin", "office") and li.approval is none and not ro.invoices and not li.completed_at %}
+          {% if user.role in ("owner", "admin", "office") and li.approval is none and not ro.invoices and not li.completed_at and ro.status not in ('complete', 'delivered', 'cancelled') %}
           <form method="post" action="/ro/{{ ro.id }}/delete-line-item/{{ li.id }}" class="inline">
             <button type="submit" class="text-red-500 hover:text-red-400 text-xs" onclick="return confirm('Delete this line item?')">×</button>
           </form>
           {% endif %}
-          {% if user.role == "owner" and li.approval is not none and not li.completed_at and not (li.approval == 'approved' and ro.invoices|selectattr('status', 'ne', 'void')|list) %}
+          {% if user.role == "owner" and li.approval is not none and not li.completed_at and ro.status not in ('complete', 'delivered', 'cancelled') and not (li.approval == 'approved' and ro.invoices|selectattr('status', 'ne', 'void')|list) %}
           <form method="post" action="/ro/{{ ro.id }}/remove-line/{{ li.id }}" class="inline">
             <input type="hidden" name="confirm" value="remove">
             <button type="submit" class="text-red-500 hover:text-red-400 text-xs" style="min-height:44px;min-width:44px" aria-label="Remove {{ li.description }}" onclick="return confirm('Remove this line? It was already sent to the customer. Nothing is texted to them.')">×</button>
@@ -490,6 +491,9 @@
   {% endif %}
 
   <!-- Add Line Item -->
+  {% if ro.status in ('complete', 'delivered', 'cancelled') %}
+  <p class="text-sm text-stone-400 mt-4">This job is finished or closed, so lines can't be added or changed. If work was missed, move it back to In progress first.</p>
+  {% else %}
   <form method="post" action="/ro/{{ ro.id }}/add-line-item" class="mt-4 grid grid-cols-5 gap-2 items-end">
     <div class="col-span-2">
       <label class="form-label">Description</label>
@@ -544,6 +548,7 @@
     </div>
   </form>
   {% include "repair_orders/_canned.html" %}
+  {% endif %}
 </div>
 
 {% include "repair_orders/_job_media_card.html" %}
