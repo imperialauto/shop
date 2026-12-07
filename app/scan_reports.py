@@ -640,14 +640,18 @@ def from_scan_tool(address: str | None) -> bool:
 _MODULES = [
     (("dme", "dde", "engine", "motor electronic", "ecm", "pcm", "powertrain"), "Engine"),
     (("transmission", "gearbox", "egs", "tcm", "shift"), "Transmission"),
-    (("abs", "dsc", "brake", "stability", "esp", "dynamic stability"), "Brakes and stability control"),
+    (("transfer case", "transfer box", "vtg", "lmv", "differential", "awd", "4wd", "all wheel", "all-wheel"), "Drivetrain"),
+    (("abs", "dsc", "brake", "stability", "esp", "dynamic stability", "icm", "chassis"), "Brakes and stability control"),
     (("steering", "eps"), "Power steering"),
     (("airbag", "srs", "acsm", "restraint", "crash safety"), "Airbags"),
     (("climate", "heating", "air condition", "ihka", "hvac", "a/c"), "A/C and heat"),
     (("instrument", "kombi", "cluster"), "Dash gauges"),
-    (("radio", "head unit", "headunit", "audio", "infotainment", "nbt", "cic", "multimedia", "navigation"), "Radio and screen"),
-    (("park", "pdc", "camera", "kafas", "trsvc", "driver assist", "lane", "radar", "acc ", "cruise"), "Driver assist and parking"),
-    (("light", "frm", "headlamp", "headlight"), "Lights"),
+    (("radio", "head unit", "headunit", "audio", "infotainment", "nbt", "cic", "multimedia", "navigation",
+      "amp", "amplifier", "information electronics"), "Radio and screen"),
+    (("park", "pdc", "camera", "kafas", "trsvc", "driver assist", "lane", "radar", "acc", "cruise",
+      "distance regulation"), "Driver assist and parking"),
+    (("frm", "footwell"), "Lights and doors"),
+    (("light", "headlamp", "headlight"), "Lights"),
     (("tire", "tyre", "rdc", "tpms"), "Tire pressure"),
     (("seat",), "Seats"),
     (("door",), "Doors"),
@@ -659,27 +663,39 @@ _MODULES = [
     (("body", "fem", "bdc", "central", "jbe", "bcm", "comfort"), "Body electrics"),
 ]
 _PHRASES = [
+    (r"\bopen circuit\s*/\s*short circuit to (battery|b\+|plus|positive)(?!\w)", "open wire or wire shorted to power"),
+    (r"\bshort circuit to ground\s*/\s*open circuit\b", "wire shorted to ground or open wire"),
     (r"\bshort circuit to ground\b", "wire shorted to ground"),
-    (r"\bshort circuit to (battery|b\+|plus|positive)\b", "wire shorted to power"),
+    (r"\bshort circuit to (battery|b\+|plus|positive)(?!\w)", "wire shorted to power"),
     (r"\bshort circuit\b", "short in the wiring"),
     (r"\bopen circuit\b|\bline break\b|\bopen load\b", "open wire or loose connection"),
-    (r"\bsignal implausible\b|\bimplausible signal\b|\bimplausible\b", "reading doesn't make sense"),
+    (r"\bsignal implausible\b|\bimplausible signal\b", "reading doesn't make sense"),
+    (r"\bimplausible\s+([a-z]+)", lambda m: "invalid " + m.group(1).lower()),
+    (r"\bimplausible\b", "reading doesn't make sense"),
+    (r"\bover-?\s*/\s*under-?voltage\b", "voltage too high or too low"),
     (r"\b(supply )?voltage too low\b|\bundervoltage\b|\blow voltage\b", "voltage too low"),
     (r"\b(supply )?voltage too high\b|\bovervoltage\b", "voltage too high"),
     (r"\bno communication\b|\blost communication\b|\bcommunication fault\b|\bno message\b", "lost contact"),
     (r"\bwindscreen\b", "windshield"),
     (r"\bmalfunction\b", "problem"),
-    (r"\bsensor\b", "sensor"),
 ]
+# Words a translation can leave Title Case in the middle of a sentence.
+_SMALL_WORDS = re.compile(r"(?<=\S )(Or|And|To|In|At|Of|Due|For|With|By|On)(?= )")
 _STATE_WORDS = {"permanent": "Happening now", "active/static": "Happening now", "active": "Happening now",
                 "current": "Happening now", "present": "Happening now", "confirmed": "Happening now",
                 "static": "Happening now", "permanent/active": "Happening now", "active/current": "Happening now"}
 
 
+def _has(key: str, low: str) -> bool:
+    # A short key (abs, cas, vtg) must be a whole word, so "case" isn't CAS; a longer one may start a word (light, lights).
+    tail = r"(?![a-z0-9])" if len(key) <= 4 else ""
+    return re.search(r"(?<![a-z0-9])" + re.escape(key) + tail, low) is not None
+
+
 def plain_module(system: str) -> str:
-    low = f" {(system or '').casefold()} "
+    low = (system or "").casefold()
     for keys, word in _MODULES:
-        if any(k in low for k in keys):
+        if any(_has(k, low) for k in keys):
             return word
     text = (system or "").strip()
     m = re.search(r"\(([^)]{3,60})\)", text)
@@ -688,8 +704,12 @@ def plain_module(system: str) -> str:
 
 def plain_text(text: str) -> str:
     out = " ".join((text or "").split())
+    changed = False
     for pat, word in _PHRASES:
-        out = re.sub(pat, word, out, flags=re.I)
+        out, n = re.subn(pat, word, out, flags=re.I)
+        changed = changed or n > 0
+    if changed:
+        out = _SMALL_WORDS.sub(lambda m: m.group(1).lower(), out)
     out = out.strip(" .:-")
     return (out[:1].upper() + out[1:]) if out else "Code stored"
 
@@ -716,9 +736,16 @@ def compare(pre: ScanReport | None, post: ScanReport | None) -> dict:
 
 
 def customer_rows(scan: ScanReport) -> list[dict]:
-    return [{"code": c.get("code", ""), "module": plain_module(c.get("system", "")),
-             "text": plain_text(c.get("text", "")), "state": plain_state(c.get("state", "")), "key": _norm(c.get("code", ""))}
-            for c in scan.code_list()]
+    rows, seen = [], set()
+    for c in scan.code_list():
+        row = {"code": c.get("code", ""), "module": plain_module(c.get("system", "")),
+               "text": plain_text(c.get("text", "")), "state": plain_state(c.get("state", "")), "key": _norm(c.get("code", ""))}
+        same = (row["key"], " ".join(str(c.get("system", "")).split()).casefold(), row["text"])  # LAUNCH can list one code twice for one module
+        if same in seen:
+            continue
+        seen.add(same)
+        rows.append(row)
+    return rows
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -1260,7 +1287,8 @@ def customer_view(db: Session, ro) -> dict | None:
             "pre_rows": customer_rows(p["pre"]) if p["pre"] else [],
             "post_rows": customer_rows(p["post"]) if p["post"] else [],
             "pre_ok": len(p["pre"].ok_list()) if p["pre"] else 0,
-            "post_ok": len(p["post"].ok_list()) if p["post"] else 0}
+            "post_ok": len(p["post"].ok_list()) if p["post"] else 0,
+            "work_done": (ro.status or "") in ("complete", "delivered")}
 
 
 def needing_job(db: Session) -> list[ScanReport]:
