@@ -545,10 +545,12 @@ def flows(page, device):
         row = page.locator("details[data-queue-item]", has=page.locator("summary", has_text=name)).first
         item_id = row.get_attribute("data-queue-item")
         row.locator("summary").first.click()
-        page.locator("details[open] textarea[name=reply_text]").first.fill("Edited test reply")
+        # Type and send inside this customer's own row. A safety text opens by itself, so the first open
+        # row on the page can be someone else's (this test used to send Sample Contact 3's reply on phone).
+        row.locator("textarea[name=reply_text]").first.fill("Edited test reply")
         # Let the send finish before leaving the page (the form posts in place, so wait on its reply).
         with page.expect_response(lambda r: f"/dispatch/{item_id}/decide" in r.url and r.request.method == "POST") as sent_reply:
-            page.locator("details[open] button[value=approve]").first.click()
+            row.locator("button[value=approve]").first.click()
         assert sent_reply.value.status < 400, f"send refused: {sent_reply.value.status}"
         page.wait_for_load_state("networkidle")
         page.goto(BASE + ("/dashboard?view=urgent" if device == "phone" else "/dashboard/inbox"))
