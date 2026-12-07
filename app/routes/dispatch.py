@@ -1964,7 +1964,9 @@ def sheet_context(db: Session, item_id: int, user) -> dict | None:
         db.rollback()
         context = {"conversation": [], "job": None}
     job = context.get("job")
-    name = row["customer_name"] or item.customer_phone or "Customer"
+    digits = re.sub(r"\D", "", item.customer_phone or "")[-10:]
+    phone = f"({digits[:3]}) {digits[3:6]}-{digits[6:]}" if len(digits) == 10 else (item.customer_phone or "")
+    name = row["customer_name"] or phone or "Customer"
     words = [w for w in re.split(r"\s+", name) if w and w[0].isalpha()]
     initials = "".join(w[0] for w in words[:2]).upper() or "#"
     conversation = [dict(m, when=_phoenix_time(m.get("at"))) for m in context.get("conversation", [])[-SHEET_CONVERSATION:]]

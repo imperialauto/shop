@@ -82,6 +82,7 @@ def seed() -> bool:
             seed_mobile()
             seed_customer_link()
             seed_job_media()
+            seed_reply_sheet()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
@@ -108,6 +109,7 @@ def seed() -> bool:
     seed_mobile()
     seed_customer_link()
     seed_job_media()
+    seed_reply_sheet()
     return True
 
 
@@ -382,5 +384,55 @@ def seed_job_media() -> int:
                 job_notes={"Front air struts": "Both front air struts leak, so the truck sits low overnight.\n"
                                                "This swaps them for regular shocks and springs (made-up note).",
                            "Front wheel bearings": "Both front bearings hum at highway speed (made-up note)."})
+        db.commit()
+    return 1
+
+
+REPLY_SHEET_CONCERN = "Made-up preview job for the text alert reply sheet."
+
+
+def seed_reply_sheet() -> int:
+    """Preview only: two made-up texts waiting on the shop (one from a customer with a job, one from a new
+    number), so a text alert's reply sheet can be opened and tried. Replies only reach the send queue,
+    which no test copy sends from; the numbers are 555 numbers."""
+    from datetime import timezone
+    from app.dispatch_model import DispatchItem
+    from app.models import Communication, JobDeposit
+    if not preview_mode():
+        return 0
+    with SessionLocal() as db:
+        if db.query(RepairOrder).filter(RepairOrder.concern == REPLY_SHEET_CONCERN).first() is not None:
+            return 0
+        now = datetime.now(timezone.utc)
+        customer = Customer(first_name="Pat", last_name="Sample", phone="+16025550188", email="pat@example.com")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2016, make="BMW", model="X3", vin="TESTVIN0000000088",
+                          mileage=82815)
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="in_progress",
+                            concern=REPLY_SHEET_CONCERN, mileage_in=82815, public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        db.add_all([
+            LineItem(repair_order_id=order.id, description="Water pump, labor", item_type="labor", quantity=2,
+                     unit_price=150, approval="approved"),
+            LineItem(repair_order_id=order.id, description="Thermostat, labor", item_type="labor", quantity=1,
+                     unit_price=50, approval="declined"),
+            JobDeposit(repair_order_id=order.id, amount=100, method="cash"),
+            Communication(customer_id=customer.id, direction="outbound", channel="sms",
+                          body="Made-up preview: your pump came in, we start on it today. - Jae",
+                          created_at=(now - timedelta(hours=3)).replace(tzinfo=None)),
+            Communication(customer_id=customer.id, direction="inbound", channel="sms",
+                          body="Made-up preview: ok thanks", created_at=(now - timedelta(hours=2, minutes=50)).replace(tzinfo=None)),
+        ])
+        db.add(DispatchItem(quo_conversation_id="PREVIEW-CN-1", customer_phone="+16025550188", customer_id=customer.id,
+                            vehicle_id=vehicle.id, vehicle_text="2016 BMW X3", status="needs_owner",
+                            summary="Made-up preview: is my X3 ready today? I can grab it after 5.",
+                            last_message_id="PREVIEW-MSG-1", approval_reasons='["customer_reply"]'))
+        db.add(DispatchItem(quo_conversation_id="PREVIEW-CN-2", customer_phone="+16025550199",
+                            status="needs_owner", summary="Made-up preview: hi do you guys do brakes on a 2015 Camry?",
+                            last_message_id="PREVIEW-MSG-2", approval_reasons='["customer_reply"]'))
         db.commit()
     return 1
