@@ -1887,3 +1887,127 @@ def fresh_draft(item_id: int, request: Request, db: Session = Depends(get_db)):
     db.rollback()
     return {"text": data["reply_draft"], "source": data["reply_source"], "needsInfo": data["needs_info"],
             "messageId": item.last_message_id}
+
+
+# ── Reply sheet: one customer's text, opened straight from a phone alert ──────────────────
+# /dashboard/inbox?reply=<id> draws it over the Needs-you list. It is the same item, draft,
+# quick replies and Send as the row on Home, plus the job's money and parts, so nothing here
+# is a second copy that can go stale. Send goes through decide() like every other reply.
+
+SHEET_CONVERSATION = 4
+
+
+def _phoenix_time(value) -> str:
+    when = reply_context.shop_time(value) if isinstance(value, str) else value
+    if when is None:
+        return ""
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    local = when.astimezone(PHOENIX)
+    today = datetime.now(PHOENIX).date()
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    if local.date() == today:
+        return clock
+    if local.date() == today - timedelta(days=1):
+        return f"Yesterday {clock}"
+    return f"{local.strftime('%b')} {local.day}, {clock}"
+
+
+def _person(db: Session, user_id) -> str:
+    from app.models import User
+    from app.owner_questions import first_name
+    user = db.get(User, user_id) if user_id else None
+    return first_name(user) if user is not None else ""
+
+
+def _job_money(job: dict | None) -> dict | None:
+    """Total, paid and left for the sheet's job card, from the same facts the draft writer reads."""
+    if not job:
+        return None
+    invoice = job.get("invoice")
+    if invoice:
+        total, paid, left = invoice["total"], invoice["paid"], invoice["balance"]
+    elif job.get("total") is not None:
+        total, paid = round(job["total"], 2), round(job.get("deposits_paid") or 0, 2)
+        left = round(max(total - paid, 0.0), 2)
+    else:
+        return None
+    return {"total": total, "paid": paid, "left": left, "invoiced": bool(invoice)}
+
+
+def _job_line(job: dict) -> str:
+    """One plain line under the money: what's waiting, the parts, the promise."""
+    bits = []
+    pending = (job.get("approvals") or {}).get("pending", 0)
+    if pending:
+        bits.append(f"{pending} line{'s' if pending != 1 else ''} waiting on approval")
+    parts = job.get("parts") or []
+    if parts:
+        received = sum(1 for p in parts if p.get("received_at") or p.get("status") == "received")
+        bits.append("parts received" if received == len(parts) else f"parts: {received} of {len(parts)} in")
+    if job.get("appointment"):
+        bits.append(f"booked {_phoenix_time(job['appointment']['starts_at'])}")
+    elif job.get("promised_at"):
+        bits.append(f"promised {_phoenix_time(job['promised_at'])}")
+    line = " · ".join(bits)
+    return line[:1].upper() + line[1:] if line else ""
+
+
+def sheet_context(db: Session, item_id: int, user) -> dict | None:
+    """Everything the reply sheet shows for one item, or None if there's no such item."""
+    item = db.get(DispatchItem, item_id) if item_id else None
+    if item is None:
+        return None
+    scheduled, scheduled_jobs = _scheduled_appointments(db)
+    row = _card(db, item, scheduled, scheduled_jobs)
+    try:
+        context = reply_context.build(db, item.customer_id, item)
+    except Exception:  # noqa: BLE001 - the sheet still opens with the text and the reply box
+        db.rollback()
+        context = {"conversation": [], "job": None}
+    job = context.get("job")
+    digits = re.sub(r"\D", "", item.customer_phone or "")[-10:]
+    phone = f"({digits[:3]}) {digits[3:6]}-{digits[6:]}" if len(digits) == 10 else (item.customer_phone or "")
+    name = row["customer_name"] or phone or "Customer"
+    words = [w for w in re.split(r"\s+", name) if w and w[0].isalpha()]
+    initials = "".join(w[0] for w in words[:2]).upper() or "#"
+    conversation = [dict(m, when=_phoenix_time(m.get("at"))) for m in context.get("conversation", [])[-SHEET_CONVERSATION:]]
+    newer = None
+    if item.status not in OPEN_STATUSES and item.quo_conversation_id:
+        newer = (db.query(DispatchItem)
+                 .filter(DispatchItem.quo_conversation_id == item.quo_conversation_id, DispatchItem.id != item.id,
+                         DispatchItem.status.in_(OPEN_STATUSES))
+                 .order_by(DispatchItem.id.desc()).first())
+    first = (reply_context.first_name(db.get(Customer, item.customer_id) if item.customer_id else None,
+                                      item.contact_name) or "").strip()
+    return {
+        "row": row,
+        "item": item,
+        "name": name,
+        "first": first or "them",
+        "initials": initials,
+        "vehicle": (context.get("vehicle") or {}).get("label") or item.vehicle_text or "",
+        "job": job,
+        "money": _job_money(job),
+        "job_line": _job_line(job) if job else "",
+        "conversation": conversation,
+        "open": item.status in OPEN_STATUSES,
+        "website": website_alerts.is_website(item),
+        "may_send": getattr(user, "role", "") in COMPOSE_ROLES,
+        "paused": is_paused(db),
+        "answered_by": _person(db, item.decided_by),
+        "answered_at": _phoenix_time(item.decided_at),
+        "newer": newer,
+        "book_url": f"/appointments/calendar?ro={row['open_ro'].id}#picker" if row.get("open_ro") else None,
+    }
+
+
+@router.get("/{item_id}/state")
+def item_state(item_id: int, request: Request, db: Session = Depends(get_db)):
+    """What the open reply sheet checks: is it still open, and is the customer's newest text still the one on screen?"""
+    get_current_user(request, db)
+    item = db.get(DispatchItem, item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found.")
+    return {"status": item.status, "open": item.status in OPEN_STATUSES, "messageId": item.last_message_id,
+            "answeredBy": _person(db, item.decided_by)}

@@ -67,7 +67,7 @@ def seed() -> bool:
         password = ""  # an open test copy signs in with one tap; the owner gets a random password nobody sees
     elif not preview_mode() or len(password) < 12:
         return False
-    from app import business_settings, cost_model, lead_model, port_times, push_model, customer_links  # noqa: F401  register every table for the preview
+    from app import business_settings, cost_model, lead_model, port_times, push_model, customer_links, scan_reports  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
     add_missing_columns()
     seed_costs()
@@ -82,6 +82,8 @@ def seed() -> bool:
             seed_mobile()
             seed_customer_link()
             seed_job_media()
+            seed_reply_sheet()
+            seed_scans()
             return False
         db.add(User(username="preview-owner", full_name="Preview Owner", role="owner",
                     password_hash=hash_password(password or secrets.token_urlsafe(32))))
@@ -109,6 +111,8 @@ def seed() -> bool:
     seed_mobile()
     seed_customer_link()
     seed_job_media()
+    seed_reply_sheet()
+    seed_scans()
     return True
 
 
@@ -414,3 +418,154 @@ def seed_job_media() -> int:
                            "Front wheel bearings": "Both front bearings hum at highway speed (made-up note)."})
         db.commit()
     return 1
+
+
+REPLY_SHEET_CONCERN = "Made-up preview job for the text alert reply sheet."
+
+
+def seed_reply_sheet() -> int:
+    """Preview only: two made-up texts waiting on the shop (one from a customer with a job, one from a new
+    number), so a text alert's reply sheet can be opened and tried. Replies only reach the send queue,
+    which no test copy sends from; the numbers are 555 numbers."""
+    from datetime import timezone
+    from app.dispatch_model import DispatchItem
+    from app.models import Communication, JobDeposit
+    if not preview_mode():
+        return 0
+    with SessionLocal() as db:
+        if db.query(RepairOrder).filter(RepairOrder.concern == REPLY_SHEET_CONCERN).first() is not None:
+            return 0
+        now = datetime.now(timezone.utc)
+        customer = Customer(first_name="Pat", last_name="Sample", phone="+16025550188", email="pat@example.com")
+        db.add(customer)
+        db.flush()
+        vehicle = Vehicle(customer_id=customer.id, year=2016, make="BMW", model="X3", vin="TESTVIN0000000088",
+                          mileage=82815)
+        db.add(vehicle)
+        db.flush()
+        order = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status="in_progress",
+                            concern=REPLY_SHEET_CONCERN, mileage_in=82815, public_token=secrets.token_urlsafe(32))
+        db.add(order)
+        db.flush()
+        db.add_all([
+            LineItem(repair_order_id=order.id, description="Water pump, labor", item_type="labor", quantity=2,
+                     unit_price=150, approval="approved"),
+            LineItem(repair_order_id=order.id, description="Thermostat, labor", item_type="labor", quantity=1,
+                     unit_price=50, approval="declined"),
+            JobDeposit(repair_order_id=order.id, amount=100, method="cash"),
+            Communication(customer_id=customer.id, direction="outbound", channel="sms",
+                          body="Made-up preview: your pump came in, we start on it today. - Jae",
+                          created_at=(now - timedelta(hours=3)).replace(tzinfo=None)),
+            Communication(customer_id=customer.id, direction="inbound", channel="sms",
+                          body="Made-up preview: ok thanks", created_at=(now - timedelta(hours=2, minutes=50)).replace(tzinfo=None)),
+        ])
+        db.add(DispatchItem(quo_conversation_id="PREVIEW-CN-1", customer_phone="+16025550188", customer_id=customer.id,
+                            vehicle_id=vehicle.id, vehicle_text="2016 BMW X3", status="needs_owner",
+                            summary="Made-up preview: is my X3 ready today? I can grab it after 5.",
+                            last_message_id="PREVIEW-MSG-1", approval_reasons='["customer_reply"]'))
+        db.add(DispatchItem(quo_conversation_id="PREVIEW-CN-2", customer_phone="+16025550199",
+                            status="needs_owner", summary="Made-up preview: hi do you guys do brakes on a 2015 Camry?",
+                            last_message_id="PREVIEW-MSG-2", approval_reasons='["customer_reply"]'))
+        db.commit()
+    return 1
+
+
+SCAN_CONCERN = "Made-up preview job for scan reports."
+_SCAN_HOST = "https://preview.dbscar.com/made-up/"
+
+
+def _scan_pdf(kind: str, make: str, model: str, year: int, vin: str, miles: int, when: str, modules: list) -> bytes:
+    """A made-up all-system scan report laid out like the scan tool's (Pre-Repair or Post-Repair)."""
+    import io
+    from reportlab.pdfgen import canvas
+    lines = ["Vehicle Diagnostic Report", kind, f"Year:{year}", f"Make:{make}", f"Model:{model}", f"VIN:{vin}",
+             f"Odometer:{miles} miles", "Shop Name:Made-up preview", f"Test Time:{when}"]
+    bad = [m for m in modules if m[1]]
+    if bad:
+        lines.append("The following systems is abnormal:")
+        for system, codes in bad:
+            lines += [system, f"DTC ({len(codes)})"]
+            for n, (code, text, state) in enumerate(codes, 1):
+                lines += [f"{n}.{code} {text}", state]
+    ok = [m[0] for m in modules if not m[1]]
+    if ok:
+        lines.append("The following systems are OK:")
+        lines += [f"{n}.{name}" for n, name in enumerate(ok, 1)]
+    lines += ["Disclaimer", "Made-up preview report, not a real car."]
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    y = 800
+    for line in lines:
+        c.drawString(40, y, line)
+        y -= 14
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def seed_scans() -> int:
+    """Preview only, once the scan_reports table exists and holds no scans: made-up jobs and made-up scan tool
+    emails run through the normal intake, so each case can be tried: a pre and post scan that file themselves,
+    a VIN on two open jobs, a VIN only on a closed job and a VIN on no vehicle (each asks in Questions for you).
+    The made-up report files are handed to the intake here; nothing is fetched from the internet or sent."""
+    from app import mail_sync, scan_reports
+    from app.mail_model import MailAccount
+    if not preview_mode():
+        return 0
+    engine_mods = [("DME (Digital Motor Electronics)", [("130308", "Oxygen sensor before catalytic converter, signal implausible", "Active/Static"),
+                                                        ("2A2D00", "Intake camshaft position sensor, short circuit to ground", "Passive/Sporadic")]),
+                   ("ACSM (Crash Safety Module)", [("930B0A", "Seat occupancy detection, open circuit", "Permanent")]),
+                   ("EGS (Transmission)", []), ("DSC (Dynamic Stability Control)", [])]
+    after_mods = [("DME (Digital Motor Electronics)", [("130308", "Oxygen sensor before catalytic converter, signal implausible", "Passive/Sporadic")]),
+                  ("ACSM (Crash Safety Module)", []), ("EGS (Transmission)", []), ("DSC (Dynamic Stability Control)", [])]
+    cars = [  # (first name, make, model, year, VIN, job statuses)
+        ("Avery", "BMW", "X3 xDrive28i", 2016, "5UXTEST0000000001", ["in_progress"]),
+        ("Jordan", "Volkswagen", "Tiguan SE", 2020, "3VVTEST0000000002", ["intake", "intake"]),
+        ("Morgan", "Audi", "Q5", 2012, "WA1TEST0000000004", ["delivered"]),
+        ("Riley", "Kia", "Sportage", 2014, None, ["intake"]),
+    ]
+    files: dict[str, bytes] = {}
+    mails = []
+    now = datetime.now(PHOENIX)
+    with SessionLocal() as db:
+        if not scan_reports.ready(db) or db.query(scan_reports.ScanReport).count():
+            return 0
+        for first, make, model, year, vin, statuses in cars:
+            customer = Customer(first_name=first, last_name="Sample", phone="(602) 555-0188", email=f"{first.lower()}@example.com")
+            db.add(customer)
+            db.flush()
+            vehicle = Vehicle(customer_id=customer.id, year=year, make=make, model=model, vin=vin, mileage=80000)
+            db.add(vehicle)
+            db.flush()
+            for status in statuses:
+                db.add(RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, status=status, concern=SCAN_CONCERN,
+                                   public_token=secrets.token_urlsafe(32)))
+        db.flush()
+        reports = [
+            ("pv-scan-1", "BMW", "X3 xDrive28i", 2016, "5UXTEST0000000001", "Pre-Repair", engine_mods, 82815, 240),
+            ("pv-scan-2", "BMW", "X3 xDrive28i", 2016, "5UXTEST0000000001", "Post-Repair", after_mods, 82821, 30),
+            ("pv-scan-3", "VOLKSWAGEN", "Tiguan SE", 2020, "3VVTEST0000000002", "Pre-Repair",
+             [("Battery Energy Management", [("B1802F1", "NV-Energy Management - Alarm Triggered", "Passive/Sporadic")])], 102227, 90),
+            ("pv-scan-4", "AUDI", "Q5", 2012, "WA1TEST0000000004", "Pre-Repair",
+             [("Engine Electronics", [("P0299", "Turbocharger underboost", "Active")])], 141000, 60),
+            ("pv-scan-5", "KIA", "Sportage", 2014, "KNDTEST0000000003", "Pre-Repair",
+             [("Engine", [("P0420", "Catalyst system efficiency below threshold", "Active")])], 120500, 20),
+        ]
+        acct = db.query(MailAccount).first()
+        if acct is None:
+            acct = MailAccount(address=PREVIEW_MAILBOX, status="connected", history_id="preview")
+            db.add(acct)
+            db.flush()
+        for mid, make, model, year, vin, kind, mods, miles, ago in reports:
+            when = now - timedelta(minutes=ago)
+            url = f"{_SCAN_HOST}{mid}.pdf"
+            files[url] = _scan_pdf(kind, make, model, year, vin, miles, when.strftime("%Y-%m-%d %H:%M:%S"), mods)
+            subject = f"{make}_{vin}_AllSystem_{when.strftime('%Y%m%d%H%M%S')}.pdf"
+            mails.append(_raw_mail(mid, "LAUNCH <diagnostic_report@cnlaunch.com>", subject,
+                                   f"Your diagnostic report is ready. Made-up preview link: {url}", when))
+        for raw in mails:
+            mail_sync.store_message(db, acct, raw, alert=False)
+        db.flush()
+        scan_reports.process_waiting(db, fetch=lambda url: files[url], limit=20)
+        db.commit()
+    return len(mails)

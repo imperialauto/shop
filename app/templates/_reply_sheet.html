@@ -1,0 +1,187 @@
+{# Reply sheet: one customer's text, opened straight from a phone alert (/dashboard/inbox?reply=<id>).
+   Same item, draft, quick replies and Send as the Needs-you row. Send posts to /dispatch/<id>/decide,
+   which refuses it if someone already answered or the customer texted again. #}
+{% set row = sheet.row %}{% set item = sheet.item %}
+<div class="rs-scrim" data-sheet-close aria-hidden="true"></div>
+<section class="rs" role="dialog" aria-modal="true" aria-labelledby="rs-name" data-sheet
+         data-queue-item="{{ item.id }}" data-message-id="{{ item.last_message_id }}" data-state-url="/dispatch/{{ item.id }}/state"
+         data-open="{{ '1' if sheet.open else '0' }}">
+  <div class="rs-grab" aria-hidden="true"></div>
+  <header class="rs-head">
+    <div class="rs-avatar{% if not row.open_ro %} rs-avatar-new{% endif %}"><span>{{ sheet.initials }}</span></div>
+    <div class="rs-who">
+      <h2 id="rs-name">{{ sheet.name }}</h2>
+      <p>{% if sheet.vehicle %}{{ sheet.vehicle }}{% else %}No vehicle yet{% endif %}{% if item.customer_id %} · <a href="/customers/{{ item.customer_id }}#file">Customer file</a>{% endif %}</p>
+    </div>
+    {% if item.customer_phone %}<a class="rs-round" href="tel:{{ item.customer_phone }}" aria-label="Call {{ sheet.first }}">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.6a1 1 0 0 1-.25 1z" fill="currentColor"/></svg>
+    </a>{% endif %}
+    <a class="rs-round rs-x" href="/dashboard/inbox" hx-boost="false" data-sheet-close aria-label="Close">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </a>
+  </header>
+
+  <p class="rs-live" role="status" data-sheet-live hidden></p>
+
+  {% if not sheet.open %}
+  <div class="rs-done">
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 10.5l2.6 2.6L14 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <p>{% if item.status == 'approved' and item.draft_reply %}<strong>{{ sheet.answered_by or 'Someone' }} answered{% if sheet.answered_at %} at {{ sheet.answered_at }}{% endif %}.</strong> Nothing else needs to go out.
+       {% elif item.status == 'approved' %}<strong>{{ sheet.answered_by or 'Someone' }} handled this{% if sheet.answered_at %} at {{ sheet.answered_at }}{% endif %}.</strong>
+       {% else %}<strong>{{ sheet.answered_by or 'Someone' }} closed this with no reply{% if sheet.answered_at %} at {{ sheet.answered_at }}{% endif %}.</strong>{% endif %}</p>
+  </div>
+  {% if sheet.newer %}<a class="rs-btn rs-btn-gold" href="/dashboard/inbox?reply={{ sheet.newer.id }}">They texted again. Open the new text</a>{% endif %}
+  {% endif %}
+
+  {% if row.open_ro %}
+  <a class="rs-job" href="/ro/{{ row.open_ro.id }}">
+    <span class="rs-job-top"><strong>Job #{{ row.open_ro.id }}</strong>
+      <span class="rs-pill">{{ (row.open_ro.status or 'intake').replace('_', ' ')|capitalize }}</span>
+      <span class="rs-grow"></span><span class="rs-link">Open job ›</span></span>
+    {% if sheet.money %}
+    <span class="rs-money">
+      <span><small>Total</small><b>${{ '{:,.2f}'.format(sheet.money.total) }}</b></span>
+      <span><small>Paid</small><b>${{ '{:,.2f}'.format(sheet.money.paid) }}</b></span>
+      <span><small>Left to pay</small><b class="rs-gold">${{ '{:,.2f}'.format(sheet.money.left) }}</b></span>
+    </span>
+    {% else %}<span class="rs-job-line">Nothing priced yet</span>{% endif %}
+    {% if sheet.job_line %}<span class="rs-job-line">{{ sheet.job_line }}</span>{% endif %}
+  </a>
+  {% elif sheet.open and not sheet.website %}
+  <div class="rs-job rs-job-new">
+    <span class="rs-job-top"><strong>No job yet</strong><span class="rs-pill rs-pill-quiet">Lead</span></span>
+    <span class="rs-job-line">Start a job to price it. It keeps this text with the customer.</span>
+    <span class="rs-row"><a class="rs-btn rs-btn-line" href="{{ row.start_job }}">Start job</a></span>
+  </div>
+  {% endif %}
+
+  <div class="rs-section">
+    <div class="rs-label"><span>Conversation</span><span class="rs-grow"></span>{% if item.customer_id %}<a href="/customers/{{ item.customer_id }}#file">Full chat ›</a>{% endif %}</div>
+    <div class="rs-chat">
+      {% for m in sheet.conversation %}
+      {% set mine = m.direction == 'outbound' %}
+      {% set newest = loop.last and not mine and sheet.open %}
+      <p class="rs-bubble {{ 'rs-out' if mine else 'rs-in' }}{% if newest %} rs-new{% endif %}">{{ m.body }}</p>
+      <p class="rs-meta {{ 'rs-out' if mine else 'rs-in' }}{% if newest %} rs-gold{% endif %}">{% if newest %}New · {% elif mine %}Shop · {% endif %}{{ m.when }}</p>
+      {% else %}
+      <p class="rs-bubble rs-in rs-new">{{ item.summary or 'No message text.' }}</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if sheet.open and sheet.website %}
+  <p class="rs-note">This came from the website. {% if (item.quo_conversation_id or '').startswith('WEBMAIL') %}Reply from Email.{% else %}Call the customer.{% endif %} Nothing is sent from here.</p>
+  {% elif sheet.open and sheet.may_send %}
+  <form method="post" action="/dispatch/{{ item.id }}/decide" class="rs-form" data-sheet-form hx-boost="false">
+    <input type="hidden" name="expected_message_id" value="{{ item.last_message_id }}">
+    <input type="hidden" name="next" value="/dashboard/inbox?reply={{ item.id }}">
+    <div class="rs-label"><label for="sheet-reply-{{ item.id }}">Your reply</label><span class="rs-grow"></span>
+      {% if row.reply_draft %}<span class="rs-quiet">{{ 'AI draft' if row.reply_source == 'ai' else ('Drafted from Job #' ~ row.open_ro.id if row.open_ro else 'Drafted from the texts') }}</span>{% endif %}</div>
+    {% if row.needs_info %}<div class="rs-row">{% for need in row.needs_info %}<span class="pill pill-warn">Needs info: {{ need }}</span>{% endfor %}</div>{% endif %}
+    <textarea id="sheet-reply-{{ item.id }}" name="reply_text" rows="5" maxlength="1500" class="rs-box" placeholder="Tap a quick reply or type your own" data-reply-box>{{ row.reply_draft if row.reply_draft is not none else (item.draft_reply or '') }}</textarea>
+    <details class="rs-rewrite" data-rewrite>
+      <summary>Say it your way</summary>
+      <label class="sr-only" for="sheet-rough-{{ item.id }}">What you want to say, rough is fine</label>
+      <textarea id="sheet-rough-{{ item.id }}" rows="2" maxlength="1500" class="rs-box rs-box-small" placeholder="Type or dictate it rough, e.g. tell him it's ready after 3" data-rough-box></textarea>
+      <div class="rs-row">
+        <button type="button" class="rs-btn rs-btn-line rs-grow" data-mic hidden aria-pressed="false">Dictate</button>
+        <button type="button" class="rs-btn rs-btn-line rs-grow" data-clean-up="/dispatch/{{ item.id }}/clean-up">Clean up</button>
+      </div>
+      <span role="status" data-rewrite-status class="rs-quiet"></span>
+    </details>
+    <p class="rs-quiet rs-tight">Add to the reply</p>
+    <div class="rs-row rs-chips">
+      {% if sheet.job and sheet.job.status_link %}<button type="button" class="rs-chip" data-insert="{{ sheet.job.status_link }}">Job link</button>{% endif %}
+      <label class="rs-chip"><input type="checkbox" name="offer_snap" value="1"> Snap Finance</label>
+      {% for reply in row.quick_replies %}<button type="button" class="rs-chip" data-quick-reply="{{ reply.text }}">{{ reply.label }}</button>{% endfor %}
+    </div>
+    {% if sheet.paused %}<p class="rs-note">Texting is stopped on the dashboard. Resume it on Needs you before sending.</p>{% endif %}
+    <p class="rs-error" role="alert" data-sheet-error hidden></p>
+    <button class="rs-send" name="decision" value="approve"{% if sheet.paused %} disabled{% endif %}>Send to {{ sheet.first }}</button>
+    <div class="rs-row">
+      {% if sheet.book_url %}<a class="rs-btn rs-btn-line rs-grow" href="{{ sheet.book_url }}">Book a time</a>{% endif %}
+      <button class="rs-btn rs-btn-line rs-grow" name="decision" value="decline">Done, no reply</button>
+    </div>
+    <p class="rs-foot">Sends from the shop line. Saved to the customer file{% if row.open_ro %} and Job #{{ row.open_ro.id }}{% endif %}.</p>
+  </form>
+  {% elif sheet.open %}
+  <p class="rs-note">Your login can't text customers. The owner or office will answer this one.</p>
+  {% else %}
+  <button class="rs-send" disabled>Already answered</button>
+  {% endif %}
+</section>
+<style>
+  body:has(.rs) { overflow: hidden; }
+  .rs-scrim { position: fixed; inset: 0; background: rgba(10,6,14,.62); z-index: 60; }
+  .rs { position: fixed; z-index: 61; left: 0; right: 0; bottom: 0; max-height: calc(100dvh - 40px); overflow-y: auto;
+        display: flex; flex-direction: column; gap: 14px; padding: 8px 16px calc(22px + env(safe-area-inset-bottom));
+        background: var(--imp-paper, #221C29); color: var(--imp-ink, #F1EDF4); border-top: 1px solid var(--imp-line, #463C52);
+        border-radius: 22px 22px 0 0; box-shadow: 0 -10px 30px rgba(0,0,0,.5); box-sizing: border-box; }
+  @media (min-width: 700px) { .rs { left: 50%; right: auto; width: 520px; transform: translateX(-50%); bottom: auto; top: 6vh;
+        max-height: 88vh; border-radius: 22px; border: 1px solid var(--imp-line, #463C52); } .rs-grab { display: none; } }
+  .rs-grab { align-self: center; width: 40px; height: 5px; border-radius: 3px; background: var(--imp-line, #463C52); flex: none; }
+  .rs-head { display: flex; align-items: center; gap: 12px; }
+  .rs-avatar { width: 46px; height: 46px; border-radius: 23px; padding: 2px; box-sizing: border-box; flex: none;
+        background: linear-gradient(100deg, #9C7A2C 0%, #E9CF72 18%, #FFF3C4 32%, #E2C25E 46%, #B08A34 62%, #F4DD8A 80%, #A9862F 100%); }
+  .rs-avatar span { display: flex; width: 100%; height: 100%; border-radius: 50%; align-items: center; justify-content: center;
+        background: var(--imp-purple, #2D0245); color: var(--imp-gold, #EAD272); font-weight: 700; font-size: 15px; }
+  .rs-avatar-new { background: none; border: 1px dashed var(--imp-faint, #8C8398); padding: 0; }
+  .rs-avatar-new span { background: none; color: var(--imp-muted, #B4ABBF); }
+  .rs-who { flex: 1; min-width: 0; }
+  .rs-who h2 { margin: 0; font-size: 19px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rs-who p { margin: 2px 0 0; font-size: 13px; color: var(--imp-muted, #B4ABBF); }
+  .rs-round { width: 44px; height: 44px; flex: none; border-radius: 22px; border: 1px solid var(--imp-line, #463C52);
+        background: var(--imp-surface, #2C2534); color: var(--imp-gold, #EAD272); display: flex; align-items: center; justify-content: center; }
+  .rs-x { background: transparent; color: var(--imp-muted, #B4ABBF); }
+  .rs-live, .rs-note { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; background: var(--imp-purple-tint, #362E40); }
+  .rs-done { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 14px; color: var(--imp-ok, #8FDCB0);
+        background: rgba(143,220,176,.10); border: 1px solid rgba(143,220,176,.45); }
+  .rs-done p { margin: 0; color: var(--imp-ink, #F1EDF4); font-size: 14px; line-height: 1.35; }
+  .rs-job { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; text-decoration: none;
+        color: var(--imp-ink, #F1EDF4); background: var(--imp-surface, #2C2534); border: 1px solid var(--imp-line, #463C52); }
+  .rs-job-new { border-style: dashed; }
+  .rs-job-top { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .rs-pill { padding: 3px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--imp-ok, #8FDCB0); background: rgba(143,220,176,.14); }
+  .rs-pill-quiet { color: var(--imp-muted, #B4ABBF); background: var(--imp-purple-tint, #362E40); }
+  .rs-grow { flex: 1; }
+  .rs-link { font-size: 13px; color: var(--imp-link, #F0DE95); }
+  .rs-money { display: flex; gap: 8px; }
+  .rs-money > span { flex: 1; padding: 8px 10px; border-radius: 10px; background: var(--imp-paper, #221C29); }
+  .rs-money small { display: block; font-size: 11px; color: var(--imp-faint, #8C8398); }
+  .rs-money b { display: block; margin-top: 2px; font-size: 16px; }
+  .rs-gold { color: var(--imp-gold, #EAD272) !important; }
+  .rs-job-line { font-size: 12.5px; color: var(--imp-muted, #B4ABBF); }
+  .rs-section, .rs-form { display: flex; flex-direction: column; gap: 8px; }
+  .rs-label { display: flex; align-items: baseline; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--imp-muted, #B4ABBF); }
+  .rs-label a { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
+  .rs-quiet { font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--imp-faint, #8C8398); }
+  .rs-tight { margin: 4px 0 0; }
+  .rs-chat { display: flex; flex-direction: column; gap: 4px; }
+  .rs-bubble { margin: 4px 0 0; max-width: 82%; padding: 9px 12px; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-line; }
+  .rs-in { align-self: flex-start; }
+  .rs-out { align-self: flex-end; }
+  .rs-bubble.rs-in { border-radius: 16px 16px 16px 4px; background: var(--imp-purple-tint, #362E40); }
+  .rs-bubble.rs-out { border-radius: 16px 16px 4px 16px; background: var(--imp-purple-soft, #5A3A78); font-size: 14px; }
+  .rs-new { border: 1px solid var(--imp-gold, #EAD272); }
+  .rs-meta { margin: 0; font-size: 11px; color: var(--imp-faint, #8C8398); }
+  .rs-box { box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--imp-gold, #EAD272);
+        background: var(--imp-surface, #2C2534); color: var(--imp-ink, #F1EDF4); font: 16px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; resize: vertical; }
+  .rs-box-small { border-color: var(--imp-line, #463C52); margin-top: 8px; }
+  .rs-rewrite summary { cursor: pointer; font-size: 13px; color: var(--imp-link, #F0DE95); min-height: 32px; display: flex; align-items: center; }
+  .rs-rewrite .rs-row { margin-top: 8px; }
+  .rs-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rs-chips { gap: 6px; }
+  .rs-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13px; cursor: pointer;
+        border: 1px solid var(--imp-line, #463C52); background: transparent; color: var(--imp-ink, #F1EDF4); }
+  .rs-chip input { width: 16px; height: 16px; margin: 0; accent-color: #EAD272; }
+  .rs-chip.active, .rs-chip:has(input:checked) { border-color: var(--imp-gold, #EAD272); color: var(--imp-gold, #EAD272); background: var(--imp-purple-tint, #362E40); }
+  .rs-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 14px;
+        text-decoration: none; cursor: pointer; box-sizing: border-box; }
+  .rs-btn-line { border: 1px solid var(--imp-line, #463C52); background: transparent; color: var(--imp-ink, #F1EDF4); }
+  .rs-btn-gold { border: 0; background: var(--imp-gold, #EAD272); color: var(--imp-on-gold, #1A1420); font-weight: 700; }
+  .rs-send { min-height: 54px; border: 0; border-radius: 14px; font-size: 17px; font-weight: 700; cursor: pointer; color: var(--imp-on-gold, #1A1420);
+        background: linear-gradient(100deg, #9C7A2C 0%, #E9CF72 18%, #FFF3C4 32%, #E2C25E 46%, #B08A34 62%, #F4DD8A 80%, #A9862F 100%); }
+  .rs-send:disabled { background: var(--imp-surface, #2C2534); color: var(--imp-faint, #8C8398); border: 1px solid var(--imp-line, #463C52); cursor: default; }
+  .rs-error { margin: 0; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; color: var(--imp-danger, #F4A9A9); background: rgba(244,169,169,.10); }
+  .rs-foot { margin: 0; text-align: center; font-size: 12px; color: var(--imp-faint, #8C8398); }
+</style>

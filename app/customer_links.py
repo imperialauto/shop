@@ -26,6 +26,7 @@ SHOWS = {
     "bill": ("Bill or estimate", True),
     "pay": ("Ways to pay", True),
     "findings": ("What we found (inspection)", True),
+    "scan": ("Computer scan codes", True),
     "photos": ("Photos", True),
     "recommended": ("Recommended next work", True),
     "pdf": ("PDF download", True),
@@ -482,4 +483,11 @@ def page(db: Session, ro) -> dict:
     link = settings(db, ro.id)
     return {"link": link, "shows": link["shows"], "bill": bill(ro), "recommended": recommended(ro),
             "photos": photos(db, ro, link["photo_notes"]), "pay": pay_options(link),
-            "inspection": ro_evidence.inspection_for(db, ro.id), "job_key": job_key}
+            "inspection": ro_evidence.inspection_for(db, ro.id), "job_key": job_key,
+            "scans": scan_view(db, ro) if link["shows"].get("scan", True) else None}
+
+
+def scan_view(db: Session, ro):
+    """The scan tool codes in plain words, before and after (app/scan_reports.py). None when there are none."""
+    from app import scan_reports
+    return scan_reports.customer_view(db, ro)
