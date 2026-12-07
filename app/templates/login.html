@@ -50,7 +50,7 @@
           <label for="password">Password</label>
           <input id="password" type="password" name="password" autocomplete="current-password" required />
         </div>
-        <label class="remember"><input type="checkbox" name="remember" value="on" /> Keep me signed in on this device for 30 days</label>
+        <label class="remember"><input type="checkbox" name="remember" value="on"{% if remember_by_default() %} checked{% endif %} /> Keep me signed in on this device for 30 days</label>
         <button type="submit">Sign In</button>
       </form>
     </div>
