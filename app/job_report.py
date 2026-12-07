@@ -58,7 +58,7 @@ def table_ready(db: Session) -> bool:
     if _ready.get(key):
         return True
     try:
-        ok = inspect(bind).has_table(TABLE)
+        ok = inspect(db.connection()).has_table(TABLE)
     except Exception:
         ok = False
     if ok:

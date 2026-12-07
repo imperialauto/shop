@@ -72,7 +72,7 @@ def table_ready(db: Session) -> bool:
     if _table_ready.get(key):
         return True
     try:
-        ready = inspect(bind).has_table(CustomerLink.__tablename__)
+        ready = inspect(db.connection()).has_table(CustomerLink.__tablename__)  # the job's own connection, so nothing unsaved is rolled back
     except Exception:
         ready = False
     if ready:

@@ -10,7 +10,7 @@
   <p class="text-stone-500 text-xs mb-3">Tech notes, test results and what's next show on their link and invoice. New ones show unless they read like a shop note (a price, cost, PO, supplier or "ask him..."). Saving texts nobody.</p>
   {% if rq.get('report') == 'failed' %}<p class="text-sm text-red-400 mb-2" role="alert">Nothing was saved: {{ rq.get('why', 'try again') }}</p>
   {% elif rq.get('report') == 'added' %}<p class="text-sm text-green-400 mb-2" role="status">Added. It shows on their link. Nothing was texted.</p>
-  {% elif rq.get('report') == 'hidden' %}<p class="text-sm text-amber-400 mb-2" role="status">Added as shop only because it reads like a shop note.{% if jr.office %} Switch it on below if the customer should see it.{% endif %}</p>
+  {% elif rq.get('report') == 'hidden' %}<p class="text-sm text-amber-300 mb-2" role="status">Added as shop only because it reads like a shop note.{% if jr.office %} Switch it on below if the customer should see it.{% endif %}</p>
   {% elif rq.get('report') == 'shown' %}<p class="text-sm text-green-400 mb-2" role="status">The customer sees it now. Nothing was texted.</p>
   {% elif rq.get('report') == 'hidden-now' %}<p class="text-sm text-green-400 mb-2" role="status">Hidden from the customer.</p>
   {% elif rq.get('report') == 'removed' %}<p class="text-sm text-green-400 mb-2" role="status">Removed.</p>{% endif %}
@@ -20,14 +20,14 @@
   {% if jr.rows %}
   <ul class="space-y-2 mb-3" style="list-style:none; padding:0; margin:0;">
     {% for r in jr.rows %}
-    <li class="p-2 rounded" style="border:1px solid var(--imp-line,#333);" data-report-item="{{ r.id }}" data-shown="{{ '1' if r.shown else '0' }}">
+    <li class="p-3 rounded" style="border:1px solid var(--imp-line,#333);" data-report-item="{{ r.id }}" data-shown="{{ '1' if r.shown else '0' }}">
       <div class="flex items-start gap-2 flex-wrap">
         {% if r.attachment_id %}<a href="/ro/{{ ro.id }}/attachments/{{ r.attachment_id }}" target="_blank" rel="noopener"><img src="/ro/{{ ro.id }}/attachments/{{ r.attachment_id }}" alt="Test photo" loading="lazy" style="width:72px; height:54px; object-fit:cover; border-radius:6px;"></a>{% endif %}
         <div style="flex:1; min-width:180px;">
           <div class="text-xs text-stone-500">{{ jr.kinds[r.kind] }}{% if r.estimate_job %} · {{ r.estimate_job }}{% endif %} · {{ r.created_by }}</div>
           <div class="text-sm text-stone-200" style="white-space:pre-line;">{{ r.body }}</div>
           {% if r.reading or r.result %}<div class="text-xs text-stone-300">{% if r.reading %}Reading: {{ r.reading }}{% endif %}{% if r.reading and r.result %} · {% endif %}{% if r.result %}{{ jr.results[r.result] }}{% endif %}</div>{% endif %}
-          <div class="text-xs mt-1 {{ 'text-green-400' if r.shown else 'text-amber-400' }}">{{ 'Customer sees it' if r.shown else 'Shop only' }}{% if r.hidden_reason %}: {{ r.hidden_reason }}{% endif %}</div>
+          <div class="text-xs mt-1 {{ 'text-green-400' if r.shown else 'text-amber-300' }}">{{ 'Customer sees it' if r.shown else 'Shop only' }}{% if r.hidden_reason %}: {{ r.hidden_reason }}{% endif %}</div>
         </div>
         <div class="flex gap-2 flex-wrap">
           {% if jr.office %}

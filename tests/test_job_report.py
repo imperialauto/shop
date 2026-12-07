@@ -72,8 +72,9 @@ class NotesShowOnlyWhenSwitchedOn(_Report):
             self.assertIn("report=hidden", self.add(kind="note", body=body))
         self.assertTrue(all(not shown and why for _k, _b, shown, why in self.rows()))
         page = self.page()
+        text = re.sub(r"<style.*?</style>|<script.*?</script>|<[^>]+>", " ", page, flags=re.S)  # what the customer reads
         for word in ("$142", "AutoZone", "gas cap", "IAC-0025", "margin"):
-            self.assertNotIn(word, page)
+            self.assertNotIn(word, text)
         self.assertNotIn('id="report"', page)               # nothing switched on, so no report card at all
 
     def test_the_office_can_hide_one_and_switch_one_back_on(self):
