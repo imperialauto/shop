@@ -128,6 +128,24 @@ for d, kind, qty, price in (("[Front air struts] Shock kit", "part", 1, 400.0), 
                             ("[Front wheel bearings] Hub bearings", "part", 1, 180.0), ("[Front wheel bearings] Labor", "labor", 1.5, 150.0)):
     db.add(LineItem(repair_order_id=11, description=d, item_type=kind, quantity=qty, unit_price=price, approval="pending",
                     taxable=kind == "part"))
+# The text alert reply sheet (Dec 7): a made-up customer with a job ($300 approved, $50 declined, $100 deposit,
+# so $200 left) and four texts waiting on the shop: one per screen size to answer, one per screen size that
+# someone else answers while the sheet is open.
+from app.models import JobDeposit
+db.add(Customer(id=20, first_name="Robin", last_name="Sheetcase", phone="+16025550120"))
+db.add(Vehicle(id=20, customer_id=20, year=2016, make="BMW", model="X3", vin="TESTVIN0000000020", mileage=82815))
+db.add(RepairOrder(id=20, customer_id=20, vehicle_id=20, status="in_progress", concern="Made-up reply sheet job",
+                   public_token="walkthrough-reply-sheet-token"))
+db.flush()
+db.add(LineItem(repair_order_id=20, description="Water pump labor", item_type="labor", quantity=2, unit_price=150, approval="approved"))
+db.add(LineItem(repair_order_id=20, description="Thermostat labor", item_type="labor", quantity=1, unit_price=50, approval="declined"))
+db.add(JobDeposit(repair_order_id=20, amount=100, method="cash"))
+for n in (20, 21, 22, 23):
+    db.add(DispatchItem(id=n, quo_conversation_id=f"CNsheet{n}", last_message_id=f"MSGsheet{n}", customer_phone="+16025550120",
+                        customer_id=20, vehicle_id=20, vehicle_text="2016 BMW X3", status="needs_owner", category="general",
+                        summary=f"Is my X3 ready today? (sheet {n})", proposed_action="Review the message and reply.",
+                        draft_reply="It should be ready after 4.", approval_reasons='["customer_reply"]',
+                        updated_at=now - timedelta(days=1, minutes=n), created_at=now - timedelta(days=1, minutes=n)))
 db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
