@@ -11,6 +11,7 @@ url = make_url(os.environ['TEST_DATABASE_URL'])
 assert url.host in ('localhost', '127.0.0.1') and url.database == 'appointment_test'
 os.environ['DATABASE_URL'] = str(url.render_as_string(hide_password=False))
 os.environ['APP_READ_ONLY'] = 'false'
+os.environ['IDLE_ALERTS'] = 'off'  # each TestClient opens a new event loop; the idle-alert timer from #340 would bind to a closed one
 os.environ['SECRET_KEY'] = 'test-only-secret'
 os.environ['LIVE_OVERLAY_TOKEN'] = 'overlay-fixture-token'
 os.environ['SHOP_HOURS_JSON'] = '{"0":["10:00","18:00"],"1":["10:00","18:00"],"2":["10:00","18:00"],"3":["10:00","18:00"],"4":["10:00","18:00"]}'

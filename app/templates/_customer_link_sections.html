@@ -117,6 +117,54 @@
 </div>
 {% endif %}
 
+{# The repair report (app/job_report.py): only the notes and tests the shop switched on, never the shop's own notes. #}
+{% set rp = cl.report %}
+{% if sh.report and rp and (rp.notes or rp.tests or rp.next or (rp.before_after and sh.photos)) %}
+<div class="card full" id="report">
+  <div class="label">Your repair report</div>
+  {% if rp.notes %}
+  <h2 style="font-size:15px; margin:8px 0 4px;">From your technician</h2>
+  <ul style="padding-left:18px; margin:0;">
+    {% for n in rp.notes %}<li class="report-note" style="font-size:14px; margin:4px 0; white-space:pre-line;">{% if n.estimate_job %}<span style="color:var(--imp-muted);">{{ n.estimate_job }}: </span>{% endif %}{{ n.body }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if rp.tests %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">Test results</h2>
+  {% set dots = {'pass': '#5fc28a', 'watch': '#e3b23c', 'fail': '#e0675b'} %}
+  <ul style="list-style:none; padding:0; margin:0;">
+    {% for t in rp.tests %}
+    <li class="finding report-test">
+      <span aria-hidden="true" style="flex:0 0 10px; width:10px; height:10px; margin-top:6px; border-radius:50%; background:{{ dots.get(t.item.result, '#8a8a8a') }};"></span>
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:15px;">{{ t.item.body }}{% if t.item.result %} · <span style="color:{{ dots[t.item.result] }};">{{ rp.results[t.item.result] }}</span>{% endif %}</div>
+        {% if t.item.reading %}<div style="font-size:13px; color:var(--imp-muted);">Reading: {{ t.item.reading }}</div>{% endif %}
+        {% if t.file %}{{ thumbs([{'file': t.file, 'caption': t.caption}]) }}{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if rp.before_after and sh.photos %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">Before and after</h2>
+  {% for p in rp.before_after %}
+  <div class="report-pair" style="margin-top:8px;">
+    <div style="font-size:14px; font-weight:600;">{{ p.job }}</div>
+    <div class="grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+      <div><div style="font-size:12px; color:var(--imp-muted);">Before</div>{% if p.before %}{{ thumbs(p.before) }}{% else %}<div style="font-size:13px; color:var(--imp-muted); margin-top:8px;">No before photo</div>{% endif %}</div>
+      <div><div style="font-size:12px; color:var(--imp-muted);">After</div>{{ thumbs(p.after) }}</div>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if rp.next %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">What's next for your car</h2>
+  <ul style="padding-left:18px; margin:0;">
+    {% for n in rp.next %}<li class="report-next" style="font-size:14px; margin:4px 0; white-space:pre-line;">{{ n.body }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if sh.findings and cl.inspection %}
 <div class="card" id="findings">
   <div class="label">Inspection: what we found</div>
@@ -134,6 +182,41 @@
   </li>
   {% endfor %}
   </ul>
+</div>
+{% endif %}
+
+{% set sc = cl.scans %}
+{% if sh.scan and sc %}
+<div class="card" id="scan">
+  <div class="label">Computer scan</div>
+  <p style="font-size:13.5px; color:var(--imp-muted); line-height:1.5; margin:4px 0 12px;">We plugged our scan tool into your {{ ro.vehicle.label if ro.vehicle else 'vehicle' }} and read the trouble codes saved in its computers.</p>
+  {% macro scan_side(title, scan, rows, ok, marks) %}
+  <section class="scan-side" aria-label="{{ title }}">
+    <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;">
+      <div style="font-size:15px; font-weight:700;">{{ title }}</div>
+      <div style="font-size:12px; color:var(--imp-muted);">{{ rows|length }} code{{ 's' if rows|length != 1 }}{% if scan.tested_at %} · {{ scan_when(scan.tested_at) }}{% endif %}</div>
+    </div>
+    {% if rows %}
+    <ul style="list-style:none; padding:0; margin:8px 0 0;">
+      {% for r in rows %}
+      <li style="padding:8px 0; border-top:1px solid var(--imp-line);" data-code="{{ r.key }}">
+        <div style="font-size:12px; color:var(--imp-muted);"><span style="font-family:ui-monospace,monospace;">{{ r.code }}</span> · {{ r.module }}{% if marks.get(r.key) %} · <b style="color:{{ '#5fc28a' if marks.get(r.key) == 'Cleared' else ('#e0675b' if marks.get(r.key) == 'New' else '#e3b23c') }};">{{ marks.get(r.key) }}</b>{% endif %}</div>
+        <div style="font-size:14.5px; overflow-wrap:anywhere;">{{ r.text }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p style="font-size:14px; margin:8px 0 0; color:#5fc28a;">No trouble codes.</p>{% endif %}
+    {% if ok %}<p style="font-size:12px; color:var(--imp-muted); margin:6px 0 0;">{{ ok }} other system{{ 's' if ok != 1 }} checked with no codes.</p>{% endif %}
+    <a href="/status/{{ ro.public_token }}/scans/{{ scan.id }}" target="_blank" rel="noopener" style="display:inline-block; margin-top:8px; font-size:13px; color:var(--imp-gold);">See the full scan report</a>
+  </section>
+  {% endmacro %}
+  <div class="scan-pair">
+    {% if sc.pre %}{{ scan_side('Before repair', sc.pre, sc.pre_rows, sc.pre_ok, sc.compare.pre) }}{% endif %}
+    {% if sc.post %}{{ scan_side('After repair', sc.post, sc.post_rows, sc.post_ok, sc.compare.post) }}
+    {% elif sc.pre %}<section class="scan-side" aria-label="After repair"><div style="font-size:15px; font-weight:700;">After repair</div><p style="font-size:13px; color:var(--imp-muted); margin:6px 0 0;">Coming once the work is done.</p></section>{% endif %}
+  </div>
+  <p style="font-size:12px; color:var(--imp-muted); margin-top:12px;">A code points us where to look. It isn't a repair by itself. Your estimate says what we recommend.</p>
+  <style>.scan-pair{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:640px){.scan-pair{grid-template-columns:1fr 1fr}}.scan-side{min-width:0}</style>
 </div>
 {% endif %}
 
@@ -163,12 +246,6 @@
 </div>
 {% endif %}
 
-{% if sh.tech_notes and ro.tech_notes %}
-<div class="card">
-  <div class="label">Technician notes</div>
-  <div style="font-size:14px; white-space:pre-line;">{{ ro.tech_notes }}</div>
-</div>
-{% endif %}
 </div>
 
 

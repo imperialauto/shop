@@ -26,7 +26,7 @@ from app.routes import costs as cost_routes
 from app.routes import app_live
 from app.routes import tech_link_page
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_board_catch_up, start_mail_sync, start_scheduler
+from app.scheduler import start_board_catch_up, start_idle_alerts, start_mail_sync, start_scheduler
 
 import os
 import time
@@ -34,7 +34,7 @@ import time
 from app.security import limiter
 from app.permissions import ROLES, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_seed, public_links, system_health
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, public_links, system_health
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
 import hashlib
@@ -78,9 +78,14 @@ app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.inspection_followup", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.job_report", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+from app.routes import scan_reports as scan_report_routes  # noqa: E402  (scan tool reports by VIN)
+app.include_router(scan_report_routes.router, prefix="/ro", tags=["repair_orders"])
+app.include_router(scan_report_routes.pages_router, tags=["repair_orders"])
+app.include_router(scan_report_routes.public_router, tags=["public"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
@@ -298,6 +303,8 @@ def startup():
     shop_board.register_alert_hooks()  # does nothing unless SHOP_BOARD_ALERTS is on
     preview_seed.seed()
     preview_check.start()
+    preview_receipts_check.start()  # does nothing unless PREVIEW_RUN_RECEIPTS_CHECK is on in a preview
+    preview_scans_check.start()  # does nothing unless PREVIEW_RUN_SCANS_CHECK is on in a preview
     audit = database_audit()
     app.state.database_audit = audit
     logging.getLogger("uvicorn.error").info("imperial_database_audit %s", json.dumps(audit, sort_keys=True))
@@ -309,6 +316,13 @@ def startup():
     # The email check: it only reads Gmail into the inbox.
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
+    # Phone reminders for anything left waiting too long (only does anything once phone alerts are on).
+    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off":
+        try:  # a reminder timer that can't start must never stop the dashboard from starting
+            if start_idle_alerts():
+                logging.getLogger("uvicorn.error").info("idle alerts scheduled")
+        except Exception:  # noqa: BLE001
+            logging.getLogger("uvicorn.error").warning("idle alerts not scheduled", exc_info=True)
     # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
     if not app.state.read_only and start_board_catch_up():
         logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
@@ -687,15 +701,18 @@ HOME_QUEUE_ROWS = 5  # Home shows the top of the queue; the rest is one tap away
 
 
 @app.get("/dashboard/inbox", response_class=HTMLResponse)
-def dashboard_inbox(request: Request, view: str = "open", db: Session = Depends(get_db)):
-    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules."""
+def dashboard_inbox(request: Request, view: str = "open", reply: int = 0, db: Session = Depends(get_db)):
+    """The whole Needs-you queue: every customer text and call waiting on the shop, with filters and rules.
+    ?reply=<id> (what a phone alert opens) draws that one customer's reply sheet on top."""
     try:
         user = get_current_user(request, db)
     except HTTPException:
+        request.session["next"] = f"/dashboard/inbox?reply={reply}" if reply > 0 else "/dashboard/inbox"
         return RedirectResponse("/login", status_code=302)
     context = _home_context(request, db, user, view)
     context["queue_path"] = "/dashboard/inbox"
     context["queue_back"] = f"/dashboard/inbox?view={context['dispatch_view']}"
+    context["sheet"] = dispatch.sheet_context(db, reply, user) if reply > 0 else None
     return templates.TemplateResponse("inbox.html", context)
 
 
@@ -784,7 +801,7 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
                        else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
-        **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_push_devices(db, user), **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
 
 
@@ -823,6 +840,18 @@ def _push_state() -> str:
         return web_push.state()
     except Exception:
         return "off"
+
+
+def _push_devices(db: Session, user: User) -> dict:
+    """Settings: this login's devices that get phone alerts, and whether their last alerts went through."""
+    from app import web_push
+    try:
+        if web_push.state() != "on":
+            return {}
+        return {"push_devices": web_push.devices(db, user.id)}
+    except Exception:
+        db.rollback()
+        return {}
 
 
 def _phone_times(db: Session, user: User) -> dict:
@@ -1026,6 +1055,7 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"
@@ -1045,8 +1075,11 @@ def public_bill_pdf(token: str, db: Session = Depends(get_db)):
     ro = _status_order(db, token)
     if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
         raise HTTPException(status_code=404, detail="Not found")
+    from app import job_report
     bill = customer_links.bill(ro)
-    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    shows = customer_links.settings(db, ro.id)["shows"]
+    report = job_report.for_pdf(db, ro) if shows.get("report") else None
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill, report=report)
     name = estimate_pdf.filename(ro)
     if bill["finished"]:
         name = name.replace("Estimate_", "Invoice_", 1)

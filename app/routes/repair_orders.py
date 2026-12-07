@@ -269,6 +269,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         if uhaul_job is None else None,
         "inspection": _evidence().inspection_for(db, ro.id),
         "job_media": _evidence().job_media(db, ro) if uhaul_job is None else [],
+        "job_report": _job_report_card(db, ro, user.role) if uhaul_job is None else None,
         **_checklist_context(ro),
         "earlier_inspection": _inspection_followup().for_job(db, ro),
         "area_slug": _evidence().area_slug,
@@ -287,6 +288,8 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         "flags": job_flags.for_job(db, ro),
         "parts_card": parts_tracking.card(db, ro, user.role),
         "receipts_card": _receipts().card(db, ro, user.role),
+        "scans_card": __import__("app.scan_reports", fromlist=["card"]).card(db, ro, user.role),
+        "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         "canned_jobs": canned_jobs.menu(),
         "approval_send": _approval_send(db, ro, user),
         "job_timer": _job_timer().for_job(db, ro, user),
@@ -298,6 +301,13 @@ def _inspection_followup():
     from app import inspection_followup
 
     return inspection_followup
+
+
+def _job_report_card(db: Session, ro: RepairOrder, role: str) -> dict:
+    """The Repair report card: tech notes, tests and next steps on the customer's link and invoice."""
+    from app import customer_links, job_report
+    notes = customer_links.settings(db, ro.id)["photo_notes"]
+    return job_report.card(db, ro, role, _evidence().attachments_for(db, ro.id), notes)
 
 
 def _stop_clock(db: Session, ro: RepairOrder, actor: str) -> None:
