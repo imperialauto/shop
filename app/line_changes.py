@@ -25,9 +25,16 @@ from app.models import LineItem, RepairOrder
 FIELDS = ("description", "item_type", "quantity", "unit_price", "taxable")
 EDITABLE_TYPES = ("labor", "part", "sublet", "misc")
 SENT = ("pending", "approved", "declined")
-# Board columns a job moves back to "Waiting approval" from when changes go out. Work already
-# under way on approved lines (in progress, waiting parts) keeps its column.
-REASK_FROM = ("intake", "diagnosing", "approval_received", "waiting_approval")
+# When an estimate, added lines or changes go out, a job not yet started moves to "Waiting approval"
+# (an approved job gets asked again). Work under way (parts ordered, in progress, complete, picked up,
+# closed) keeps its column; its new lines still wait on the customer. Any other status, an unknown or
+# empty one included, counts as not under way and moves.
+UNDER_WAY = ("waiting_parts", "in_progress", "complete", "delivered", "cancelled")
+
+
+def can_reask(status) -> bool:
+    """True when asking the customer should move the job to Waiting approval."""
+    return status not in UNDER_WAY
 WAS_LABEL = {"approved": "approved", "pending": "waiting on customer", "declined": "declined"}
 
 
@@ -55,7 +62,7 @@ def edit_problem(li: LineItem, removing: bool = False) -> LineChangeError | None
     """Why this line can't be edited or taken off right now, or None. While an invoice exists, a line
     that was never approved (so never billed) can still be taken off; nothing can be edited."""
     ro = li.repair_order
-    if li.item_type == "discount":
+    if li.item_type == "discount" and not removing:
         return LineChangeError(409, "This is a discount line. Take it off and add the new amount instead.")
     if li.completed_at:
         return LineChangeError(409, "This line is marked done. Reopen it first if it really should change.")
@@ -171,7 +178,12 @@ def remove_sent(db: Session, li: LineItem, actor: str) -> dict:
     ro = li.repair_order
     old = was(li) or {}
     shown_as = old.get("approval") or li.approval
-    if shown_as in ("approved", "pending"):
+    # A discount the shop added after the customer last answered was never part of what they agreed to,
+    # so taking it off (to reword it, say) doesn't list it as removed on their page.
+    last = _last_answer(ro)
+    unseen_discount = (li.item_type == "discount" and li.approval_source == "shop" and li.decided_at is not None
+                       and last is not None and _utc(li.decided_at) > last)
+    if shown_as in ("approved", "pending") and not unseen_discount:
         listed = _removed(ro)
         listed.append({"description": (old.get("description") or li.description)[:200],
                        "total": round(old.get("total", li.total), 2), "was": shown_as})

@@ -185,6 +185,11 @@ def create_ro(
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
+    vehicle = db.get(Vehicle, vehicle_id)
+    if db.get(Customer, customer_id) is None or vehicle is None:
+        raise HTTPException(404, "Customer or vehicle not found.")
+    if vehicle.customer_id != customer_id:  # same check as the assistant's open_job
+        raise HTTPException(422, "That vehicle belongs to another customer. Pick one of this customer's vehicles.")
 
     ro = RepairOrder(
         customer_id=customer_id,
@@ -288,6 +293,12 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
     })
 
 
+def _stop_clock(db: Session, ro: RepairOrder, actor: str) -> None:
+    from app import shop_board
+
+    shop_board.stop_clock_when_finished(db, ro, actor)
+
+
 def _recommended():
     from app import recommended_service
 
@@ -371,8 +382,11 @@ def update_status(
                              detail=f"job {ro.id} {ro.status} -> waiting_parts with no deposit on file (owner override)"[:255]))
     prev_status = ro.status
     ro.status = status
+    if status == "cancelled" and prev_status != "cancelled":
+        job_closeout.not_going_ahead(db, ro, user.username)
     if status != "intake":
         website_alerts.close_for_job(db, ro, user.username, f"job moved to {status}")
+    _stop_clock(db, ro, user.username)  # finished or closed: the work clock stops with it
     db.commit()
     if status != prev_status:
         job_events.fire(db, ro, status)
@@ -421,7 +435,9 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
     for li in fresh:
         li.approval = "pending"
     if fresh:
-        ro.status = "waiting_approval"
+        # Work already under way keeps its column; only a job still before approval moves.
+        if line_changes.can_reask(ro.status):
+            ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, user.username, "approval requested")
     db.commit()
     link = "none"
@@ -580,6 +596,7 @@ async def close_out_job(request: Request, ro_id: int, db: Session = Depends(get_
                                source=form.get("source", "in_person"), note=str(form.get("note", ""))[:200])
     except job_closeout.CloseOutError as exc:
         raise HTTPException(exc.status, exc.message) from None
+    _stop_clock(db, ro, user.username)
     db.commit()
     return RedirectResponse(f"/ro/{ro_id}?closed_out={ro.status}", status_code=303)
 
@@ -696,6 +713,8 @@ def add_line_item(
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
     if not ro:
         raise HTTPException(404, "Job not found.")
+    if ro_status_policy.lines_locked(ro):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=closed#line-items", status_code=303)
     pic_note = ""
     if not description.strip():
         return RedirectResponse(f"/ro/{ro_id}?line_error=description#line-items", status_code=303)
@@ -763,8 +782,10 @@ def add_recommendation(request: Request, ro_id: int, line_id: int, db: Session =
     if not user:
         return RedirectResponse("/login", status_code=302)
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
-    if not ro or ro.status in ("delivered", "cancelled"):
+    if not ro:
         raise HTTPException(404, "Job not found.")
+    if ro_status_policy.lines_locked(ro):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=closed#line-items", status_code=303)
     line = next((li for li in _recommended().for_job(db, ro) if li.id == line_id), None)
     if line is None:
         return RedirectResponse(f"/ro/{ro_id}#line-items", status_code=303)  # already added or removed
@@ -790,13 +811,15 @@ def line_item_revision(li):
 
 def editable_line_item(db, ro_id, li_id, sent_ok=False):
     """The line, locked for the change. Lines already sent to the customer only where sent_ok (edits:
-    the line goes back to waiting on them). Never on a picked-up job, an invoiced job, a discount
-    line or a line marked done."""
+    the line goes back to waiting on them). Never on a finished or closed job, an invoiced job, a
+    discount line or a line marked done."""
     li = db.query(LineItem).filter(
         LineItem.id == li_id, LineItem.repair_order_id == ro_id
     ).with_for_update().first()
     if li is None:
         raise HTTPException(404, "Line item not found.")
+    if ro_status_policy.lines_locked(li.repair_order):
+        raise HTTPException(409, ro_status_policy.LINES_LOCKED)
     if li.approval is not None and not sent_ok:
         raise HTTPException(409, "This item was already sent to the customer. Edit it instead, or the owner can remove it.")
     problem = line_changes.edit_problem(li)
@@ -910,6 +933,8 @@ def remove_sent_line(request: Request, ro_id: int, li_id: int, db: Session = Dep
     ).with_for_update().first()
     if li is None:
         raise HTTPException(404, "Line item not found.")
+    if ro_status_policy.lines_locked(li.repair_order):
+        raise HTTPException(409, ro_status_policy.LINES_LOCKED)
     try:
         line_changes.remove_sent(db, li, user.username)
     except line_changes.LineChangeError as exc:

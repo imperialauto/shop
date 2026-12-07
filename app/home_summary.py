@@ -37,10 +37,13 @@ def summary(db: Session, user, now: datetime | None = None) -> dict:
         if user.role == "owner":
             open_invoices = db.query(Invoice).filter(Invoice.status.in_(("draft", "sent"))).all()
             paid_on = {inv.id: sum(p.amount for p in db.query(Payment).filter(Payment.invoice_id == inv.id).all()) for inv in open_invoices}
-            week = (start - timedelta(days=start.weekday())).astimezone(timezone.utc).replace(tzinfo=None)
+            # This week's money in is the Money page's own figure (payments, deposits not on an invoice
+            # yet, money marked "Got it"), so the two pages always agree.
+            from app.routes.finance import sales_in  # late import: finance pulls in the web routes
+            week_start = start.date() - timedelta(days=start.weekday())
             money = {"owed": round(sum(max(inv.total - paid_on[inv.id] - (inv.waived_amount or 0), 0) for inv in open_invoices), 2),
                      "owed_count": len(open_invoices),
-                     "paid_week": round(db.query(func.coalesce(func.sum(Payment.amount), 0)).filter(Payment.paid_at >= week).scalar() or 0, 2),
+                     "paid_week": sales_in(db, week_start, start.date() + timedelta(days=1)),
                      "cycle": cycle_time.recent(db)}
     except SQLAlchemyError:
         db.rollback()
