@@ -18,7 +18,12 @@ What gets sent (to every active owner login's devices), all from one place, the 
 - the customer answers estimate lines (website_alerts.queue_decision's item),
 - a payment or deposit is recorded,
 - a web booking arrives (website_alerts.queue's booking item),
-- a staff login (like Julie) asks the owner a question (app/owner_questions.py staff_ask).
+- a staff login (like Julie) asks the owner a question (app/owner_questions.py staff_ask),
+- Claude asks the owner a question (owner_questions.ask),
+- a new U-Haul roadside offer or repair request lands on the U-Haul page (app/uhaul.py receive),
+- Railway says the app crashed or a deploy failed (app/deploy_alerts.py opens or reopens its task).
+Each result is logged on uvicorn's logger (web_push_result), so the Railway logs show what Apple or
+Google answered; Settings lists each of the person's devices and whether its last alerts went through.
 And one alert that goes to someone else: when the owner answers a staff question, the asker's own devices
 get it, not the owner's.
 Alerts carry a name and a short summary; phone numbers and email addresses are scrubbed out.
@@ -37,6 +42,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -49,6 +55,7 @@ from sqlalchemy.orm import Session
 from app.push_model import KEYS_TABLE, TABLE, PushKey, PushSubscription
 
 log = logging.getLogger(__name__)
+_out = logging.getLogger("uvicorn.error")
 
 TIMEOUT = 5.0
 RECORD_SIZE = 4096
@@ -391,8 +398,45 @@ def deliver(db: Session, subs: list, data: dict, urgency: str = "normal") -> dic
             if sub.failed_count >= DISABLE_AFTER_FAILURES:
                 sub.disabled_at = now
             counts["failed"] += 1
-        log.info("web_push_sent sub=%s status=%s", sub.id, status)
+        # uvicorn's own logger, so each result shows in the Railway logs (this module's INFO lines don't)
+        (_out.info if status is not None and 200 <= status < 300 else _out.warning)(
+            "web_push_result sub=%s service=%s status=%s", sub.id, service_name(sub.endpoint), status)
     return counts
+
+
+_PHOENIX = ZoneInfo("America/Phoenix")
+_SERVICES = (("web.push.apple.com", "iPhone or iPad"), ("fcm.googleapis.com", "Chrome"),
+             ("updates.push.services.mozilla.com", "Firefox"), ("notify.windows.com", "Edge"))
+
+
+def service_name(endpoint: str) -> str:
+    host = (urlsplit(endpoint or "").hostname or "").lower()
+    for suffix, name in _SERVICES:
+        if host == suffix or host.endswith("." + suffix):
+            return name
+    return "Browser"
+
+
+def devices(db: Session, user_id: int) -> list[dict]:
+    """This person's devices with how their last alerts went, newest first, for Settings."""
+    rows = (db.query(PushSubscription).filter(PushSubscription.user_id == user_id)
+            .order_by(PushSubscription.created_at.desc(), PushSubscription.id.desc()).limit(MAX_DEVICES_PER_USER).all())
+    out = []
+    for sub in rows:
+        if sub.disabled_at is not None:
+            state = "Off: this device stopped taking alerts. Turn alerts on again from it."
+        elif (sub.failed_count or 0) > 0:
+            state = f"Last {sub.failed_count} alert{'s' if sub.failed_count != 1 else ''} didn't go through"
+        elif sub.last_ok_at is not None:
+            state = "Working"
+        else:
+            state = "No alert sent yet"
+        last = sub.last_ok_at
+        if last is not None:
+            last = (last if last.tzinfo else last.replace(tzinfo=timezone.utc)).astimezone(_PHOENIX)
+        out.append({"id": sub.id, "name": service_name(sub.endpoint), "added": sub.created_at,
+                    "last_ok": last.strftime("%b %-d, %-I:%M %p") if last else "", "state": state, "ok": sub.disabled_at is None and not sub.failed_count})
+    return out
 
 
 def active_subs(db: Session, user_id: int | None = None) -> list:
@@ -505,10 +549,30 @@ def answer_alert(db: Session, e: dict) -> dict:
 def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
     """[(payload, urgency)] for one committed change. Many Needs-you items at once become one alert."""
     alerts: list[tuple[dict, str]] = []
-    queue_items = [e for e in events if e["kind"] == "queue"]
+    texts = {e["id"]: e for e in events if e["kind"] == "text"}  # a text's own alert covers its Needs-you item
+    queue_items = list(texts.values()) + [e for e in events if e["kind"] == "queue" and e["id"] not in texts]
+    if any(e["kind"] == "uhaul" for e in events):  # the U-Haul alert already covers its email's Needs-you item
+        queue_items = [e for e in queue_items if not e.get("uhaul_mail")]
     for e in events:
         kind = e["kind"]
-        if kind == "question":
+        if kind == "email":
+            head = f"Email from {e.get('name') or 'someone'}"
+            alerts.append((payload(head, e.get("summary", ""), f"/mail/t/{e['thread_id']}" if e.get("thread_id")
+                                   else "/mail", f"mail-{e.get('thread_id') or e['id']}"), "normal"))
+        elif kind == "problem":
+            alerts.append((payload(e.get("title") or "The dashboard needs a look", e.get("detail", ""),
+                                   "/dashboard", f"problem-{e['id']}"), "high"))
+        elif kind == "uhaul":
+            if e.get("roadside"):
+                head = "U-Haul roadside offer" + (f": {e['name']}" if e.get("name") else "")
+            else:
+                head = "U-Haul repair request" + (f": RPO {e['rpo']}" if e.get("rpo") else "")
+            alerts.append((payload(head, e.get("summary", ""), f"/uhaul/{e['id']}", f"uhaul-{e['id']}"), "high"))
+        elif kind == "owner_question":
+            head = "Question for you" + (f": {e['about']}" if e.get("about") else "")
+            alerts.append((payload(head, e.get("question", ""), f"/questions#question-{e['id']}",
+                                   f"question-{e['id']}"), "normal"))
+        elif kind == "question":
             head = f"{e.get('name') or 'Staff'} asked" + (f": {e['about']}" if e.get("about") else "")
             if e.get("urgent"):
                 head += ", customer waiting"
@@ -542,12 +606,22 @@ def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
             key = e.get("key") or ""
             order = _web_order(key)
             who = _name(db, e.get("customer_id")) or e.get("name") or ""
-            if key.endswith("-decision") and order:
+            if e["kind"] == "text":  # a customer's text or missed call: opens that customer's reply sheet
+                car = e.get("vehicle") or ""
+                lead = "Missed call" if e.get("missed") or e.get("missed_call") else "Text"
+                title = f"{lead} from {who or 'a new number'}" + (f" · {car}" if car else "")
+                url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
+            elif key.endswith("-decision") and order:
                 title, url, tag = f"{who or 'Customer'} answered the estimate", f"/ro/{order}", f"approval-{order}"
             elif order and e.get("category") == "estimate":
                 title, url, tag = f"New web request: {who or 'a customer'}", f"/ro/{order}", f"web-{order}"
-            else:
+            elif key.startswith("WEB"):  # website requests and emails: called or answered from their own screens
                 title, url, tag = f"Needs you: {who}" if who else "Needs you", "/dashboard/inbox", f"queue-{e['id']}"
+            else:  # a customer text or call on the shop line: opens that customer's reply sheet
+                car = e.get("vehicle") or ""
+                lead = "Missed call" if e.get("missed_call") else "Text"
+                title = f"{lead} from {who or 'a new number'}" + (f" · {car}" if car else "")
+                url, tag = f"/dashboard/inbox?reply={e['id']}", f"queue-{e['id']}"
             alerts.append((payload(title, e.get("summary", ""), url, tag), "high" if e.get("urgent") else "normal"))
     return alerts[:MAX_ALERTS_PER_CHANGE]
 
@@ -566,19 +640,42 @@ def send_test(db: Session, user_id: int) -> dict:
 _PENDING = "web_push_events"
 
 
+def add_event(session, event_data: dict) -> None:
+    """Queues one alert to go out when this save commits (a customer text, an email). Never raises."""
+    try:
+        if enabled(lookup=False):
+            session.info.setdefault(_PENDING, []).append(event_data)
+    except Exception:  # noqa: BLE001
+        log.exception("web_push_add_event_failed")
+
+
+def text_event(item, missed_call: bool = False) -> dict:
+    """A customer's text (or missed call) just landed on this queue item."""
+    data = _item_event(item, "text")
+    data.update(status=item.status or "", missed=bool(missed_call))
+    return data
+
+
 def _item_event(obj, kind: str) -> dict:
     return {"kind": kind, "id": obj.id, "category": obj.category, "key": obj.quo_conversation_id or "",
             "summary": obj.summary or "", "name": obj.contact_name or "", "customer_id": obj.customer_id,
-            "urgent": (obj.urgency or "normal") != "normal"}
+            "urgent": (obj.urgency or "normal") != "normal", "vehicle": (obj.vehicle_text or "").strip()[:40],
+            "missed_call": "missed_call" in (obj.approval_reasons or ""),
+            "uhaul_mail": "U-Haul page (request #" in (obj.proposed_action or "")}
 
 
 def _question_events(session) -> list[dict]:
     """A staff question just asked (to the owner), or the owner's answer to one (to the asker)."""
     from app.imperial_task_model import QUESTION_CATEGORY, ImperialTask
-    from app.owner_questions import ANSWERED, STAFF_SOURCE, URGENT, WAITING, info
+    from app.owner_questions import ANSWERED, SOURCE, STAFF_SOURCE, URGENT, WAITING, info
     found = []
     for obj in session.new:
         if isinstance(obj, ImperialTask) and obj.id is not None and obj.category == QUESTION_CATEGORY \
+                and obj.source == SOURCE and obj.status == WAITING:  # Claude asking the owner
+            data = info(obj)
+            found.append({"kind": "owner_question", "id": obj.id, "about": data.get("about") or "",
+                          "question": data.get("question") or obj.title})
+        elif isinstance(obj, ImperialTask) and obj.id is not None and obj.category == QUESTION_CATEGORY \
                 and obj.source == STAFF_SOURCE and obj.status == WAITING:
             data = info(obj)
             found.append({"kind": "question", "id": obj.id, "name": data.get("asker_name") or "Staff",
@@ -593,6 +690,38 @@ def _question_events(session) -> list[dict]:
             data = info(obj)
             found.append({"kind": "answer", "id": obj.id, "user_id": data.get("asker_id"),
                           "answer": data.get("answer") or "", "question": data.get("question") or obj.title})
+    return found
+
+
+def _problem_events(session) -> list[dict]:
+    """The app crashed or a deploy failed (Railway's webhook opened, or reopened, the owner's fix-it task)."""
+    from app.deploy_alerts import TASK_SOURCE
+    from app.imperial_task_model import ImperialTask
+    found = []
+    for obj in list(session.new) + list(session.dirty):
+        if not isinstance(obj, ImperialTask) or obj.id is None or obj.source != TASK_SOURCE or obj.status != "open":
+            continue
+        if obj not in session.new:
+            status = inspect(obj).attrs.status.history
+            if not status.has_changes() or (status.deleted and status.deleted[0] == "open"):
+                continue  # already open: the owner heard about it the first time
+        found.append({"kind": "problem", "id": obj.id, "title": obj.title or "", "detail": obj.details or ""})
+    return found
+
+
+def _uhaul_events(session) -> list[dict]:
+    """A new U-Haul roadside offer or repair request landed on the U-Haul page."""
+    try:
+        from app.uhaul import UhaulRequest
+    except Exception:  # noqa: BLE001
+        return []
+    found = []
+    for obj in session.new:
+        if isinstance(obj, UhaulRequest) and obj.id is not None and obj.status == "new":
+            where = " · ".join(b for b in (obj.year_make, obj.location) if b)
+            found.append({"kind": "uhaul", "id": obj.id, "roadside": obj.kind == "roadside",
+                          "name": obj.customer_name or "", "rpo": obj.rpo_number or "",
+                          "summary": where or (obj.reason or obj.subject or "")})
     return found
 
 
@@ -617,6 +746,8 @@ def _collect(session, flush_context) -> None:
                 found.append({"kind": "deposit", "id": obj.id, "ro_id": obj.repair_order_id,
                               "amount": float(obj.amount or 0), "method": obj.method or ""})
         found.extend(_question_events(session))
+        found.extend(_problem_events(session))
+        found.extend(_uhaul_events(session))
         for obj in session.dirty:
             if not isinstance(obj, DispatchItem) or obj.id is None or obj.status != "needs_owner":
                 continue

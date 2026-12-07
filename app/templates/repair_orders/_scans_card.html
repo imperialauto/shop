@@ -1,0 +1,86 @@
+{# Computer scans on a job (app/scan_reports.py): pre and post side by side. Inside the Inspection card. #}
+{% set sc = scans_card %}
+<div id="scans" class="mt-5 pt-4" style="border-top:1px solid var(--imp-line,#3a3340);">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide">Computer scans · customer sees this</h3>
+    <form method="post" action="/ro/{{ ro.id }}/scans" enctype="multipart/form-data" class="flex items-center gap-2" id="scan-upload">
+      <label class="btn-secondary text-sm inline-flex items-center" style="min-height:44px; padding:0 14px; cursor:pointer;">
+        Upload scan<input type="file" name="file" accept="application/pdf,image/*" class="sr-only" onchange="this.form.submit()">
+      </label>
+      <noscript><button type="submit" class="btn-secondary" style="min-height:44px">Save</button></noscript>
+    </form>
+  </div>
+  {% set qp = request.query_params %}
+  {% if qp.get('scan_saved') %}<p class="text-sm text-green-400 mb-2" role="status">Scan saved on this job. It shows on the customer's link. Nothing was texted.</p>{% endif %}
+  {% if qp.get('scan_note') %}<p class="text-sm text-amber-300 mb-2" role="status">{{ qp.get('scan_note') }}</p>{% endif %}
+  {% if qp.get('scan_error') %}<p class="text-sm text-red-400 mb-2" role="alert">{{ qp.get('scan_error') }}</p>{% endif %}
+  {% if qp.get('scan_hidden') %}<p class="text-sm text-green-400 mb-2" role="status">Hidden from the customer's link.</p>{% endif %}
+  {% if qp.get('scan_shown') %}<p class="text-sm text-green-400 mb-2" role="status">Showing on the customer's link again.</p>{% endif %}
+  {% if qp.get('scan_kind') %}<p class="text-sm text-green-400 mb-2" role="status">Marked as the {{ qp.get('scan_kind') }}-scan.</p>{% endif %}
+  {% if qp.get('scan_moved') %}<p class="text-sm text-green-400 mb-2" role="status">Scan moved here from job {{ qp.get('scan_moved') }}.</p>{% endif %}
+
+  {% macro side(title, scan, marks, other_kind) %}
+  <section class="scan-side rounded-lg p-3" style="border:1px solid var(--imp-line,#3a3340); min-width:0;" data-scan="{{ scan.id }}" data-kind="{{ scan.kind }}">
+    <div class="flex items-baseline justify-between gap-2">
+      <div class="font-semibold">{{ title }} · {{ scan.code_list()|length }} code{{ 's' if scan.code_list()|length != 1 }}</div>
+      {% if scan.hidden %}<span class="text-xs text-amber-300">Hidden from customer</span>{% endif %}
+    </div>
+    <div class="text-xs text-stone-400 mt-1">{{ scan.tool or 'Scan tool' }} {{ 'all-system scan' if scan.report_type == 'all-system' else 'code scan' }} · {{ scan_when(scan.tested_at or scan.created_at) }} · {{ {'email': 'by email', 'import': 'from past email', 'upload': 'uploaded'}.get(scan.source, scan.source) }}{% if scan.odometer %} · {{ '{:,}'.format(scan.odometer) }} mi{% endif %}</div>
+    {% if scan.code_list() %}
+    <ul class="mt-2" style="list-style:none; padding:0; margin:8px 0 0;">
+      {% for c in scan.code_list() %}{% set key = c.code|upper|replace('-', '') %}
+      <li class="py-2" style="border-top:1px solid var(--imp-line,#3a3340);" data-code="{{ key }}">
+        <div class="flex items-baseline justify-between gap-2 text-sm">
+          <span class="font-mono">{{ c.code }}</span>
+          <span class="text-xs {{ 'text-green-400' if marks.get(key) == 'Cleared' else ('text-red-400' if marks.get(key) == 'New' else 'text-stone-400') }}">{{ marks.get(key) or c.state }}</span>
+        </div>
+        <div class="text-sm" style="overflow-wrap:anywhere;">{{ c.text }}</div>
+        {% if c.system %}<div class="text-xs text-stone-500">{{ c.system }}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif scan.is_pdf %}<p class="text-sm text-green-400 mt-2">No trouble codes.</p>
+    {% else %}<p class="text-sm text-stone-400 mt-2">Photo of a scan. Codes aren't read from photos.</p>{% endif %}
+    <div class="flex flex-wrap gap-2 mt-3">
+      <a class="btn-secondary text-sm inline-flex items-center" style="min-height:44px; padding:0 14px;" href="/ro/{{ ro.id }}/scans/{{ scan.id }}" target="_blank" rel="noopener">View report</a>
+      {% if sc.can_manage %}<form method="post" action="/ro/{{ ro.id }}/scans/{{ scan.id }}/hide"><input type="hidden" name="hidden" value="{{ '0' if scan.hidden else '1' }}">
+        <button type="submit" class="btn-secondary text-sm" style="min-height:44px; padding:0 14px;">{{ 'Show customer' if scan.hidden else 'Hide from customer' }}</button></form>{% endif %}
+    </div>
+    <details class="mt-2">
+      <summary class="text-sm text-stone-300" style="min-height:44px; display:flex; align-items:center; cursor:pointer;">More for this scan</summary>
+      <div class="flex flex-wrap gap-2 items-center">
+        <form method="post" action="/ro/{{ ro.id }}/scans/{{ scan.id }}/kind"><input type="hidden" name="kind" value="{{ other_kind }}">
+          <button type="submit" class="btn-secondary text-sm" style="min-height:44px; padding:0 14px;">Mark as {{ other_kind }}-scan</button></form>
+        {% if sc.can_manage %}<form method="post" action="/ro/{{ ro.id }}/scans/{{ scan.id }}/move" class="flex gap-2 items-center">
+          <input name="job" inputmode="numeric" class="form-input" style="min-height:44px; width:7rem;" placeholder="Job #" aria-label="Move to job number">
+          <button type="submit" class="btn-secondary text-sm" style="min-height:44px; padding:0 14px;">Move to another job</button></form>{% endif %}
+      </div>
+    </details>
+  </section>
+  {% endmacro %}
+
+  <div class="scan-grid">
+    {% if sc.pre %}{{ side('Pre-scan', sc.pre, sc.compare.pre, 'post') }}
+    {% else %}<section class="scan-side rounded-lg p-3" style="border:1px dashed var(--imp-line,#3a3340);"><div class="font-semibold">Pre-scan · not in yet</div><p class="text-sm text-stone-400 mt-1">Email the scan from the scan tool, or tap Upload scan. It lands here by the VIN.</p></section>{% endif %}
+    {% if sc.post %}{{ side('Post-scan', sc.post, sc.compare.post, 'pre') }}
+    {% else %}<section class="scan-side rounded-lg p-3" style="border:1px dashed var(--imp-line,#3a3340);"><div class="font-semibold">Post-scan · not in yet</div><p class="text-sm text-stone-400 mt-1">After the repair, run a scan and email it like the first one. Each pre-scan code then shows Cleared or Still there, and any new code shows as New.</p></section>{% endif %}
+  </div>
+  {% if sc.earlier %}
+  <div class="mt-3 text-sm">
+    <div class="text-xs text-stone-400 uppercase tracking-wide mb-1">Earlier scans on this job</div>
+    <ul style="list-style:none; padding:0; margin:0;">
+      {% for s in sc.earlier %}<li class="flex flex-wrap items-center gap-2 py-1">
+        <a href="/ro/{{ ro.id }}/scans/{{ s.id }}" target="_blank" rel="noopener" class="underline">{{ (s.kind or 'pre')|capitalize }}-scan · {{ scan_when(s.tested_at or s.created_at) }} · {{ s.code_list()|length }} codes</a>
+        <form method="post" action="/ro/{{ ro.id }}/scans/{{ s.id }}/kind"><input type="hidden" name="kind" value="{{ 'pre' if s.kind == 'post' else 'post' }}"><button class="text-xs underline text-stone-400" style="min-height:44px;">Mark as {{ 'pre' if s.kind == 'post' else 'post' }}-scan</button></form>
+      </li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <p class="text-stone-500 text-xs mt-2">Scans emailed from the scan tool land on the open job with the same VIN by themselves. If it can't tell which job, it asks once in Questions for you. Nothing is texted to the customer.</p>
+  {% if user.role in ("owner", "admin", "office") %}
+  <form method="post" action="/scans/import" class="mt-2"><input type="hidden" name="back" value="/ro/{{ ro.id }}">
+    <button type="submit" class="text-xs underline text-stone-400" style="min-height:44px;">Bring in past scan emails (last 90 days)</button></form>
+  {% if qp.get('scan_import') %}{% set parts = qp.get('scan_import').split('-') %}<p class="text-sm text-green-400" role="status">Checked {{ parts[0] }} scan email{{ 's' if parts[0] != '1' }}: {{ parts[1] if parts|length > 1 else 0 }} put on jobs, {{ parts[2] if parts|length > 2 else 0 }} waiting in Questions for you.</p>{% endif %}
+  {% endif %}
+  <style>.scan-grid{display:grid;gap:12px;grid-template-columns:1fr}@media(min-width:768px){.scan-grid{grid-template-columns:1fr 1fr}}</style>
+</div>

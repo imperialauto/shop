@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Scan report — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Scan report: which job?</h1>
+</div>
+<div class="page-body" style="max-width:720px; display:grid; gap:14px;">
+  {% if msg == 'kept' %}<p class="text-sm text-green-400" role="status">Kept in Email only. It isn't on any job.</p>{% endif %}
+  {% if msg == 'nojob' %}<p class="text-sm text-red-400" role="alert">Type a job number that exists, like 31.</p>{% endif %}
+  <div class="card">
+    <div class="font-semibold">{{ scan.vehicle_words }} · {{ (scan.kind or 'pre')|capitalize }}-scan · {{ when(scan.tested_at or scan.created_at) }}</div>
+    <div class="text-sm text-stone-400 mt-1">VIN {{ scan.vin or 'not readable' }} · {{ scan.code_list()|length }} code{{ 's' if scan.code_list()|length != 1 }}{% if scan.odometer %} · {{ '{:,}'.format(scan.odometer) }} mi{% endif %}</div>
+    <div class="text-sm mt-1">{% if scan.status == 'needs_job' %}Waiting on a job.{% elif scan.status == 'waiting' %}The report file is still downloading.{% elif scan.status == 'kept_out' %}Kept in Email only.{% elif scan.status == 'failed' %}The report file couldn't be downloaded: {{ scan.last_error }}{% endif %}</div>
+    {% if scan.data is not none %}<a class="btn-secondary text-sm inline-flex items-center mt-2" style="min-height:44px; padding:0 14px;" href="/scans/{{ scan.id }}/file" target="_blank" rel="noopener">View report</a>{% endif %}
+    {% if rows %}<ul class="mt-3" style="list-style:none; padding:0;">{% for r in rows %}<li class="text-sm py-1"><span class="font-mono">{{ r.code }}</span> · {{ r.module }} · {{ r.text }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% if user.role in ("owner", "admin", "office") and scan.status in ("needs_job", "kept_out", "failed") %}
+  <div class="card">
+    <div class="font-semibold mb-2">Put it on a job</div>
+    {% for ro in jobs %}
+    <form method="post" action="/scans/{{ scan.id }}/file" class="mb-2"><input type="hidden" name="job" value="{{ ro.id }}">
+      <button type="submit" class="btn-secondary text-sm w-full text-left" style="min-height:44px; padding:0 14px;">Job {{ ro.id }} · {{ first_name(ro.customer) }} · {{ ro.vehicle.label if ro.vehicle else '' }}{% if ro.vehicle and not ro.vehicle.vin %} (no VIN on file, this saves it){% endif %}</button></form>
+    {% endfor %}
+    <form method="post" action="/scans/{{ scan.id }}/file" class="flex gap-2 items-center mt-2">
+      <input name="job" inputmode="numeric" class="form-input" style="min-height:44px; width:8rem;" placeholder="Job #" aria-label="Job number">
+      <button type="submit" class="btn-secondary text-sm" style="min-height:44px; padding:0 14px;">Put it on this job</button></form>
+    {% if scan.status != 'kept_out' %}
+    <form method="post" action="/scans/{{ scan.id }}/file" class="mt-3"><input type="hidden" name="keep_out" value="1">
+      <button type="submit" class="text-sm underline text-stone-400" style="min-height:44px;">Not a customer car, keep it in Email only</button></form>
+    {% endif %}
+    <p class="text-xs text-stone-500 mt-2">Nothing is texted to the customer.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
