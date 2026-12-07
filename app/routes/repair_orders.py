@@ -116,7 +116,7 @@ def list_ros(request: Request, db: Session = Depends(get_db), status: str = "ope
     if not user:
         return RedirectResponse("/login", status_code=302)
 
-    # A PO off a parts receipt (IAC-PO-0021, PO 21...) goes straight to its job, open or closed. While the search
+    # A PO off a parts receipt (IAC-0021, IAC-PO-0021, PO 21...) goes straight to its job, open or closed. While the search
     # box is still being typed in (htmx), the job is listed instead, so "PO 2" doesn't jump before "PO 21" is done.
     po_job = po_numbers.parse(search)
     live = request.headers.get("HX-Request") == "true"

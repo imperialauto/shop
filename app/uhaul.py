@@ -13,7 +13,7 @@ step around the vendor portal and leaves the two steps that act at U-Haul to the
 2. Alert. A new request shows on Home and the U-Haul page. A roadside offer has an Open offer button to
    U-Haul's own page; accepting or passing there is the owner's tap. After 15 minutes with no answer
    it shows as missed (U-Haul gives it to someone else). Nothing here accepts, bids or declines at U-Haul.
-3. Job. "I took it" opens a fleet job for U-Haul with the job's PO (IAC-PO-...), and the request then
+3. Job. "I took it" opens a fleet job for U-Haul with the job's PO (IAC-...), and the request then
    moves En route, On site, Done, Back at shop, each stamped with the time, for port-to-port billing.
 4. Bill-out sheet. Built from the job's lines, parts receipts and those times, in U-Haul's layout:
    line 1 travel (labor code 91, hours OR miles, never both), then on-site labor, then parts, plus
