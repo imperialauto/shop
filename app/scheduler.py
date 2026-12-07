@@ -127,6 +127,23 @@ def start_board_catch_up() -> bool:
     return True
 
 
+async def idle_alerts_job():
+    """Every few minutes: phone reminders for anything waiting on the owner too long (app/idle_alerts.py)."""
+    import asyncio
+    from app import idle_alerts
+    await asyncio.to_thread(idle_alerts.run_check)
+
+
+def start_idle_alerts() -> bool:
+    """Only the idle reminders. Reads, and sends only to the owner's own devices. True when scheduled."""
+    from app import idle_alerts
+    scheduler.add_job(idle_alerts_job, "interval", seconds=int(idle_alerts.CHECK_EVERY.total_seconds()),
+                      id="idle_alerts_job", replace_existing=True, max_instances=1, coalesce=True)
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
 def start_scheduler():
     scheduler.add_job(followup_job, "cron", hour=9, minute=0, id="followup_job", replace_existing=True)
     scheduler.add_job(finance_rollover_job, "cron", hour=0, minute=15, id="finance_rollover_job", replace_existing=True)
