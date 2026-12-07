@@ -542,16 +542,21 @@ def flows(page, device):
             # Home shows only the top few; the full queue lives on the Needs you page.
             page.goto(BASE + "/dashboard/inbox")
             before = page.locator("button[value=approve]").count()
-        page.locator("details summary", has_text=name).first.click()
+        row = page.locator("details[data-queue-item]", has=page.locator("summary", has_text=name)).first
+        item_id = row.get_attribute("data-queue-item")
+        row.locator("summary").first.click()
         page.locator("details[open] textarea[name=reply_text]").first.fill("Edited test reply")
-        page.locator("details[open] button[value=approve]").first.click()
+        # Let the send finish before leaving the page (the form posts in place, so wait on its reply).
+        with page.expect_response(lambda r: f"/dispatch/{item_id}/decide" in r.url and r.request.method == "POST") as sent_reply:
+            page.locator("details[open] button[value=approve]").first.click()
+        assert sent_reply.value.status < 400, f"send refused: {sent_reply.value.status}"
         page.wait_for_load_state("networkidle")
         page.goto(BASE + ("/dashboard?view=urgent" if device == "phone" else "/dashboard/inbox"))
         # The queue shows at most 25 rows, so once more than 25 wait, sending one lets the next one in and the
         # button count stays the same. Check the thing that matters: this customer's message no longer waits on
-        # us. Their row may stay as "You replied · waiting on them", but it no longer has a Send button.
-        rows = page.locator("details", has=page.locator("summary", has_text=name))
-        assert rows.locator("button[value=approve]").count() == 0, "item still waiting after sending"
+        # us. Its row may stay as "You replied · waiting on them", but it no longer has a Send button.
+        sent = page.locator(f"details[data-queue-item='{item_id}'] button[value=approve]").count()
+        assert sent == 0, f"item {item_id} ({name}) still waiting after sending"
         assert page.locator("button[value=approve]").count() <= before, "sending added a waiting item"
 
     def signature():
