@@ -169,6 +169,15 @@ for _name in ("old-battery.png", "new-battery.png"):
 db.add(CustomerLink(repair_order_id=12, photo_notes=_json.dumps({
     str(_pair[0]): {"caption": "Old battery, corroded posts", "area": "", "stage": "before"},
     str(_pair[1]): {"caption": "New battery installed", "area": "", "stage": "after"}})))
+
+# A made-up LAUNCH scan report waiting for its job (Dec 7), so the scan's own page is walked through on a phone and a
+# computer. Its VIN is the made-up Escalade's above, so the page offers job 11.
+from app.scan_reports import ScanReport
+db.add(ScanReport(id=1, status="waiting", source="email", subject="Pre-Repair Report", vin="TESTVIN0000000006",
+                  year=2012, make="Cadillac", model="Escalade", odometer=150123, tool="LAUNCH", report_type="codes",
+                  codes='[{"system": "Engine", "code": "P0300", "text": "Random/Multiple Cylinder Misfire Detected", "state": "Current"}]',
+                  ok_systems="[]", fingerprint="walkthrough-scan-1", filename="pre-repair.pdf", content_type="application/pdf",
+                  data=b"%PDF-1.4\n%walkthrough\n", size=24))
 db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text
