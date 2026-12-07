@@ -1181,6 +1181,48 @@ def flows(page, device):
         assert "reply=" not in page.url, page.url
         assert not errors, errors
     step("text alert reply sheet: right job, money, send once, locks", device, reply_sheet)
+    def phone_alerts():
+        # A customer text reaches the owner's device: the dashboard tries the alert right away and Settings shows
+        # how it went. The device is made up, so Apple turns it away; a real phone shows "Working" instead.
+        import base64, time as _time, uuid
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives import serialization
+        page.goto(BASE + "/settings")
+        if "/login" in page.url:
+            login()
+        made = page.request.post(BASE + "/app/push/setup", max_redirects=0)
+        assert made.status in (303, 200), made.status
+        point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        endpoint = f"https://web.push.apple.com/walkthrough-{device}-{uuid.uuid4().hex}"
+        sub = page.request.post(BASE + "/app/push/subscribe", data={"endpoint": endpoint,
+                                "keys": {"p256dh": b64(point), "auth": b64(uuid.uuid4().bytes)}})
+        assert sub.ok, sub.text()
+        page.goto(BASE + "/settings")
+        devices = page.locator("[data-push-devices] [data-push-device]")
+        assert devices.count() >= 1, "Settings doesn't list this device"
+        assert "No alert sent yet" in devices.first.inner_text(), devices.first.inner_text()
+        words = f"Is my truck ready yet? ({device} alert check)"
+        sent = page.request.post(BASE + "/internal/dispatch/intake",
+                                 headers={"X-Internal-Key": "walkthrough-task-fixture-key"},
+                                 data={"conversationId": f"walk-alerts-{device}", "messageId": uuid.uuid4().hex,
+                                       "phone": "+16025550142", "body": words, "contactName": "Alert Check"})
+        assert sent.ok, sent.text()
+        state = ""
+        for _ in range(30):  # the alert goes out from the background, a moment after the text is saved
+            page.goto(BASE + "/settings")
+            state = page.locator("[data-push-devices] [data-push-device]").first.inner_text()
+            if "No alert sent yet" not in state:
+                break
+            _time.sleep(1)
+        assert "No alert sent yet" not in state, "no alert was tried for the customer text: " + state
+        assert "iPhone or iPad" in state, state
+        measure(page, "settings-alert-devices", device, 200, [])
+        page.goto(BASE + "/dashboard/inbox")  # where the alert opens
+        assert "Alert Check" in page.inner_text("body") or words in page.inner_text("body"), "the text isn't where the alert opens"
+        measure(page, "alert-opens-inbox", device, 200, [])
+    step("a customer text alerts the owner's device and shows in Settings", device, phone_alerts)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
