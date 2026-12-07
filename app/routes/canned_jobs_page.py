@@ -56,7 +56,8 @@ async def update(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/ro/{ro_id}/add-package")
 def add_package(request: Request, ro_id: int, package: str = Form(""), db: Session = Depends(get_db)):
-    """Same rules as adding one line by hand: any signed-in staff, never onto a sent or signed invoice."""
+    """Same rules as adding one line by hand: any signed-in staff, never onto a finished or closed job or a sent or
+    signed invoice."""
     try:
         user = get_current_user(request, db)
     except HTTPException:
@@ -66,6 +67,9 @@ def add_package(request: Request, ro_id: int, package: str = Form(""), db: Sessi
     ro = db.query(RepairOrder).filter(RepairOrder.id == ro_id).first()
     if not ro:
         raise HTTPException(404, "Job not found.")
+    from app import ro_status_policy
+    if ro_status_policy.lines_locked(ro):
+        return RedirectResponse(f"/ro/{ro_id}?line_error=closed#line-items", status_code=303)
     invoice = next((inv for inv in ro.invoices if inv.status != "void"), None)
     if invoice and (invoice.status != "draft" or invoice.customer_signed_at):
         return RedirectResponse(f"/ro/{ro_id}?line_error=invoiced#line-items", status_code=303)
