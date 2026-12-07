@@ -17,7 +17,10 @@ What gets sent (to every active owner login's devices), all from one place, the 
 - a queue item lands in Needs you (new, moved to needs_owner, or a newer customer message on one),
 - the customer answers estimate lines (website_alerts.queue_decision's item),
 - a payment or deposit is recorded,
-- a web booking arrives (website_alerts.queue's booking item).
+- a web booking arrives (website_alerts.queue's booking item),
+- a staff login (like Julie) asks the owner a question (app/owner_questions.py staff_ask).
+And one alert that goes to someone else: when the owner answers a staff question, the asker's own devices
+get it, not the owner's.
 Alerts carry a name and a short summary; phone numbers and email addresses are scrubbed out.
 Sending happens in one background thread after the change commits; it never raises into the caller.
 """
@@ -453,13 +456,14 @@ def _run(events: list[dict]) -> None:
         return
     with _factory()() as db:
         try:
-            alerts = build_alerts(db, events)
-            if not alerts:
-                return
-            subs = active_subs(db)
-            if not subs:
-                return
-            for data, urgency in alerts:
+            for e in events:
+                if e["kind"] == "answer":  # to the person who asked, never the owner's devices
+                    asker = active_subs(db, e["user_id"]) if e.get("user_id") else []
+                    if asker:
+                        deliver(db, asker, answer_alert(db, e), "normal")
+            alerts = build_alerts(db, [e for e in events if e["kind"] != "answer"])
+            subs = active_subs(db) if alerts else []
+            for data, urgency in alerts if subs else []:
                 deliver(db, subs, data, urgency)
             db.commit()
         except Exception:  # noqa: BLE001
@@ -485,13 +489,32 @@ def _web_order(key: str) -> str:
     return m.group(1) if m else ""
 
 
+def _owner_first(db: Session) -> str:
+    from app.models import User
+    from app.owner_questions import first_name
+    owner = db.query(User).filter(User.role == "owner", User.is_active.isnot(False)).order_by(User.id).first()
+    return (first_name(owner) if owner else "") or "The owner"
+
+
+def answer_alert(db: Session, e: dict) -> dict:
+    """What the asker's phone shows when the owner answers: his answer up top, their question under it."""
+    return payload(f"{_owner_first(db)} answered: {e.get('answer', '')}", e.get("question", ""),
+                   f"/questions#mine-{e['id']}", f"answer-{e['id']}")
+
+
 def build_alerts(db: Session, events: list[dict]) -> list[tuple[dict, str]]:
     """[(payload, urgency)] for one committed change. Many Needs-you items at once become one alert."""
     alerts: list[tuple[dict, str]] = []
     queue_items = [e for e in events if e["kind"] == "queue"]
     for e in events:
         kind = e["kind"]
-        if kind == "booking":
+        if kind == "question":
+            head = f"{e.get('name') or 'Staff'} asked" + (f": {e['about']}" if e.get("about") else "")
+            if e.get("urgent"):
+                head += ", customer waiting"
+            alerts.append((payload(head, e.get("question", ""), f"/questions#question-{e['id']}", f"question-{e['id']}"),
+                           "high" if e.get("urgent") else "normal"))
+        elif kind == "booking":
             order = _web_order(e["key"])
             who = _name(db, e.get("customer_id")) or "a customer"
             alerts.append((payload(f"New web booking: {who}", e.get("summary", ""),
@@ -549,6 +572,30 @@ def _item_event(obj, kind: str) -> dict:
             "urgent": (obj.urgency or "normal") != "normal"}
 
 
+def _question_events(session) -> list[dict]:
+    """A staff question just asked (to the owner), or the owner's answer to one (to the asker)."""
+    from app.imperial_task_model import QUESTION_CATEGORY, ImperialTask
+    from app.owner_questions import ANSWERED, STAFF_SOURCE, URGENT, WAITING, info
+    found = []
+    for obj in session.new:
+        if isinstance(obj, ImperialTask) and obj.id is not None and obj.category == QUESTION_CATEGORY \
+                and obj.source == STAFF_SOURCE and obj.status == WAITING:
+            data = info(obj)
+            found.append({"kind": "question", "id": obj.id, "name": data.get("asker_name") or "Staff",
+                          "about": data.get("about") or "", "question": data.get("question") or obj.title,
+                          "urgent": obj.priority == URGENT})
+    for obj in session.dirty:
+        if not isinstance(obj, ImperialTask) or obj.id is None or obj.category != QUESTION_CATEGORY \
+                or obj.source != STAFF_SOURCE or obj.status != ANSWERED:
+            continue
+        attrs = inspect(obj).attrs
+        if attrs.status.history.has_changes() or attrs.details.history.has_changes():  # answered, or answer changed
+            data = info(obj)
+            found.append({"kind": "answer", "id": obj.id, "user_id": data.get("asker_id"),
+                          "answer": data.get("answer") or "", "question": data.get("question") or obj.title})
+    return found
+
+
 def _collect(session, flush_context) -> None:
     if not enabled(lookup=False):  # never a database read inside someone else's save
         return
@@ -569,6 +616,7 @@ def _collect(session, flush_context) -> None:
             elif isinstance(obj, JobDeposit) and obj.id is not None:
                 found.append({"kind": "deposit", "id": obj.id, "ro_id": obj.repair_order_id,
                               "amount": float(obj.amount or 0), "method": obj.method or ""})
+        found.extend(_question_events(session))
         for obj in session.dirty:
             if not isinstance(obj, DispatchItem) or obj.id is None or obj.status != "needs_owner":
                 continue

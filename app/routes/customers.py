@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from app import staff_guide
 from app.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -206,6 +207,7 @@ def view_customer(request: Request, customer_id: int, db: Session = Depends(get_
     customer = db.query(Customer).filter(Customer.id == customer_id).first()
     if not customer:
         raise HTTPException(status_code=404)
+    staff_guide.mark_done(db, user, "lookup")
     file = customer_file.build(db, customer)
     show = request.query_params.get("show", "all")
     if show not in file["counts"]:

@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.appointment_model import Appointment, BookingSlot
-from app.appointments import PHOENIX, AppointmentWindow, overlaps
+from app.appointments import PHOENIX, AppointmentWindow, overlaps, resource_key
 from app.models import RepairOrder
 
 ACTIVE = ("tentative", "confirmed")
@@ -195,7 +195,7 @@ def calendar_sections(db: Session, now: datetime, may_change: bool, may_mark_mis
 def known_bays(db: Session) -> list[str]:
     ids = {r for (r,) in db.query(Appointment.resource_id).filter(Appointment.status.in_(ACTIVE)).distinct()}
     ids |= {r for (r,) in db.query(BookingSlot.resource_id).filter(BookingSlot.removed_at.is_(None)).distinct()}
-    ids = {i.strip().casefold() for i in ids if i and i.strip()}
+    ids = {resource_key(i) for i in ids if i and i.strip()}  # "Bay 1", "bay-1" and " bay 1 " are one bay
     return sorted(ids or {DEFAULT_BAY})
 
 
@@ -223,17 +223,18 @@ def schedule_view(db: Session, order: RepairOrder, now: datetime, hours: dict, b
     where = "mobile" if where == "mobile" else "shop"
     travel = travel if travel in TRAVEL_CHOICES else 30
     bays = known_bays(db)
-    bay = (bay or "").strip().casefold() or bays[0]
+    bay = resource_key(bay) or bays[0]
     if bay not in bays:
         bays.append(bay)
     travel_used = travel if where == "mobile" else 0
     buffer_used = buffer if where == "shop" else 0
     today = now.astimezone(PHOENIX).date()
     horizon_end = datetime.combine(today + timedelta(days=DAYS_AHEAD + 1), time(), PHOENIX)
-    busy_rows = db.query(Appointment).filter(
-        Appointment.status.in_(ACTIVE), Appointment.resource_id == bay,
+    busy_rows = [a for a in db.query(Appointment).filter(
+        Appointment.status.in_(ACTIVE),
         Appointment.ends_at >= (now - timedelta(days=1)).astimezone(timezone.utc),
         Appointment.starts_at <= horizon_end.astimezone(timezone.utc)).order_by(Appointment.starts_at).all()
+        if resource_key(a.resource_id) == bay]
     busy_jobs = jobs_for(db, busy_rows)
     busy = [AppointmentWindow(aware(a.starts_at), aware(a.ends_at), a.resource_id,
                               a.travel_before_minutes or 0, a.buffer_after_minutes or 0) for a in busy_rows]

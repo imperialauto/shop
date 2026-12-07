@@ -404,6 +404,101 @@ def flows(page, device):
         assert office.goto(BASE + "/live/control").status == 403
         office.context.close()
 
+    def office_guide():
+        """Julie's guided tips: pill, panel, a ringed control per page, real actions tick lessons off, off switch."""
+        # The owner turns her tips (back) on from Settings, Team, so both screen sizes start with tips on.
+        r = page.request.post(BASE + "/settings/users/3/guide", form={"on": "1"}, max_redirects=0)
+        assert r.status == 303 and "user_saved=tips_on" in r.headers["location"], (r.status, r.headers.get("location"))
+        ctx = page.context.browser.new_context(viewport=page.viewport_size)
+        office = ctx.new_page()
+        errors = []
+        office.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        office.goto(BASE + "/login")
+        office.fill("[name=username]", "office")
+        office.fill("[name=password]", "walkthrough-only-pass")
+        office.click("button[type=submit]")
+        office.wait_for_load_state()
+
+        def guide_state():
+            return json.loads(office.locator("#sg-state").text_content())
+
+        office.goto(BASE + "/dashboard", wait_until="networkidle")
+        before = guide_state()
+        pill = office.locator("[data-guide-open]:visible").first
+        expect(pill).to_be_visible()
+        assert f"{before['count']}" in pill.inner_text(), pill.inner_text()
+        tip = office.locator("#sg-tip")
+        expect(tip).to_be_visible()
+        page_w = office.viewport_size["width"]
+        box = tip.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= page_w + 1, box
+        office.screenshot(path=str(OUT / f"{device}-guide-tip.png"))
+        pill.click()
+        panel = office.locator("#sg-panel")
+        expect(panel).to_be_visible()
+        assert office.locator("#sg-list li").count() == 5
+        office.screenshot(path=str(OUT / f"{device}-guide-panel.png"))
+
+        # Pick "Look up a customer": Customers rings the search box; opening a file ticks it off.
+        office.locator("[data-lesson=lookup]").click()
+        office.goto(BASE + "/customers/", wait_until="networkidle")
+        if "lookup" not in before["done"]:
+            expect(office.locator("input[name=search].sg-ring")).to_be_visible()
+            assert "step 1 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-customers.png"))
+        office.goto(BASE + "/customers/1", wait_until="networkidle")
+        office.goto(BASE + "/invoices/", wait_until="networkidle")
+        after = guide_state()
+        assert "lookup" in after["done"] and "payment" in after["done"], after
+        assert after["count"] == len(set(before["done"]) | {"lookup", "payment"}), (before, after)
+
+        # Pick "Send a quote for approval" on a job: the line items get the ring, and nothing is ticked by browsing.
+        office.goto(BASE + "/ro/1", wait_until="networkidle")
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("[data-lesson=quote]").click()
+        if "quote" not in after["done"]:
+            expect(office.locator("#line-items.sg-ring")).to_be_visible()
+            office.locator("#sg-next").click()
+            assert "step 2 of 4" in office.locator("#sg-tip-head").inner_text()
+            office.screenshot(path=str(OUT / f"{device}-guide-job.png"))
+        assert guide_state()["count"] == after["count"]
+
+        # "Hide tips for now" hides the card; she turns tips off and the Guide goes away.
+        office.locator("#sg-hide").click()
+        expect(tip).to_be_hidden()
+        office.locator("[data-guide-open]:visible").first.click()
+        office.locator("#sg-panel .sg-switch").click()
+        office.wait_for_load_state("networkidle")
+        expect(office.locator("#sg-panel")).to_have_count(0)
+        expect(office.locator("[data-guide-open]")).to_have_count(0)
+        assert not errors, errors
+        ctx.close()
+
+    def office_asks_owner():
+        # Julie's login asks from a job, the owner answers on Questions, the answer comes back to her.
+        office = sign_in("office")
+        words = f"Walkthrough question from the {device}: can Pat pick up at 5?"
+        office.goto(f"{BASE}/ro/{context['ro']}")
+        office.locator("#ask-owner summary").click()
+        office.fill("#ask-owner textarea[name=question]", words)
+        office.check("#ask-owner input[name=customer_waiting]")
+        office.click("#ask-owner button[type=submit]")
+        settle(office)
+        assert "Sent to Test." in office.inner_text("#ask-owner"), office.inner_text("#ask-owner")
+        page.goto(BASE + "/questions")
+        item = page.locator(".q-item", has_text=words)
+        assert "From Test" in item.inner_text() and "Customer waiting" in item.inner_text(), item.inner_text()
+        item.locator("input[name=answer]").fill(f"Yes, 5 works ({device})")
+        item.locator("form.q-own button").click()
+        settle()
+        office.goto(BASE + "/questions")
+        mine = office.locator(".q-item", has_text=words)
+        assert f"Yes, 5 works ({device})" in mine.inner_text(), mine.inner_text()
+        mine.locator("button", has_text="Got it, clear").click()
+        settle(office)
+        assert words not in office.inner_text("body")
+        office.context.close()
+
     def new_login_must_change_password():
         name = "newhire" + device[0]
         temporary, chosen = "temporary-pass-only", "my-own-new-password"
@@ -789,7 +884,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("office limits", office_limits), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 
@@ -892,6 +987,39 @@ def flows(page, device):
         send.scroll_into_view_if_needed()
         assert send.bounding_box()["x"] + send.bounding_box()["width"] <= page.viewport_size["width"], "Send is off the screen"
     step("email: new email form fits", device, email_compose_fields)
+
+    def uhaul_email_intake():
+        # Dec 4: a U-Haul email in the dashboard inbox lands on the U-Haul page by itself, and older ones come in
+        # with one tap. Made-up mailbox; nothing is sent or done at U-Haul.
+        page.goto(BASE + "/uhaul")
+        live = page.get_by_role("link", name=re.compile("Jordan Sample"))
+        assert live.count() >= 1, "the new U-Haul email is not on the U-Haul page"
+        button = page.get_by_role("button", name="Bring in U-Haul emails")
+        button.scroll_into_view_if_needed()
+        box = button.bounding_box()
+        assert box["x"] + box["width"] <= page.viewport_size["width"], "Bring in U-Haul emails is off the screen"
+        assert box["height"] >= 40, "Bring in U-Haul emails is too small to tap"
+        button.click()
+        page.wait_for_selector("text=Checked 4 U-Haul emails from the last 30 days")
+        body = page.inner_text("body")
+        # the phone runs first and adds the two older requests; the computer finds them already there
+        assert ("2 new requests added, 1 already here." in body) or ("0 new requests added, 3 already here." in body), body[:600]
+        assert "478-00555CC" in body, "the older repair PO email did not come in"
+        html = page.content()  # the two-day-old roadside offer reads as missed, under the closed Missed list
+        assert "Casey Example" in html, "the older roadside email did not come in"
+        assert "Please upload COI" not in html, "a non-request email was filed"
+        measure(page, "uhaul-after-import", device, 200, [])
+        page.locator("a[href^='/uhaul/']", has_text="Jordan Sample").first.click()
+        page.wait_for_url(re.compile(r"/uhaul/\d+"))
+        settle()  # the app shell loads the request in place
+        email = page.get_by_role("link", name="Open the email")
+        email.wait_for(timeout=15000)
+        assert email.count() == 1, "the owner has no link to the email"
+        measure(page, "uhaul-emailed-request", device, 200, [])
+        email.click()
+        page.wait_for_url("**/mail/t/*")
+        assert "Jordan Sample" in page.inner_text("body"), "the email did not open"
+    step("U-Haul: emails land on the U-Haul page", device, uhaul_email_intake)
 
     def customer_link_shows_work():
         """The customer's own link, opened with no dashboard sign-in: items, prices, totals, the approve button
