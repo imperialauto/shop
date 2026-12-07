@@ -334,13 +334,12 @@ def unread_total(db: Session) -> int:
 def _file_scans(db, log) -> None:
     """After each mailbox check: download and file waiting scan tool reports (app/scan_reports.py).
     A failure here never stops the mail check."""
-    from sqlalchemy.exc import SQLAlchemyError
     from app import scan_reports
     try:
         counts = scan_reports.process_waiting(db)
         db.commit()
         if any(counts.values()):
             log.info("scan_reports: %s", counts)
-    except SQLAlchemyError as e:
+    except Exception as e:  # never stops the mail check
         db.rollback()
         log.warning("scan_reports skipped: %s", e.__class__.__name__)
