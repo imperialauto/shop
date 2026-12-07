@@ -37,6 +37,9 @@
         <label class="text-xs text-stone-300 inline-flex items-center gap-2" style="min-height:44px;"><input type="checkbox" name="visibility" value="customer" checked> Customer sees it</label>
         {% endif %}
         <input name="caption" class="form-input" style="min-height:44px; flex:1 1 180px;" maxlength="140" placeholder="What it shows (optional)" aria-label="What the {{ job.name }} photos show">
+        <select name="stage" class="form-select" style="min-height:44px; font-size:16px;" aria-label="Before or after the {{ job.name }} repair">
+          <option value="">Not before or after</option><option value="before">Before the repair</option><option value="after">After the repair</option>
+        </select>
         <noscript><button type="submit" class="btn-primary" style="min-height:44px">Upload</button></noscript>
         <span class="text-xs" data-job-note="{{ job.name }}" role="status" style="flex-basis:100%;"></span>
       </form>
@@ -118,6 +121,7 @@
             note.textContent = n ? ('Saved ' + n + ' file' + (n === 1 ? '' : 's') + (bad ? '. Not saved: ' + bad : '. Nothing was texted.')) : ('Nothing was saved: ' + (bad || 'try again'));
             pick.value = '';
             if (n && form.querySelector('[name=caption]')) form.querySelector('[name=caption]').value = '';
+            if (n && form.querySelector('[name=stage]')) form.querySelector('[name=stage]').value = '';
             if (n && window.refreshPhotosCard) window.refreshPhotosCard();
           };
           xhr.send(data);

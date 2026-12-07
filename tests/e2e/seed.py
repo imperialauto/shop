@@ -147,6 +147,29 @@ for n in (20, 21, 22, 23):
                         draft_reply="It should be ready after 4.", approval_reasons='["customer_reply"]',
                         updated_at=now - timedelta(days=1, minutes=n), created_at=now - timedelta(days=1, minutes=n)))
 db.commit()
+# A made-up finished battery job (Dec 7): the repair report on the customer's link. The shop-only tech notes hold a
+# price and a reminder that must never reach the customer; a before and an after photo pair up under the repair.
+from app.customer_links import CustomerLink
+import json as _json
+db.add(RepairOrder(id=12, customer_id=6, vehicle_id=6, status="complete", concern="Slow crank in the morning",
+                   public_token="walkthrough-report-token",
+                   tech_notes="[Dec 07 09:15 AM Jae] Battery cost us $142 at AutoZone\n[Dec 07 09:20 AM Jae] Ask him about the gas cap"))
+db.flush()
+db.add(LineItem(repair_order_id=12, description="[Battery] Battery replacement", item_type="labor", quantity=1,
+                unit_price=75.0, approval="approved"))
+_png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                     "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d8e1b30000000049454e44ae426082")
+_pair = []
+for _name in ("old-battery.png", "new-battery.png"):
+    _att = RoAttachment(repair_order_id=12, estimate_job="Battery", filename=_name, content_type="image/png", size=len(_png),
+                        visibility="customer", uploaded_by="walkthrough", data=_png)
+    db.add(_att)
+    db.flush()
+    _pair.append(_att.id)
+db.add(CustomerLink(repair_order_id=12, photo_notes=_json.dumps({
+    str(_pair[0]): {"caption": "Old battery, corroded posts", "area": "", "stage": "before"},
+    str(_pair[1]): {"caption": "New battery installed", "area": "", "stage": "after"}})))
+
 # A made-up LAUNCH scan report waiting for its job (Dec 7), so the scan's own page is walked through on a phone and a
 # computer. Its VIN is the made-up Escalade's above, so the page offers job 11.
 from app.scan_reports import ScanReport

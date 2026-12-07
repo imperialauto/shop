@@ -13,7 +13,7 @@ OWNER_ONLY = ("/finance", "/changes", "/settings/users", "/settings/phone-times"
 ADMIN_ONLY = ("/live", "/dispatch/sending", "/dispatch/policies")
 OFFICE = ("/my-day", "/board", "/dashboard", "/questions", "/customers", "/vehicles", "/ro", "/appointments", "/invoices", "/estimates", "/dispatch", "/ai", "/settings", "/uhaul", "/messages", "/notifications", "/app", "/scans")
 TECH_READ = re.compile(r"^/(my-day|board(/panel|/manage)?|ro(/board|/|/\d+(/vehicles|/attachments/\d+|/scans/\d+|/ai-review/\d+(/status)?)?)?|vehicles/\d+|appointments/?|appointments/calendar|uhaul(/\d+)?|settings(/security)?|app/pulse|app/push/key)$")
-TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|scans(/\d+/kind)?|inspection(/checklist)?|receipts|parts/\d+/arrived|trip/(step|where|times|arrived)|ai-review(/\d+/(approve|reject|retry|cancel))?)|uhaul/\d+/(step|where|arrived)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable)|app/push/(subscribe|unsubscribe|test))$")
+TECH_WRITE = re.compile(r"^/(board/todos(/\d+)?|board/timers(/[0-9a-f]{1,16})?|board/clock/\d+|ro/\d+/(clock|update-status|update-notes|report(/\d+/delete)?|add-line-item|add-package|lines/\d+/(complete|reopen)|attachments|scans(/\d+/kind)?|inspection(/checklist)?|receipts|parts/\d+/arrived|trip/(step|where|times|arrived)|ai-review(/\d+/(approve|reject|retry|cancel))?)|uhaul/\d+/(step|where|arrived)|ai/[a-z-]+/\d+|settings/change-password|settings/security/(start|confirm|disable)|app/push/(subscribe|unsubscribe|test))$")
 PASSWORD_CHANGE_PATHS = ("/settings", "/settings/change-password", "/logout")
 
 
