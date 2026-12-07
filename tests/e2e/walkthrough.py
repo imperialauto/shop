@@ -1132,6 +1132,56 @@ def flows(page, device):
             visitor_context.close()
     step("photos and videos on each job, on her link and approval page", device, job_photos_and_videos)
 
+    def reply_sheet():
+        # The screen a text alert opens: right customer and job, money that adds up, the job link goes into the
+        # reply, Send answers once, and the sheet locks when someone else answers while it's open.
+        answer, other = (20, 22) if device == "phone" else (21, 23)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/dashboard/inbox?reply={answer}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        expect(sheet).to_be_visible()
+        text = sheet.inner_text()
+        assert "Robin" in text and "2016 BMW X3" in text, text[:300]
+        assert f"(sheet {answer})" in text, "the sheet shows another text"
+        money = sheet.locator(".rs-money").inner_text().replace("\n", " ")
+        assert "$300.00" in money and "$100.00" in money and "$200.00" in money, money
+        box, width = sheet.bounding_box(), page.viewport_size["width"]
+        assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, box
+        if device == "desktop":
+            assert box["width"] <= 540, "the sheet should be a centred card on a computer"
+        measure(page, "reply-sheet-open", device, 200, [])
+        reply = sheet.locator("textarea[name=reply_text]")
+        assert "ready after 4" in reply.input_value(), "suggested reply missing"
+        sheet.get_by_role("button", name="Job link").click()
+        assert "/status/walkthrough-reply-sheet-token" in reply.input_value(), reply.input_value()
+        reply.fill("Walkthrough reply: ready after 4.")
+        sheet.get_by_role("button", name="Send to Robin").click()
+        expect(page.locator(".rs-done")).to_contain_text("answered", timeout=15000)
+        expect(page.locator("section.rs button.rs-send")).to_be_disabled()
+        again = page.request.post(f"{BASE}/dispatch/{answer}/decide", headers={"Accept": "application/json"},
+                                  form={"decision": "approve", "expected_message_id": f"MSGsheet{answer}",
+                                        "reply_text": "second tap", "next": "/dashboard/inbox"}, max_redirects=0)
+        assert again.status == 409, f"a second send was not refused: {again.status}"
+        measure(page, "reply-sheet-sent", device, 200, [])
+
+        page.goto(f"{BASE}/dashboard/inbox?reply={other}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        sheet.locator("textarea[name=reply_text]").fill("This should never go out.")
+        closed = page.request.post(f"{BASE}/dispatch/{other}/decide", headers={"Accept": "application/json"},
+                                   form={"decision": "decline", "expected_message_id": f"MSGsheet{other}",
+                                         "next": "/dashboard/inbox"}, max_redirects=0)
+        assert closed.status in (200, 303), closed.status
+        page.evaluate("document.dispatchEvent(new Event('app:changed'))")
+        expect(page.locator("[data-sheet-live]")).to_contain_text("already answered", timeout=10000)
+        expect(sheet.get_by_role("button", name="Send to Robin")).to_be_disabled()
+        measure(page, "reply-sheet-locked", device, 200, [])
+        page.locator("[data-sheet-close]").last.click()
+        expect(page.locator("section.rs")).to_have_count(0)
+        assert "reply=" not in page.url, page.url
+        assert not errors, errors
+    step("text alert reply sheet: right job, money, send once, locks", device, reply_sheet)
+
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},
                   "desktop": {"viewport": {"width": 1440, "height": 900}}}
