@@ -14,7 +14,7 @@ from app.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from app.appointment_model import Appointment, BookingSlot
-from app.appointments import AppointmentValidationError, AppointmentWindow, PHOENIX, validate_open_hours
+from app.appointments import AppointmentValidationError, AppointmentWindow, PHOENIX, canonical_resource, resource_key, validate_open_hours
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import RepairOrder
@@ -72,7 +72,7 @@ def open_slots(db: Session, now: datetime) -> list[BookingSlot]:
         Appointment.starts_at < slots[-1].ends_at + timedelta(hours=4),
     ).all()
     return [slot for slot in slots if not any(
-        item.resource_id == slot.resource_id
+        resource_key(item.resource_id) == resource_key(slot.resource_id)
         and utc(item.starts_at) - timedelta(minutes=item.travel_before_minutes or 0) < utc(slot.ends_at)
         and utc(slot.starts_at) < utc(item.ends_at) + timedelta(minutes=item.buffer_after_minutes or 0)
         for item in active
@@ -122,7 +122,7 @@ class SlotInput(BaseModel):
     @field_validator("resource_id")
     @classmethod
     def normalize_resource(cls, value):
-        value = value.strip().casefold()
+        value = canonical_resource(value)
         if not value:
             raise ValueError("A technician or bay is required.")
         return value
@@ -177,12 +177,11 @@ def add_slot(payload: SlotInput, request: Request, db: Session = Depends(get_db)
     except AppointmentValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
     starts_at, ends_at = utc(payload.starts_at), utc(payload.ends_at)
-    duplicate = db.query(BookingSlot).filter(
+    duplicate = next((slot for slot in db.query(BookingSlot).filter(
         BookingSlot.removed_at.is_(None),
-        BookingSlot.resource_id == payload.resource_id,
         BookingSlot.starts_at < ends_at,
         BookingSlot.ends_at > starts_at,
-    ).first()
+    ).all() if resource_key(slot.resource_id) == resource_key(payload.resource_id)), None)
     if duplicate:
         raise HTTPException(409, "That time overlaps an open time already listed.")
     slot = BookingSlot(resource_id=payload.resource_id, starts_at=starts_at, ends_at=ends_at)

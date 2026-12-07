@@ -149,6 +149,9 @@ def apply_to_job(db: Session, ro: RepairOrder, actor: str = "system") -> list[st
         referral.friend_ro_id, referral.discount_line_id = ro.id, line.id
         added.append(REFERRAL_LINE)
     if not any(li.description == CREDIT_LINE and li.item_type == DISCOUNT for li in ro.line_items):
+        # Lock the customer's row until commit (PostgreSQL), so two invoices made at once for the same
+        # customer can't both read the same $25 and both use it. The second waits, then reads what's left.
+        db.query(Customer.id).filter(Customer.id == ro.customer_id).with_for_update().first()
         balance = credit_balance(db, ro.customer_id)
         owed = round(sum(li.total for li in ro.line_items if li.billable), 2)
         use = round(min(balance, owed), 2)
