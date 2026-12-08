@@ -30,7 +30,10 @@ def fleet_label(customer) -> str:
     name = (getattr(customer, "fleet_name", None) or "").strip()
     if name:
         return name
-    return " ".join(p for p in ((customer.first_name or "").strip(), (customer.last_name or "").strip()) if p)
+    # A record still named "Unknown (4220)" shows no name rather than the placeholder (found Dec 8 on job 34).
+    from app.name_finder import placeholder
+    parts = ((customer.first_name or "").strip(), (customer.last_name or "").strip())
+    return " ".join(p for p in parts if p and not placeholder(p))
 
 
 def shows(db, ro, link_settings: dict | None = None) -> bool:

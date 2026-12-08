@@ -28,7 +28,7 @@ from app.routes import costs as cost_routes
 from app.routes import app_live
 from app.routes import tech_link_page
 from app import agent_keys, agent_connector, appointment_feed
-from app.scheduler import start_board_catch_up, start_idle_alerts, start_mail_sync, start_scheduler
+from app.scheduler import start_board_catch_up, start_idle_alerts, start_mail_sync, start_scheduler, start_vehicle_details
 
 import os
 import time
@@ -329,6 +329,13 @@ def startup():
                 logging.getLogger("uvicorn.error").info("idle alerts scheduled")
         except Exception:  # noqa: BLE001
             logging.getLogger("uvicorn.error").warning("idle alerts not scheduled", exc_info=True)
+    # Year, model, trim and engine from the VIN where they're blank, every six hours (VEHICLE_DETAILS=off stops it).
+    if not app.state.read_only and os.getenv("VEHICLE_DETAILS", "on").strip().lower() != "off":
+        try:
+            if start_vehicle_details():
+                logging.getLogger("uvicorn.error").info("vehicle details from VIN scheduled")
+        except Exception:  # noqa: BLE001
+            logging.getLogger("uvicorn.error").warning("vehicle details not scheduled", exc_info=True)
     # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
     if not app.state.read_only and start_board_catch_up():
         logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
@@ -1053,7 +1060,8 @@ def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     from app import customer_links
     from app.routes.repair_orders import require_user
     staff = require_user(request, db) is not None
-    if not staff:  # the job page shows when the customer opened it; staff previews don't count
+    # The job page shows when the customer opened it; staff, ?check= links, previews and agents don't count.
+    if customer_links.counts_as_open(request, ro.id, staff):
         customer_links.record_open(db, ro.id)
     # Staff see the page as the customer will once the approval text goes out (nothing is saved).
     with customer_links.as_sent(db, ro, on=staff) as previewing:

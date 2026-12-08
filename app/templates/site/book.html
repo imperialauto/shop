@@ -13,7 +13,7 @@
 
     {% if fleet %}
     <div class="panel chosen" id="fleet-booking" style="margin-top:14px">
-      <div><div class="tag">Booking for {{ fleet.name }}</div><strong id="fleet-booking-vehicle">{{ fleet.vehicle.label if fleet.vehicle else 'A vehicle not on file yet' }}</strong>{% if fleet.vehicle and fleet.vehicle.vin and fleet.vehicle.vin|length >= 6 %}<div class="hint">VIN ends {{ fleet.vehicle.vin[-6:] }}</div>{% endif %}</div>
+      <div><div class="tag">Booking for {{ fleet.name or 'your fleet' }}</div><strong id="fleet-booking-vehicle">{{ fleet.vehicle.label if fleet.vehicle else 'A vehicle not on file yet' }}</strong>{% if fleet.vehicle and fleet.vehicle.vin and fleet.vehicle.vin|length >= 6 %}<div class="hint">VIN ends {{ fleet.vehicle.vin[-6:] }}</div>{% endif %}</div>
       <a href="/status/{{ fleet.token }}#fleet">Back to your vehicles</a>
     </div>
     {% endif %}

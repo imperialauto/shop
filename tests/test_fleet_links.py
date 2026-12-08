@@ -197,6 +197,15 @@ class OnlyForFleetCustomers(_Fleet):
         self.set_customer(fleet_name=None)
         self.assertIn("Dwight Sample", self.fleet_part(self.page()))
 
+    def test_a_placeholder_name_from_quo_never_shows(self):
+        self.set_customer(fleet_name=None, first_name="Unknown", last_name="(4220)")
+        part = self.fleet_part(self.page())
+        self.assertNotIn("Unknown", part)
+        self.assertNotIn("4220", part)
+        self.assertIn("All your vehicles", part)
+        with self.Session() as db:
+            self.assertEqual(fleet_links.fleet_label(db.get(Customer, 1)), "")
+
 
 class BookingLookup(_Fleet):
     def test_booking_customer_only_accepts_their_own_vehicles(self):

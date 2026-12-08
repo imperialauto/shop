@@ -3,7 +3,7 @@
 {% set fl = cl.fleet %}
 {% macro fmoney(v) %}{{ '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
 <section class="card full" id="fleet" aria-label="All your vehicles">
-  <div class="label">All your vehicles · {{ fl.name }}</div>
+  <div class="label">All your vehicles{% if fl.name %} · {{ fl.name }}{% endif %}</div>
   <div id="fleet-summary" style="font-size:15px; margin-top:2px;">
     <span id="fleet-vehicle-count" data-count="{{ fl.vehicle_count }}">{{ fl.vehicle_count }} vehicle{{ 's' if fl.vehicle_count != 1 }}</span>
     · <span id="fleet-visit-count" data-count="{{ fl.visit_count }}">{{ fl.visit_count }} visit{{ 's' if fl.visit_count != 1 }}</span>
