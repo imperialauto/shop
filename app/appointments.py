@@ -63,12 +63,12 @@ def overlaps(left: AppointmentWindow, right: AppointmentWindow) -> bool:
     )
 
 
-def validate_open_hours(window: AppointmentWindow, hours: dict[int, tuple[time, time]]) -> None:
-    """Hours are explicit configuration, never assumed to be 9–5."""
-    start = window.starts_at.astimezone(PHOENIX)
-    end = window.ends_at.astimezone(PHOENIX)
+def validate_open_hours(window: AppointmentWindow, hours: dict[int, tuple[time, time]], zone: ZoneInfo = PHOENIX) -> None:
+    """Hours are explicit configuration, never assumed to be 9–5. Read in the shop's own time zone."""
+    start = window.starts_at.astimezone(zone)
+    end = window.ends_at.astimezone(zone)
     if start.date() != end.date():
-        raise AppointmentValidationError("Appointments must fit within one Phoenix business day.")
+        raise AppointmentValidationError("Appointments must fit within one business day.")
     business_hours = hours.get(start.weekday())
     if business_hours is None:
         raise AppointmentValidationError("The shop is closed on the selected day.")
@@ -81,7 +81,8 @@ def validate_slot(
     candidate: AppointmentWindow,
     existing: list[AppointmentWindow],
     hours: dict[int, tuple[time, time]],
+    zone: ZoneInfo = PHOENIX,
 ) -> None:
-    validate_open_hours(candidate, hours)
+    validate_open_hours(candidate, hours, zone)
     if any(overlaps(candidate, item) for item in existing):
         raise AppointmentValidationError("This technician or bay is already booked.")

@@ -6,6 +6,7 @@ No historical customer or repair-order rows are modified by creating this table.
 from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 from app.database import Base
+from app.tenancy import ShopScoped
 
 ACTIVE_LEAD_STATES = (
     "new", "information_needed", "estimate_needed", "estimate_sent",
@@ -18,7 +19,7 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
-class ServiceLead(Base):
+class ServiceLead(ShopScoped, Base):
     __tablename__ = "service_leads"
     id = Column(Integer, primary_key=True)
     source = Column(String(20), nullable=False)

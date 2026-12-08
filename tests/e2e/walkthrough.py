@@ -34,7 +34,8 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
          ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
          ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
-         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside"), ("shops", "/settings/shops")]
+         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside"), ("shops", "/settings/shops"),
+         ("site-quote", "/site/quote"), ("instant-price-book", "/settings/instant-quotes")]
 # Every customer service page, on phone and computer.
 PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
     "auto-repair", "european-sprinter", "dps6-transmission", "fleet", "towing", "window-tint-wraps", "detailing", "paint-correction-ceramic")]
@@ -542,12 +543,24 @@ def flows(page, device):
             # Home shows only the top few; the full queue lives on the Needs you page.
             page.goto(BASE + "/dashboard/inbox")
             before = page.locator("button[value=approve]").count()
-        page.locator("details summary", has_text=name).first.click()
-        page.locator("details[open] textarea[name=reply_text]").first.fill("Edited test reply")
-        page.locator("details[open] button[value=approve]").first.click()
+        row = page.locator("details[data-queue-item]", has=page.locator("summary", has_text=name)).first
+        item_id = row.get_attribute("data-queue-item")
+        row.locator("summary").first.click()
+        # Type and send inside this customer's own row. A safety text opens by itself, so the first open
+        # row on the page can be someone else's (this test used to send Sample Contact 3's reply on phone).
+        row.locator("textarea[name=reply_text]").first.fill("Edited test reply")
+        # Let the send finish before leaving the page (the form posts in place, so wait on its reply).
+        with page.expect_response(lambda r: f"/dispatch/{item_id}/decide" in r.url and r.request.method == "POST") as sent_reply:
+            row.locator("button[value=approve]").first.click()
+        assert sent_reply.value.status < 400, f"send refused: {sent_reply.value.status}"
         page.wait_for_load_state("networkidle")
         page.goto(BASE + ("/dashboard?view=urgent" if device == "phone" else "/dashboard/inbox"))
-        assert page.locator("button[value=approve]").count() < before, "item still waiting after sending"
+        # The queue shows at most 25 rows, so once more than 25 wait, sending one lets the next one in and the
+        # button count stays the same. Check the thing that matters: this customer's message no longer waits on
+        # us. Its row may stay as "You replied · waiting on them", but it no longer has a Send button.
+        sent = page.locator(f"details[data-queue-item='{item_id}'] button[value=approve]").count()
+        assert sent == 0, f"item {item_id} ({name}) still waiting after sending"
+        assert page.locator("button[value=approve]").count() <= before, "sending added a waiting item"
 
     def signature():
         page.goto(f"{BASE}/ro/{context['ro']}")
@@ -904,6 +917,114 @@ def flows(page, device):
         other.context.close()
         page.goto(BASE + "/customers/")
         assert "Pat Sample" in page.inner_text("body"), "Imperial lost its own customers"
+    def quote_visitor():
+        return page.context.browser.new_context(**page_options).new_page()
+
+    def pick_job(visitor, job, year="2016", make="Ford", model="Focus", where="shop", zip_code=""):
+        visitor.goto(BASE + "/site/quote")
+        visitor.select_option("#job", job)
+        visitor.locator("label.choice", has=visitor.locator(f"input[name=where][value={where}]")).click()
+        visitor.fill("#zip", zip_code)
+        visitor.fill("#year", year)
+        visitor.fill("#make", make)
+        visitor.fill("#model", model)
+        visitor.click("form[action='/site/quote'] button[type=submit]")
+        visitor.wait_for_load_state("networkidle")
+
+    def site_instant_price():
+        visitor = quote_visitor()
+        visitor.goto(BASE + "/site/")
+        visitor.click(".hero a[href='/site/quote']")
+        assert visitor.url.endswith("/site/quote"), visitor.url
+        measure(visitor, "site-quote-form", device, 200, [])
+        pick_job(visitor, "oil-change")
+        price = visitor.inner_text("#price")
+        assert "$86.24" in price and "Tax (parts only)" in price, price[:400]
+        measure(visitor, "site-quote-price", device, 200, [])
+        visitor.fill("#first_name", "Quote" + device)
+        visitor.fill("#last_name", "Visitor")
+        visitor.fill("#phone", "6025550151" if device == "phone" else "6025550152")
+        visitor.fill("#when", "Saturday morning")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.click("form[action='/site/quote/hold'] button[type=submit]")
+        visitor.wait_for_url("**/site/estimate/received")
+        body = visitor.inner_text("body")
+        assert "Price held: $86.24" in body, body[:400]
+        measure(visitor, "site-quote-held", device, 200, [])
+        reference = visitor.inner_text("#ref").strip()
+        assert reference.startswith("WEB-"), reference
+        context["quote_ro"] = int(reference.split("-", 1)[1])
+        pick_job(visitor, "oil-change")  # holding the same price again must not make a second job
+        visitor.fill("#first_name", "Quote" + device)
+        visitor.fill("#last_name", "Visitor")
+        visitor.fill("#phone", "6025550151" if device == "phone" else "6025550152")
+        visitor.check("input[name=contact_method][value=text]")
+        visitor.click("form[action='/site/quote/hold'] button[type=submit]")
+        visitor.wait_for_url("**/site/estimate/received")
+        assert visitor.inner_text("#ref").strip() == reference, "held the same price twice"
+        visitor.context.close()
+
+    def instant_price_on_dashboard():
+        ro = context["quote_ro"]
+        page.goto(f"{BASE}/ro/{ro}")
+        body = page.inner_text("body")
+        assert "Instant price from the website" in body and "Saturday morning" in body, body[:600]
+        assert "$86.24" in body, "job total does not match the price the customer saw"
+        measure(page, "instant-price-job", device, 200, [])
+        page.goto(BASE + "/dashboard/inbox")
+        assert "Instant price $86.24" in page.inner_text("body"), "no owner queue item for the held price"
+
+    def site_instant_price_problems():
+        visitor = quote_visitor()
+        pick_job(visitor, "oil-change", year="19")
+        assert visitor.locator("[role=alert]").count() == 1, "bad year accepted"
+        assert visitor.input_value("#make") == "Ford", "form lost what the customer typed"
+        pick_job(visitor, "oil-change", where="onsite", zip_code="85000")
+        alert = visitor.locator("[role=alert]")
+        assert alert.count() == 1 and alert.locator("a[href='/site/estimate']").count() == 1, "shop-only job priced on site"
+        measure(visitor, "site-quote-no-price", device, 200, [])
+        visitor.goto(BASE + "/site/estimate")
+        visitor.click("a[href='/site/quote']")
+        assert visitor.url.endswith("/site/quote"), visitor.url
+        visitor.context.close()
+
+    def instant_price_book():
+        page.goto(BASE + "/settings")
+        page.click("a[href='/settings/instant-quotes']")
+        page.wait_for_url("**/settings/instant-quotes")
+        card = page.locator("section.card", has_text="Add a job")
+        card.locator("[name^=name_]").fill("Battery install (walkthrough)")
+        card.locator("[name^=hours_]").fill("0.5")
+        card.locator("[name^=parts_]").fill("150")
+        card.locator("[name^=supplies_]").check()
+        card.locator("[name^=mobile_]").check()
+        page.click("button:has-text('Save price book')")
+        # Pages load in place, so wait for the result to show rather than reading the page straight after the tap.
+        expect(page.locator("body")).to_contain_text("Saved.", timeout=15000)
+        expect(page.locator("[name^=name_][value='Battery install (walkthrough)']")).to_have_count(1)
+        measure(page, "instant-price-book-saved", device, 200, [])
+        bad = page.locator("section.card", has_text="Add a job")
+        bad.locator("[name^=name_]").fill("Broken job")
+        bad.locator("[name^=hours_]").fill("lots")
+        page.click("button:has-text('Save price book')")
+        expect(page.locator("body")).to_contain_text("Nothing was saved", timeout=15000)
+        visitor = quote_visitor()
+        visitor.goto(BASE + "/site/quote")
+        key = visitor.eval_on_selector("#job", "s => [...s.options].find(o => o.text.startsWith('Battery install')).value")
+        assert "Broken job" not in visitor.inner_text("#job")
+        pick_job(visitor, key)
+        assert "$246.30" in visitor.inner_text("#price"), visitor.inner_text("#price")[:400]
+        pick_job(visitor, key, where="onsite", zip_code="85000")
+        price = visitor.inner_text("#price")
+        assert "$334.55" in price and "Mobile service call" in price, price[:400]
+        pick_job(visitor, key, where="onsite", zip_code="99999")
+        assert visitor.locator("[role=alert] a[href='/site/estimate']").count() == 1, "unpriced ZIP got a price"
+        visitor.context.close()
+        page.goto(BASE + "/settings/instant-quotes")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.click("button:has-text('Back to defaults')")
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("[name^=name_][value='Battery install (walkthrough)']")).to_have_count(0, timeout=15000)
 
     def shop_signup():
         # A new shop signs itself up, then lands on its own setup page.
@@ -923,9 +1044,16 @@ def flows(page, device):
         measure(visitor, "shop-setup", device, 200, [])
         assert "Pat Sample" not in visitor.goto(BASE + "/customers/").text(), "new shop sees Imperial customers"
         visitor.context.close()
+        # Its own booking page: /s/<its name> opens the website as that shop.
+        customer = page.context.browser.new_context(**page_options).new_page()
+        customer.goto(BASE + "/s/walkthrough-signup-" + device)
+        assert customer.url.rstrip("/").endswith("/site"), customer.url
+        assert "Walkthrough Signup " + device in customer.inner_text("body"), customer.inner_text("body")[:300]
+        measure(customer, "shop-own-site", device, 200, [])
+        customer.context.close()
 
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
-                         ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
+                         ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("instant price and hold", site_instant_price), ("held price on the dashboard", instant_price_on_dashboard), ("instant price errors", site_instant_price_problems), ("instant price book", instant_price_book), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
                          ("customer signature", signature), ("change status", status), ("create invoice", invoice),
                          ("no duplicate invoice", duplicate_invoice), ("record payment", payment),
