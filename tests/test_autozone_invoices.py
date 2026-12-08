@@ -21,7 +21,7 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((inv["kind"], inv["store"], inv["store_city"], inv["store_state"]),
                          ("autozone", "AutoZone 09999", "Phoenix, AZ 85000", "AZ"))
         self.assertEqual((inv["invoice_number"], inv["po"], inv["order_date"]),
-                         ("09999000123", "IAC-PO-0021", "11/25/2026 01:07 PM"))
+                         ("09999000123", "IAC-0021", "11/25/2026 01:07 PM"))
         self.assertEqual((inv["subtotal"], inv["tax"], inv["total"]), (868.64, 0.0, 868.64))
         items = inv["items"]
         self.assertEqual([i["parts"][0] for i in items], ["TS34-31351B", "MS34-31422B", "SZND536G", "82180", "9-0738SWP", "78DT"])
@@ -115,7 +115,7 @@ class UploadTests(JobPoAndReceiptTests):
     def test_autozone_pdf_finds_its_job_and_keeps_its_lines(self):
         r = self.match("02718.pdf", az.pdf(), PDF)
         self.assertTrue(r.headers["location"].startswith("/ro/21?receipt=matched"), r.headers["location"])
-        self.assertEqual(self.saved(), [(21, "AutoZone 09999", 868.64, "09999000123", "IAC-PO-0021")])
+        self.assertEqual(self.saved(), [(21, "AutoZone 09999", 868.64, "09999000123", "IAC-0021")])
         with self.Session() as db:
             details = json.loads(db.query(PartsReceipt).one().details)
         self.assertEqual(len(details["items"]), 6)
@@ -146,9 +146,9 @@ class UploadTests(JobPoAndReceiptTests):
     def test_the_same_invoice_is_never_saved_twice(self):
         self.match("a.pdf", az.pdf(), PDF)
         r = self.match("a-again.pdf", az.pdf(), PDF)
-        self.assertIn("already%20saved%20on%20IAC-PO-0021", r.headers["location"])
+        self.assertIn("already%20saved%20on%20IAC-0021", r.headers["location"])
         r = self.upload(self.owner, 19, "a.pdf", az.pdf(), PDF)
-        self.assertIn("already%20saved%20on%20IAC-PO-0021", r.headers["location"])
+        self.assertIn("already%20saved%20on%20IAC-0021", r.headers["location"])
         r = self.upload(self.owner, 21, "a.pdf", az.pdf(), PDF)
         self.assertIn("already%20saved%20on%20this%20job", r.headers["location"])
         self.assertEqual(len(self.saved()), 1)
@@ -190,7 +190,7 @@ class UploadTests(JobPoAndReceiptTests):
         r = self.owner.post("/ro/receipts", files=files)
         self.assertEqual(r.status_code, 200)
         self.assertIn("2 on jobs · 1 not matched yet · 3 not saved", r.text)
-        self.assertIn("invoice 1001 is already saved on IAC-PO-0021", r.text)
+        self.assertIn("invoice 1001 is already saved on IAC-0021", r.text)
         self.assertIn("isn&#39;t a photo or PDF", r.text)
         self.assertEqual([row[:4] for row in self.saved()],
                          [(21, "AutoZone 09999", 868.64, "1001"), (None, "AutoZone 09999", 868.64, "1002"),

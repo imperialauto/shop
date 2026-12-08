@@ -70,7 +70,7 @@
     <div class="text-xs text-stone-400 uppercase tracking-wide mb-1">Earlier scans on this job</div>
     <ul style="list-style:none; padding:0; margin:0;">
       {% for s in sc.earlier %}<li class="flex flex-wrap items-center gap-2 py-1">
-        <a href="/ro/{{ ro.id }}/scans/{{ s.id }}" target="_blank" rel="noopener" class="underline">{{ (s.kind or 'pre')|capitalize }}-scan · {{ scan_when(s.tested_at or s.created_at) }} · {{ s.code_list()|length }} codes</a>
+        <a href="/ro/{{ ro.id }}/scans/{{ s.id }}" target="_blank" rel="noopener" class="underline">{{ (s.kind or 'pre')|capitalize }}-scan · {{ scan_when(s.tested_at or s.created_at) }} · {{ s.code_list()|length }} code{{ 's' if s.code_list()|length != 1 }}</a>
         <form method="post" action="/ro/{{ ro.id }}/scans/{{ s.id }}/kind"><input type="hidden" name="kind" value="{{ 'pre' if s.kind == 'post' else 'post' }}"><button class="text-xs underline text-stone-400" style="min-height:44px;">Mark as {{ 'pre' if s.kind == 'post' else 'post' }}-scan</button></form>
       </li>{% endfor %}
     </ul>

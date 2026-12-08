@@ -28,7 +28,7 @@
     </div>
     {% endif %}
     <p>If it is urgent, call or text <a href="tel:{{ business.phone_tel }}">{{ business.phone_display }}</a>.</p>
-    <div class="actions"><a class="btn btn-light" href="/site/">Back to home</a></div>
+    <div class="actions">{% if item.fleet_back %}<a class="btn btn-purple" id="fleet-back" href="/status/{{ item.fleet_back }}#fleet">Back to all your vehicles</a>{% endif %}<a class="btn btn-light" href="/site/">Back to home</a></div>
   </div>
 </section>
 {% endblock %}

@@ -1,21 +1,25 @@
 """Purchase order numbers for jobs, so a parts store receipt can be matched back to its job.
 
-Every job's PO comes straight from its job number: job 21 is IAC-PO-0021. Nothing is stored, so
+Every job's PO comes straight from its job number: job 21 is IAC-0021 (the shop's standard since
+Dec 7, 2026; jobs given to stores before then carried IAC-PO-0021, and both still read back). Nothing is stored, so
 every job has one the moment it exists, from every place jobs are opened (the job page, website
 bookings, the assistant), old jobs included, and two jobs can never share one.
 
 Parts stores print whatever was typed in their PO box, and counter staff often shorten it, so
-reading one back accepts "IAC-PO-0021", "IACPO21", "PO 0021", "P.O. #21" and the like.
+reading one back accepts "IAC-0021", "IAC21", "IAC-PO-0021", "IACPO21", "PO 0021", "P.O. #21" and the like.
 """
 import re
 
-PREFIX = "IAC-PO-"
+PREFIX = "IAC-"
 WIDTH = 4
 
-# "IAC-PO-0021", "IAC PO 21", "IACPO0021", "PO# 0021", "P.O. 21", "PO: 21", "Purchase order 21".
-_PO = re.compile(r"(?<![A-Z0-9])(?:IAC[\s\-_]*)?(?:P\.?\s?O\.?|PURCHASE\s+ORDER)\s*(?:NO\.?|NUMBER|NUM)?\s*[#:\-]?\s*(\d{1,7})(?!\d)",
-                 re.IGNORECASE)
-_STRICT = re.compile(r"IAC[\s\-_]*PO[\s\-_]*(\d{1,7})(?!\d)", re.IGNORECASE)
+# "IAC-0021", "IAC 21", "IAC#21", "IAC-PO-0021", "IAC PO 21", "IACPO0021", "PO# 0021", "P.O. 21", "PO: 21",
+# "Purchase order 21".
+_PO = re.compile(r"(?<![A-Z0-9])(?:IAC[\s\-_]*(?:P\.?\s?O\.?)?|P\.?\s?O\.?|PURCHASE\s+ORDER)\s*(?:NO\.?|NUMBER|NUM)?\s*[#:\-]?\s*"
+                 r"(\d{1,7})(?!\d)", re.IGNORECASE)
+# Anywhere in a receipt's text only the shop's own prefix counts. Without "PO" in the middle the number must
+# follow IAC directly or after one dash, so "IAC 1234 W Main St" in an address is not read as a PO.
+_STRICT = re.compile(r"(?<![A-Z0-9])IAC(?:[\s\-_]*PO[\s\-_]*|[\-_]?)(\d{1,7})(?!\d)", re.IGNORECASE)
 
 
 OTHER_SHOP_PREFIX = "PO-"  # another shop's POs carry no Imperial letters
@@ -47,7 +51,7 @@ def parse(text: str | None) -> int | None:
 
 
 def find_in_text(text: str | None) -> list[int]:
-    """Job numbers of our own POs (IAC-PO-...) printed anywhere in a receipt's text, first seen first.
+    """Job numbers of our own POs (IAC-0021, or the older IAC-PO-0021) printed anywhere in a receipt's text, first seen first.
 
     Only the shop's own prefix counts here: a receipt also carries the store's invoice and order
     numbers, and a loose "PO 1234" there could point at the wrong job."""
