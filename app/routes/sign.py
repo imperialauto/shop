@@ -174,7 +174,7 @@ def _already_paid(ro) -> float:
 def _sign_page(request, ro, error=None, status=200, preview=False):
     pending = [li for li in ro.line_items if li.approval == "pending"]
     from app import money_rules
-    from app.routes.invoices import SHOP_TAX_RATE
+    rate = money_rules.tax_rate(getattr(ro, "shop_id", None))
     no_charge_ids = {li.id for li in pending if money_rules.no_charge(li)}
     sections = _sections(ro, pending, no_charge_ids)
     # Same math as the deposit text and the invoice: tax on parts not marked no tax, one option counted.
@@ -211,7 +211,7 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
         "request": request, "ro": ro, "rows": rows, "subtotal": subtotal, "pending": pending, "error": error, "terms": terms,
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "job_media": job_media, "job_notes": job_notes, "job_key": _job_key,
-        "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
+        "options": approval_options.groups(pending), "tax_rate": rate,
         "no_charge_ids": no_charge_ids, "sections": shown, "has_jobs": any(x["job"] for x in sections),
         # How many Approve or Decline choices the customer makes: one per job, one per loose item.
         "choice_count": sum(1 for x in sections if (x["key"] if x["job"] else

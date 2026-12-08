@@ -218,7 +218,7 @@ def totals_for(billable) -> tuple[float, float, float, float]:
     from app import money_rules
     subtotal = round(sum(li.total for li in billable), 2)
     tax_amount = money_rules.tax_on(billable)
-    return subtotal, SHOP_TAX_RATE, tax_amount, round(subtotal + tax_amount, 2)
+    return subtotal, money_rules.rate_for(billable), tax_amount, round(subtotal + tax_amount, 2)
 
 
 def refresh_draft(db, invoice, ro) -> None:
