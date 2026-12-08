@@ -200,12 +200,13 @@
     {% if rows %}
     <ul style="list-style:none; padding:0; margin:8px 0 0;">
       {% for r in rows %}
+      {% if loop.index == 11 %}</ul><details class="scan-more"><summary style="cursor:pointer; font-size:13px; color:var(--imp-gold); padding:8px 0;">Show all {{ rows|length }} codes</summary><ul style="list-style:none; padding:0; margin:0;">{% endif %}
       <li style="padding:8px 0; border-top:1px solid var(--imp-line);" data-code="{{ r.key }}">
         <div style="font-size:12px; color:var(--imp-muted);"><span style="font-family:ui-monospace,monospace;">{{ r.code }}</span> · {{ r.module }}{% if marks.get(r.key) %} · <b style="color:{{ '#5fc28a' if marks.get(r.key) == 'Cleared' else ('#e0675b' if marks.get(r.key) == 'New' else '#e3b23c') }};">{{ marks.get(r.key) }}</b>{% endif %}</div>
         <div style="font-size:14.5px; overflow-wrap:anywhere;">{{ r.text }}</div>
       </li>
       {% endfor %}
-    </ul>
+    </ul>{% if rows|length > 10 %}</details>{% endif %}
     {% else %}<p style="font-size:14px; margin:8px 0 0; color:#5fc28a;">No trouble codes.</p>{% endif %}
     {% if ok %}<p style="font-size:12px; color:var(--imp-muted); margin:6px 0 0;">{{ ok }} other system{{ 's' if ok != 1 }} checked with no codes.</p>{% endif %}
     <a href="/status/{{ ro.public_token }}/scans/{{ scan.id }}" target="_blank" rel="noopener" style="display:inline-block; margin-top:8px; font-size:13px; color:var(--imp-gold);">See the full scan report</a>
@@ -214,7 +215,7 @@
   <div class="scan-pair">
     {% if sc.pre %}{{ scan_side('Before repair', sc.pre, sc.pre_rows, sc.pre_ok, sc.compare.pre) }}{% endif %}
     {% if sc.post %}{{ scan_side('After repair', sc.post, sc.post_rows, sc.post_ok, sc.compare.post) }}
-    {% elif sc.pre %}<section class="scan-side" aria-label="After repair"><div style="font-size:15px; font-weight:700;">After repair</div><p style="font-size:13px; color:var(--imp-muted); margin:6px 0 0;">Coming once the work is done.</p></section>{% endif %}
+    {% elif sc.pre %}<section class="scan-side" aria-label="After repair"><div style="font-size:15px; font-weight:700;">After repair</div><p style="font-size:13px; color:var(--imp-muted); margin:6px 0 0;">{% if sc.work_done %}No after-repair scan on file.{% else %}Coming once the work is done.{% endif %}</p></section>{% endif %}
   </div>
   <p style="font-size:12px; color:var(--imp-muted); margin-top:12px;">A code points us where to look. It isn't a repair by itself. Your estimate says what we recommend.</p>
   <style>.scan-pair{display:grid;gap:14px;grid-template-columns:1fr}@media(min-width:640px){.scan-pair{grid-template-columns:1fr 1fr}}.scan-side{min-width:0}</style>
