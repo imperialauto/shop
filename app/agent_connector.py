@@ -356,6 +356,39 @@ class _Deposit(agent_api.DepositIn):
     job_id: int = Field(gt=0)
 
 
+class _VehicleRef(BaseModel):
+    vehicle_id: int = Field(gt=0)
+
+
+class _LinkOpens(BaseModel):
+    job_id: int = Field(gt=0)
+    open_count: int = Field(ge=0, description="The right count of times the customer opened the link. Can only go down.")
+    last_opened_at: str = Field(default="", max_length=40, description="When the customer last really opened it "
+                                "(ISO time, UTC). Blank keeps it, or clears it when open_count is 0.")
+    reason: str = Field(min_length=3, max_length=300, description="Why, for the audit log (e.g. a link preview counted).")
+
+
+class _PastLine(BaseModel):
+    description: str = Field(min_length=1, max_length=2000)
+    item_type: str = Field(default="labor", pattern="^(labor|part|sublet|misc)$")
+    quantity: float = Field(default=1, gt=0, le=1000)
+    unit_price: float = Field(ge=0, le=100000)
+    taxable: bool = False
+
+
+class _PastWork(BaseModel):
+    customer_id: int = Field(gt=0)
+    vehicle_id: int = Field(gt=0)
+    done_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="The day the work was done (shop time).")
+    summary: str = Field(min_length=3, max_length=500, description="What was done, in a few words.")
+    lines: list[_PastLine] = Field(min_length=1, max_length=40)
+    paid: float = Field(default=0, ge=0, le=100000)
+    method: str = Field(default="", max_length=32, description="How it was paid (quickbooks, zelle, cash, ...).")
+    reference: str = Field(default="", max_length=128, description="Receipt or transaction id, e.g. the QuickBooks sales receipt.")
+    paid_on: str = Field(default="", max_length=10, description="The day the money came in; blank = the work day.")
+    mileage: int | None = Field(default=None, ge=0, le=2000000)
+
+
 class _Empty(BaseModel):
     pass
 
@@ -521,7 +554,74 @@ def _call_customer_link(db, key, a: _Job):
             "photos_shown": len(shared), "top_note": link["top_note"], "card_link_set": bool(link["pay_link"]),
             "opened": link["last_opened_at"], "open_count": link["open_count"],
             "expires": customer_links.expires_on(ro),
-            "note": "Nothing was sent. The owner decides whether to text it; it opens on imperialautophx.com."}
+            "check_url": customer_links.url(ro) + "?check=" + customer_links.check_code(ro.id),
+            "note": "Nothing was sent. The owner decides whether to text it; it opens on imperialautophx.com. Open "
+                    "check_url (never url) to look at it yourself, so your look isn't counted as the customer's."}
+
+
+def _call_refresh_vehicle(db, key, a: _VehicleRef):
+    """Fills a vehicle's blank year/model/trim/engine (or a model marked unsure) from its VIN."""
+    from app import vehicle_details
+    from app.models import Vehicle
+    import httpx
+
+    vehicle = db.get(Vehicle, a.vehicle_id)
+    if vehicle is None:
+        raise HTTPException(404, "Vehicle not found.")
+    with httpx.Client(timeout=15) as client:
+        out = vehicle_details.refresh_one(db, vehicle, client)
+    if out["changed"]:
+        agent_keys.record(db, key, "vehicle.details", "vehicle", vehicle.id, f"filled from VIN: {', '.join(out['changed'])}")
+        db.commit()
+    db.refresh(vehicle)
+    return {**out, "year": vehicle.year, "make": vehicle.make, "model": vehicle.model,
+            "note": "Only blank fields (or a model marked to confirm) are filled; the same check runs every 6 hours."}
+
+
+def _call_correct_opens(db, key, a: _LinkOpens):
+    from app import customer_links
+    from app.models import RepairOrder
+
+    ro = db.get(RepairOrder, a.job_id)
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    when = None
+    if a.last_opened_at.strip():
+        try:
+            when = datetime.fromisoformat(a.last_opened_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(422, "last_opened_at must be an ISO time.")
+    before = customer_links.settings(db, ro.id)["open_count"]
+    try:
+        customer_links.correct_opens(db, ro.id, a.open_count, when)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    agent_keys.record(db, key, "customer_link.opens", "repair_order", ro.id,
+                      f"opens {before} -> {a.open_count}: {a.reason}"[:500])
+    db.commit()
+    link = customer_links.settings(db, ro.id)
+    return {"job_id": ro.id, "open_count": link["open_count"], "opened": link["last_opened_at"],
+            "note": "Corrected. Nothing was sent to anyone."}
+
+
+def _call_past_work(db, key, a: _PastWork):
+    from datetime import date as _date
+    from app import past_work
+
+    try:
+        ro = past_work.add(db, a.customer_id, a.vehicle_id, _date.fromisoformat(a.done_on), a.summary,
+                           [ln.model_dump() for ln in a.lines], a.paid, a.method.strip().lower(), a.reference,
+                           f"assistant:{key.name}", mileage=a.mileage,
+                           paid_on=_date.fromisoformat(a.paid_on) if a.paid_on.strip() else None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    agent_keys.record(db, key, "job.past_work", "repair_order", ro.id, f"{a.done_on}: {a.summary}"[:500])
+    db.commit()
+    from app import customer_links
+    bill = customer_links.bill(ro)
+    return {"job_id": ro.id, "status": ro.status, "done_on": a.done_on, "total": bill["total"], "paid": bill["paid"],
+            "balance": bill["balance"],
+            "note": "Added to the vehicle's history as a picked-up job. Nothing was sent, invoiced or sent to QuickBooks."}
 
 
 def _call_add_photo(db, key, a: _Photo):
@@ -685,6 +785,18 @@ TOOLS = {
                        "reference. Nothing is sent to anyone.", _Deposit,
                        lambda db, key, a: agent_api.record_deposit(a.job_id, agent_api.DepositIn(
                            amount=a.amount, method=a.method, paid_on=a.paid_on, reference=a.reference), db, key), False),
+    "refresh_vehicle_details": ("customers:write", "Fill a vehicle's blank year, model, trim and engine (or a model "
+                                "marked to confirm) from its VIN, using NHTSA's free decoder. Never overwrites a filled "
+                                "field and skips a VIN whose make doesn't match. The same check runs on its own every 6 "
+                                "hours.", _VehicleRef, _call_refresh_vehicle, False),
+    "correct_link_opens": ("estimates:write", "Lower a job link's open count (and last-opened time) when a look that "
+                           "wasn't the customer's was counted, like a text preview or a staff check. Can only go down. "
+                           "Audited. Nothing is sent.", _LinkOpens, _call_correct_opens, False),
+    "add_past_work": ("payments:write", "Put work the shop already did and was paid for outside a dashboard job (e.g. a "
+                      "QuickBooks payment link) into the vehicle's history: a picked-up job dated the work day, its "
+                      "lines agreed and done, and the payment recorded. Refuses another customer's vehicle, a future "
+                      "day, more than a year back, or paid above the work. Nothing is sent, invoiced or sent to "
+                      "QuickBooks.", _PastWork, _call_past_work, False),
     "list_recent_decisions": ("estimates:read", "Jobs whose estimate lines a customer approved or declined recently "
                               "(approval link or text yes), newest first, with customer, vehicle, the lines and totals. "
                               "Read only; nothing is sent to anyone.", _Decisions,
