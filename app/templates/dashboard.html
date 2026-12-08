@@ -370,26 +370,6 @@
       </section>
       {% endif %}
 
-      {% if user.role == 'owner' and dev_work_snapshot and dev_work_snapshot.enabled %}
-      <section id="imperial-development-work" aria-label="Development work">
-        <h3>Development work <span class="h-sub">{{ dev_work_snapshot.jobs|length }}</span></h3>
-        {% if dev_work_snapshot.error %}<p style="color:var(--imp-danger);">{{ dev_work_snapshot.error }}</p>
-        {% elif dev_work_snapshot.jobs %}
-        <ul class="h-checks">{% for job in dev_work_snapshot.jobs %}<li><strong>#{{ job.id }}</strong> {{ job.projectKey|capitalize }} · {{ job.latestSummary or 'No verified update' }} · {{ job.status|replace('_',' ')|title }}</li>{% endfor %}</ul>
-        {% else %}<p class="h-empty">No development work has been captured yet.</p>{% endif %}
-      </section>
-      {% endif %}
-
-      {% if health and health.ok %}
-      <section id="system-health" aria-label="Systems">
-        <h3>All systems working</h3>
-        <ul class="h-checks">
-          {% for c in health.checks %}
-          <li><strong style="color:{{ 'var(--imp-muted)' if c.info else 'var(--imp-ok)' }};">{{ '·' if c.info else '✓' }} {{ c.name }}</strong>: {{ c.detail }}</li>
-          {% endfor %}
-        </ul>
-      </section>
-      {% endif %}
     </div>
   </details>
 

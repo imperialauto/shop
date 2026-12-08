@@ -27,6 +27,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
          ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
          ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
+         ("developer-health", "/developer/health"), ("developer-access", "/developer/access"), ("whats-new", "/whats-new"), ("needs-you", "/dashboard/inbox"),
          ("parts-receipts", "/ro/receipts"), ("scan-waiting", "/scans/1"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
          ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
          ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
@@ -944,7 +945,8 @@ def flows(page, device):
 
     def assistant_key_boxes():
         # Nov 30: on a phone the boxes and Save were hidden behind a tap, so the owner made an extra key instead.
-        page.goto(BASE + "/settings")
+        # Dec 8: the keys moved to Developer > Logs & access.
+        page.goto(BASE + "/developer/access")
         card = page.locator("#assistant-key-list > div", has_text="Claude connector")
         box = card.locator("input[name=scopes][value='settings:prices']")
         box.scroll_into_view_if_needed()
@@ -963,7 +965,7 @@ def flows(page, device):
         page.reload()
         card = page.locator("#assistant-key-list > div", has_text="Claude connector")
         assert not card.locator("input[value='settings:prices']").is_checked(), "switch didn't stay off"
-        measure(page, "settings-key-saved", device, 200, [])
+        measure(page, "developer-key-saved", device, 200, [])
         extra = page.locator("#assistant-key-list > div", has_text=f"Extra {device}")
         revoke = extra.get_by_role("button", name="Revoke")
         revoke.scroll_into_view_if_needed()

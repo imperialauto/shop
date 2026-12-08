@@ -428,6 +428,36 @@ class LivePushRouteTests(unittest.TestCase):
             self.assertEqual(desk.post(f"/questions/{qid}/clear").status_code, 303)  # reading it sends nothing
             self.assertEqual(len(self.sent), 2)
 
+    def test_a_fixed_report_alerts_only_the_person_who_reported_it(self):
+        owner, desk = self.login("owner"), self.login("desk")
+        with mock.patch.dict(os.environ, dict(vapid_env(), IMPERIAL_TASKS_ENABLED="true")):
+            _, owner_device, owner_auth = self.subscribe(owner)
+            _, desk_device, desk_auth = self.subscribe(desk, "https://fcm.googleapis.com/fcm/send/desk-device")
+            made = desk.post("/problems", data={"page": "/ro/1", "comment": "Print button does nothing"})
+            self.assertEqual(made.status_code, 303)
+            self.assertEqual(len(self.sent), 0)  # a staff report is not a crash: no alert yet
+            from app.imperial_task_model import ImperialTask
+            with self.Session() as db:
+                task_id = db.query(ImperialTask).one().id
+            self.assertEqual(owner.post(f"/problems/{task_id}", data={"operation": "complete"}).status_code, 303)
+            self.assertEqual(len(self.sent), 1)
+            self.assertEqual(str(self.sent[0].url), "https://fcm.googleapis.com/fcm/send/desk-device")
+            alert = json.loads(decrypt(self.sent[0].content, desk_device, desk_auth))
+            self.assertEqual(alert["title"], "Fixed: Print button does nothing")
+            notifications._count_cache.clear()
+            bell = desk.get("/notifications").text
+            self.assertIn("Fixed: Print button does nothing", bell)
+            self.assertNotIn("Fixed: Print button does nothing", owner.get("/notifications").text)
+            # Reopening and fixing again alerts again; the owner fixing his own report tells nobody.
+            owner.post(f"/problems/{task_id}", data={"operation": "reopen"})
+            owner.post(f"/problems/{task_id}", data={"operation": "complete"})
+            self.assertEqual(len(self.sent), 2)
+            owner.post("/problems", data={"page": "/dashboard", "comment": "Owner's own note"})
+            with self.Session() as db:
+                own_id = db.query(ImperialTask).filter_by(title="Owner's own note").one().id
+            owner.post(f"/problems/{own_id}", data={"operation": "complete"})
+            self.assertEqual(len(self.sent), 2)
+
     def test_claude_questions_uhaul_requests_and_crashes_reach_the_owner(self):
         from datetime import datetime, timezone
         from app import deploy_alerts, owner_questions, uhaul

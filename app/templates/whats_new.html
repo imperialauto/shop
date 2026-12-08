@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}What's new — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">What's new</h1>
+</div>
+<div class="page-body" style="max-width:760px; display:grid; gap:10px;">
+  <p style="margin:0; color:var(--imp-muted); font-size:13px;">Updates that went live this week. Something not working? Use Report a problem.</p>
+  {% for change in merged %}
+  <div class="card-sm" style="display:flex; justify-content:space-between; gap:10px;">
+    <span style="overflow-wrap:anywhere;">{{ change.title }}</span>
+    <span style="color:var(--imp-muted); white-space:nowrap;">{{ (change.merged_at|shop_time).strftime('%b %-d') }}</span>
+  </div>
+  {% else %}
+  <p class="card-sm" style="margin:0;">{{ "Updates can't be loaded right now." if error else "Nothing new this week." }}</p>
+  {% endfor %}
+</div>
+{% endblock %}

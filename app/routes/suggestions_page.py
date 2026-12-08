@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app import suggestions
+from app import dev_section, suggestions
 from app.database import get_db
 from app.models import User
 from app.routes.imperial_tasks import require_tasks_enabled
@@ -23,6 +23,7 @@ SAVED = {"approve": "approved", "pass": "passed", "bring_back": "back", "approve
 @router.get("/suggestions", response_class=HTMLResponse)
 def suggestions_page(request: Request, saved: str = "", area: str = "", db: Session = Depends(get_db),
                      user: User = Depends(require_owner), _on: bool = Depends(require_tasks_enabled)):
+    dev_section.require(user)
     groups = suggestions.page_groups(db)
     area = area if area in suggestions.AREAS else ""
     areas_waiting = {}
@@ -34,6 +35,7 @@ def suggestions_page(request: Request, saved: str = "", area: str = "", db: Sess
     return templates.TemplateResponse("suggestions.html", {
         "request": request, "user": user, "saved": saved if saved in SAVED.values() else "",
         "area": area, "areas": suggestions.AREAS, "areas_waiting": areas_waiting, **groups,
+        "dev_tabs": dev_section.tabs(db, "suggestions"),
     })
 
 

@@ -1,6 +1,7 @@
 """Owner's Changes page: open changes from GitHub, grouped, and his yes tied to the version he saw. Made-up data."""
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import fixture_environment  # noqa: F401
@@ -21,9 +22,14 @@ PASSWORD = "fixture-password-1"
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 40
 
 
-def pr(number, sha, title, body="", draft=True):
+def _days_ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def pr(number, sha, title, body="", draft=True, labels=(), days_old=1):
     return {"number": number, "title": title, "draft": draft, "html_url": f"https://github.com/x/y/pull/{number}",
-            "head": {"ref": f"claude/{number}", "sha": sha}, "updated_at": "2026-11-25T17:00:00Z", "body": body}
+            "head": {"ref": f"claude/{number}", "sha": sha}, "updated_at": _days_ago(days_old), "body": body,
+            "labels": [{"name": n} for n in labels]}
 
 
 RUNS = {
@@ -36,7 +42,9 @@ RUNS = {
 def fake_github(path, params=None):
     if path.endswith("/pulls") and params["state"] == "open":
         return [pr(249, SHA_A, "Booking site launch", "Before: old.\n\nAfter: The booking page shows the launch banner."),
-                pr(237, SHA_B, "Estimate tools"), pr(229, SHA_C, "Bank feed")]
+                pr(237, SHA_B, "Estimate tools"), pr(229, SHA_C, "Bank feed"),
+                pr(304, SHA_A, "Sign-in security", labels=("needs-owner",)),
+                pr(310, SHA_A, "Old idea", days_old=30), pr(311, SHA_A, "Preview copy (do not merge)")]
     if path.endswith("/pulls"):
         return [{"number": 200, "title": "Old fix", "html_url": "https://github.com/x/y/pull/200",
                  "merged_at": "2099-01-01T00:00:00Z"},
@@ -93,15 +101,34 @@ class ChangesPageTests(unittest.TestCase):
         page = self.sign_in().get("/changes")
         self.assertEqual(page.status_code, 200)
         text = page.text
-        self.assertIn("Waiting on your yes", text)
-        self.assertIn("Needs a fix first", text)
-        self.assertIn("Still being worked on", text)
+        # Passing changes go live on their own; only a change marked for his call waits on him.
+        self.assertIn("<strong>1</strong> needs your call", text)
+        self.assertLess(text.index("Needs your call"), text.index("Sign-in security"))
+        self.assertLess(text.index("Sign-in security"), text.index("Passed its tests"))
+        self.assertIn("Passed its tests", text)
+        self.assertIn("Being fixed", text)
+        self.assertIn("Testing", text)
         self.assertIn("The booking page shows the launch banner.", text)
         self.assertLess(text.index("Booking site launch"), text.index("Estimate tools"))
-        self.assertIn("Merged this week", text)
+        # Two weeks untouched, and test copies, fold away under Parked instead of crowding the list.
+        parked = text.index("Parked")
+        self.assertGreater(text.index("Old idea"), parked)
+        self.assertGreater(text.index("Preview copy (do not merge)"), parked)
+        self.assertIn("Went live this week", text)
         self.assertIn("Old fix", text)
         self.assertNotIn("Closed unmerged", text)
-        self.assertIn('href="/changes"', text)  # in the menu
+        self.assertIn('href="/developer"', text)  # one Developer link in the menu
+        self.assertNotIn('href="/alerts" class="nav-item', text)
+        for tab in ("/changes", "/problems", "/suggestions", "/developer/health", "/developer/access"):
+            self.assertIn(f'href="{tab}" class="qchip', text)
+
+    def test_approve_shows_only_where_his_call_is_needed(self):
+        text = self.sign_in().get("/changes").text
+        card_304 = text[text.index('id="change-304"'):text.index("</details>", text.index('id="change-304"'))]
+        card_249 = text[text.index('id="change-249"'):text.index("</details>", text.index('id="change-249"'))]
+        self.assertIn('value="approved"', card_304)
+        self.assertNotIn('value="approved"', card_249)
+        self.assertIn('value="not_now"', card_249)  # Hold keeps a passing change from going live
 
     def test_only_the_owner_sees_or_approves(self):
         for name in ("office", "boss"):
@@ -120,7 +147,7 @@ class ChangesPageTests(unittest.TestCase):
         self.assertEqual(self.saved()["249"]["note"], "looks good")
         text = owner.get("/changes").text
         self.assertIn("You approved", text)
-        self.assertNotIn("Waiting on your yes", text)
+        self.assertGreater(text.index('id="change-249"'), text.index("You approved"))
         with self.Session() as db:  # kept with history
             self.assertEqual(db.query(store.BusinessSettingChange).filter_by(key="change_approvals").count(), 1)
 
@@ -133,7 +160,9 @@ class ChangesPageTests(unittest.TestCase):
     def test_not_now_and_undo(self):
         owner = self.sign_in()
         owner.post("/changes/237", data={"decision": "not_now", "sha": SHA_B})
-        self.assertIn("Set aside", owner.get("/changes").text)
+        text = owner.get("/changes").text
+        self.assertIn("Take off hold", text)
+        self.assertGreater(text.index("Estimate tools"), text.index("Parked"))
         owner.post("/changes/237", data={"decision": "clear"})
         self.assertNotIn("237", self.saved())
 

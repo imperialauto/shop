@@ -24,6 +24,8 @@ def _under(path: str, prefixes: tuple[str, ...]) -> bool:
 def allowed(role: str | None, method: str, path: str) -> bool:
     if path == "/" or _under(path, PUBLIC) or role == "owner":
         return True
+    if method == "POST" and path == "/problems":  # the Report a problem button shows for every login
+        return True
     if _under(path, OWNER_ONLY):
         return False
     if role == "admin":
