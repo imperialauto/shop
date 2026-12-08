@@ -115,6 +115,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(p["ok_systems"], ["EGS (Transmission)", "DSC (Dynamic Stability Control)"])
         self.assertEqual(scan_reports.parse_pdf(bmw_pdf(kind="Post-Repair"))["kind"], "post")
 
+    def test_year_with_month_reads_as_the_year(self):
+        lines = [ln.replace("Year: 2016", "Year: 2015.07") for ln in bmw_lines()]
+        self.assertEqual(scan_reports.parse_lines(lines)["year"], 2015)
+        self.assertIsNone(scan_reports.parse_lines([ln.replace("Year: 2016", "Year: n/a") for ln in bmw_lines()])["year"])
+
     def test_not_a_pdf_reads_as_nothing(self):
         self.assertEqual(scan_reports.pdf_lines(b"<html>not found</html>"), [])
         self.assertEqual(scan_reports.parse_pdf(b"")["codes"], [])
@@ -140,6 +145,38 @@ class ParseTests(unittest.TestCase):
             ("Engine", "Oxygen sensor before catalytic converter, reading doesn't make sense", "Happening now"),
             ("Engine", "Intake camshaft position sensor wire shorted to ground", "Logged earlier"),
             ("Airbags", "Seat occupancy detection, open wire or loose connection", "Happening now")])
+
+
+    def test_plain_words_read_as_sentences_from_real_scans(self):
+        t = scan_reports.plain_text
+        self.assertEqual(t("Databus Implausible Message"), "Databus invalid message")
+        self.assertEqual(t("Fresh Air Blower, Front - Current Implausible"), "Fresh Air Blower, Front - Current reading doesn't make sense")
+        self.assertEqual(t("Right Rear Side Marker Lamp Bulb - Open Circuit/Short Circuit To B+"),
+                         "Right Rear Side Marker Lamp Bulb - open wire or wire shorted to power")
+        self.assertEqual(t("Driver's Door Contact: Short Circuit To Plus Or Open Circuit"),
+                         "Driver's Door Contact: wire shorted to power or open wire or loose connection")
+        self.assertEqual(t("Headlight Driver Module, Left (Over-/Undervoltage, Overtemperature)"),
+                         "Headlight Driver Module, Left (voltage too high or too low, Overtemperature)")
+        self.assertEqual(t("Steering Angle Sensor - No Initialization"), "Steering Angle Sensor - No Initialization")
+        self.assertEqual(t("DTC Button, Continuous Operation"), "DTC Button, Continuous Operation")  # nothing to translate, left alone
+
+    def test_system_names_from_real_scans(self):
+        m = scan_reports.plain_module
+        self.assertEqual(m("LMV/VTG (Transfer Case)"), "Drivetrain")  # "case" is not CAS
+        self.assertEqual(m("ICM (Integrated Chassis Management)/RLM_2L (Tail Light Module, Inner Left)"), "Brakes and stability control")
+        self.assertEqual(m("FRM (Footwell Module)/TSGFA (Driver Door Control Unit)"), "Lights and doors")
+        self.assertEqual(m("AMP (Amplifier)"), "Radio and screen")
+        self.assertEqual(m("13 Distance Regulation"), "Driver assist and parking")
+        self.assertEqual(m("5F Information Electronics 1"), "Radio and screen")
+        self.assertEqual(m("CAS (Car Access System - CAS/FEM/BDC)"), "Keys and locks")
+        self.assertEqual(m("09 Electronic Central Electric"), "Body electrics")
+
+    def test_a_code_that_reads_the_same_twice_shows_once(self):
+        code = {"code": "U112300", "system": "13 Distance Regulation", "text": "Databus Error Value Received", "state": "Active/Static"}
+        same_words = dict(code, system="A5 Front Sensors Driver Assistance")  # another module, same plain system
+        other = dict(code, system="03 Brake Electronics")
+        rows = scan_reports.customer_rows(ScanReport(codes=json.dumps([code, dict(code), same_words, other])))
+        self.assertEqual([r["module"] for r in rows], ["Driver assist and parking", "Brakes and stability control"])
 
 
 class _Scans(_Setup):
@@ -317,6 +354,25 @@ class MailIntakeTests(_Scans):
         task, _ = self.question(scan.id)
         self.assertNotEqual(task.status, owner_questions.WAITING)
 
+    def test_report_it_cant_read_fails_alone_and_the_next_one_still_files(self):
+        from unittest.mock import patch
+        self.job(BMW_VIN)
+        self.email("m1", url=BMW_URL)
+        self.email("m2", url=BMW_URL.replace("bmw-report", "bmw-report-2"), stamp="20261207094111")
+        self.files[BMW_URL.replace("bmw-report", "bmw-report-2")] = bmw_pdf(kind="Post-Repair")
+        real = scan_reports.parse_pdf
+        calls = []
+
+        def flaky(data):
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError("made-up unreadable report")
+            return real(data)
+        with patch.object(scan_reports, "parse_pdf", flaky):
+            out = self.run_mail()
+        self.assertEqual((out["failed"], out["filed"]), (1, 1), (out, [(s.status, s.source_url, s.last_error) for s in self.scans()]))
+        self.assertEqual(sorted(s.status for s in self.scans()), ["failed", "filed"])
+
     def test_download_failure_retries_then_gives_up(self):
         self.job(BMW_VIN)
         self.email("m1")
@@ -419,6 +475,26 @@ class PageTests(_Scans):
         html = public.get(f"/status/{token}").text
         self.assertNotIn('id="scan"', html)
         self.assertEqual(public.get(f"/status/{token}/scans/{pre}").status_code, 404)
+
+    def test_customer_link_folds_a_long_list_and_says_when_no_after_scan_came(self):
+        ro = self.job(BMW_VIN, status="complete")
+        pre = self.filed_scan(ro)
+        codes = [{"code": f"80{n:04X}", "system": "FRM (Footwell Module)", "text": f"Door Contact {n}: Undervoltage", "state": ""}
+                 for n in range(12)]
+        with self.Session() as db:
+            db.get(ScanReport, pre).codes = json.dumps(codes)
+            token = db.get(RepairOrder, ro).public_token
+            db.commit()
+        public = self.sign_in("owner")
+        public.cookies.clear()
+        html = public.get(f"/status/{token}").text
+        self.assertIn("12 codes", html)
+        self.assertIn("Show all 12 codes", html)
+        first, rest = html.split("Show all 12 codes", 1)
+        self.assertEqual(first.count('data-code="'), 10)  # ten show, the other two wait behind Show all
+        self.assertEqual(rest.split("</details>")[0].count('data-code="'), 2)
+        self.assertIn("No after-repair scan on file.", html)  # the job is done, so nothing is "coming"
+        self.assertNotIn("Coming once the work is done", html)
 
     def test_swap_move_and_upload(self):
         ro = self.job(BMW_VIN)

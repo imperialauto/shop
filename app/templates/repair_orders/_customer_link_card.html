@@ -52,7 +52,7 @@
     {% set shared = attachments|selectattr('visibility', 'equalto', 'customer')|rejectattr('content_type', 'equalto', 'application/pdf')|list %}
     {% if shared %}
     <fieldset>
-      <legend class="form-label">Photo captions and where they show</legend>
+      <legend class="form-label">Photo captions, where they show, and before or after</legend>
       <ul class="grid gap-3" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); list-style:none; padding:0;">
         {% for a in shared %}{% set note = st.photo_notes.get(a.id|string, {}) %}
         <li class="text-xs">
@@ -63,6 +63,13 @@
             <option value="">{{ 'Under its line' if a.line_item_id else (('Under its job: ' ~ a.estimate_job) if a.estimate_job else 'Photos section') }}</option>
             {% for r in inspection %}<option value="{{ r.area }}" {% if note.get('area', '')|lower == r.area|lower %}selected{% endif %}>Shows under: {{ r.area }}</option>{% endfor %}
           </select>
+          {% if a.content_type in ('image/jpeg', 'image/png', 'image/webp') %}
+          <select name="stage_{{ a.id }}" class="form-select mt-1" style="min-height:44px" aria-label="Before or after for photo {{ loop.index }}">
+            <option value="">Not a before or after photo</option>
+            <option value="before" {% if note.get('stage') == 'before' %}selected{% endif %}>Before the repair</option>
+            <option value="after" {% if note.get('stage') == 'after' %}selected{% endif %}>After the repair</option>
+          </select>
+          {% endif %}
         </li>
         {% endfor %}
       </ul>

@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.database import Base
 
-# What the customer sees. Snap Finance and the technician's notes are off unless the office turns them on.
+# What the customer sees. Snap Finance is off unless the office turns it on. The repair report (app/job_report.py)
+# shows only the notes and tests the shop switched on; the job's old free-text tech notes never show.
 SHOWS = {
     "bill": ("Bill or estimate", True),
     "pay": ("Ways to pay", True),
@@ -31,7 +32,9 @@ SHOWS = {
     "recommended": ("Recommended next work", True),
     "pdf": ("PDF download", True),
     "snap": ("Snap Finance option", False),
-    "tech_notes": ("Technician notes", False),
+    "report": ("Repair report (tech notes, tests, before and after)", True),
+    # Fleet customers only (app/fleet_links.py): every vehicle's past visits and booking from the link.
+    "fleet": ("All their vehicles and booking (fleet customers)", True),
 }
 NOTE_MAX = 500
 CAPTION_MAX = 140
@@ -50,7 +53,8 @@ class CustomerLink(Base):
     shows = Column(Text)        # JSON {"bill": true, ...}; a missing key uses SHOWS' default
     top_note = Column(Text)     # short note at the top of the page, in the shop's words
     pay_link = Column(Text)     # QuickBooks card-payment link the owner made for this job
-    photo_notes = Column(Text)  # JSON {"<attachment id>": {"caption": "...", "area": "<inspection area>"}}
+    # JSON {"<attachment id>": {"caption": "...", "area": "<inspection area>", "stage": "before" or "after"}}
+    photo_notes = Column(Text)
     # Why each estimate job is needed, in the shop's words, shown under the job with its photos and videos
     # (migrations/20261206_job_media.sql). JSON {"<job name, lower case>": "..."}
     job_notes = Column(Text)
@@ -71,7 +75,7 @@ def table_ready(db: Session) -> bool:
     if _table_ready.get(key):
         return True
     try:
-        ready = inspect(bind).has_table(CustomerLink.__tablename__)
+        ready = inspect(db.connection()).has_table(CustomerLink.__tablename__)  # the job's own connection, so nothing unsaved is rolled back
     except Exception:
         ready = False
     if ready:
@@ -157,8 +161,9 @@ def save(db: Session, ro_id: int, actor: str, shows: dict | None = None, top_not
         for att_id, note in photo_notes.items():
             caption = " ".join(str(note.get("caption") or "").split())[:CAPTION_MAX]
             area = " ".join(str(note.get("area") or "").split())[:80]
-            if caption or area:
-                tidy[str(int(att_id))] = {"caption": caption, "area": area}
+            stage = note.get("stage") if note.get("stage") in ("before", "after") else ""
+            if caption or area or stage:
+                tidy[str(int(att_id))] = {"caption": caption, "area": area, **({"stage": stage} if stage else {})}
         link.photo_notes = json.dumps(tidy, sort_keys=True) if tidy else None
     if job_notes is not None:
         kept = {}
@@ -199,12 +204,16 @@ def set_job_note(db: Session, ro_id: int, job: str, why: str, actor: str) -> boo
     return True
 
 
-def set_photo_note(db: Session, ro_id: int, att_id: int, caption: str, area: str, actor: str) -> bool:
-    """One photo's caption and finding. False when the table isn't there yet (the photo still saves)."""
+def set_photo_note(db: Session, ro_id: int, att_id: int, caption: str, area: str, actor: str,
+                   stage: str | None = None) -> bool:
+    """One photo's caption, finding and before/after mark (None keeps the mark it has, "" clears it).
+    False when the table isn't there yet (the photo still saves)."""
     if not table_ready(db):
         return False
     notes = settings(db, ro_id)["photo_notes"]
-    notes[str(att_id)] = {"caption": caption or "", "area": area or ""}
+    if stage is None:
+        stage = (notes.get(str(att_id)) or {}).get("stage") or ""
+    notes[str(att_id)] = {"caption": caption or "", "area": area or "", "stage": stage or ""}
     save(db, ro_id, actor, photo_notes=notes)
     return True
 
@@ -438,9 +447,10 @@ def as_sent(db: Session, ro, on: bool = True):
                 li.approval = None
 
 
-def photos(db: Session, ro, notes: dict) -> dict:
+def photos(db: Session, ro, notes: dict, skip: set | None = None) -> dict:
     """Customer-visible photos and videos, placed where they belong: under an estimate job, under a finding,
-    under a line, or in the rest. A job photo whose job is no longer on the estimate goes with the rest."""
+    under a line, or in the rest. A job photo whose job is no longer on the estimate goes with the rest.
+    Photos in skip (the ones the repair report places) are left out of the sections but stay in "all"."""
     from app import approval_jobs
     from app.routes import ro_evidence
     shared = [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True) if not ro_evidence.is_document(f)]
@@ -448,6 +458,8 @@ def photos(db: Session, ro, notes: dict) -> dict:
     areas = {r.area.casefold(): r.area for r in ro_evidence.inspection_for(db, ro.id)}
     jobs = {job_key(approval_jobs.job_of(li.description)) for li in ro.line_items if approval_jobs.job_of(li.description)}
     for f in shared:
+        if skip and f.id in skip:
+            continue
         note = notes.get(str(f.id)) or {}
         item = {"file": f, "caption": note.get("caption") or ""}
         job = job_key(getattr(f, "estimate_job", None))
@@ -479,12 +491,27 @@ def pay_options(link_settings: dict) -> dict:
 
 def page(db: Session, ro) -> dict:
     """Everything the customer page needs, as one dict."""
+    from app import job_report
     from app.routes import ro_evidence
     link = settings(db, ro.id)
+    report = None
+    if link["shows"].get("report"):
+        shared = [f for f in ro_evidence.attachments_for(db, ro.id, customer_only=True) if not ro_evidence.is_document(f)]
+        report = job_report.for_customer(db, ro, link["photo_notes"], shared)
     return {"link": link, "shows": link["shows"], "bill": bill(ro), "recommended": recommended(ro),
-            "photos": photos(db, ro, link["photo_notes"]), "pay": pay_options(link),
+            "photos": photos(db, ro, link["photo_notes"], report["photo_ids"] if report else None),
+            "report": report, "pay": pay_options(link),
             "inspection": ro_evidence.inspection_for(db, ro.id), "job_key": job_key,
-            "scans": scan_view(db, ro) if link["shows"].get("scan", True) else None}
+            "scans": scan_view(db, ro) if link["shows"].get("scan", True) else None,
+            "fleet": fleet_view(db, ro, link)}
+
+
+def fleet_view(db: Session, ro, link: dict):
+    """Every vehicle a fleet customer has with us, with past visits and booking (app/fleet_links.py)."""
+    from app import fleet_links
+    if not fleet_links.shows(db, ro, link):
+        return None
+    return fleet_links.view(db, ro)
 
 
 def scan_view(db: Session, ro):

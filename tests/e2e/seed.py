@@ -147,6 +147,29 @@ for n in (20, 21, 22, 23):
                         draft_reply="It should be ready after 4.", approval_reasons='["customer_reply"]',
                         updated_at=now - timedelta(days=1, minutes=n), created_at=now - timedelta(days=1, minutes=n)))
 db.commit()
+# A made-up finished battery job (Dec 7): the repair report on the customer's link. The shop-only tech notes hold a
+# price and a reminder that must never reach the customer; a before and an after photo pair up under the repair.
+from app.customer_links import CustomerLink
+import json as _json
+db.add(RepairOrder(id=12, customer_id=6, vehicle_id=6, status="complete", concern="Slow crank in the morning",
+                   public_token="walkthrough-report-token",
+                   tech_notes="[Dec 07 09:15 AM Jae] Battery cost us $142 at AutoZone\n[Dec 07 09:20 AM Jae] Ask him about the gas cap"))
+db.flush()
+db.add(LineItem(repair_order_id=12, description="[Battery] Battery replacement", item_type="labor", quantity=1,
+                unit_price=75.0, approval="approved"))
+_png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                     "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d8e1b30000000049454e44ae426082")
+_pair = []
+for _name in ("old-battery.png", "new-battery.png"):
+    _att = RoAttachment(repair_order_id=12, estimate_job="Battery", filename=_name, content_type="image/png", size=len(_png),
+                        visibility="customer", uploaded_by="walkthrough", data=_png)
+    db.add(_att)
+    db.flush()
+    _pair.append(_att.id)
+db.add(CustomerLink(repair_order_id=12, photo_notes=_json.dumps({
+    str(_pair[0]): {"caption": "Old battery, corroded posts", "area": "", "stage": "before"},
+    str(_pair[1]): {"caption": "New battery installed", "area": "", "stage": "after"}})))
+
 # A made-up LAUNCH scan report waiting for its job (Dec 7), so the scan's own page is walked through on a phone and a
 # computer. Its VIN is the made-up Escalade's above, so the page offers job 11.
 from app.scan_reports import ScanReport
@@ -155,6 +178,23 @@ db.add(ScanReport(id=1, status="waiting", source="email", subject="Pre-Repair Re
                   codes='[{"system": "Engine", "code": "P0300", "text": "Random/Multiple Cylinder Misfire Detected", "state": "Current"}]',
                   ok_systems="[]", fingerprint="walkthrough-scan-1", filename="pre-repair.pdf", content_type="application/pdf",
                   data=b"%PDF-1.4\n%walkthrough\n", size=24))
+# A made-up fleet customer (Dec 7): two vehicles with visits, so the fleet section on their customer link and booking
+# from it are walked through on a phone and a computer. Visit 30 is done and unpaid ($217.00 labor + $142.00 part,
+# 9.2% tax on the part = $372.06); visit 31 waits on approval.
+db.add(Customer(id=30, first_name="Dale", last_name="Fleetcase", phone="6025550130", email="dale@example.com",
+                customer_type="fleet", fleet_name="Fleetcase Rentals"))
+db.add(Vehicle(id=30, customer_id=30, year=2020, make="Volkswagen", model="Tiguan", vin="TESTVIN0000000030"))
+db.add(Vehicle(id=31, customer_id=30, year=2016, make="BMW", model="X3", vin="TESTVIN0000000031"))
+db.add(RepairOrder(id=30, customer_id=30, vehicle_id=30, status="complete", concern="Battery dead",
+                   public_token="walkthrough-fleet-tiguan"))
+db.add(RepairOrder(id=31, customer_id=30, vehicle_id=31, status="waiting_approval", concern="Inspection and oil change",
+                   public_token="walkthrough-fleet-x3"))
+db.add(LineItem(repair_order_id=30, description="Battery replacement", item_type="labor", quantity=1, unit_price=217,
+                approval="approved"))
+db.add(LineItem(repair_order_id=30, description="Battery H5", item_type="part", quantity=1, unit_price=142,
+                approval="approved"))
+db.add(LineItem(repair_order_id=31, description="Basic inspection", item_type="labor", quantity=1, unit_price=75,
+                approval="pending"))
 db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text

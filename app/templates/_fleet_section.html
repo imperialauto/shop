@@ -1,0 +1,65 @@
+{# Fleet customers (app/fleet_links.py): every vehicle with us, each one's visits, and booking per vehicle.
+   Visit pages open through their own private links. Nothing here sends anything. #}
+{% set fl = cl.fleet %}
+{% macro fmoney(v) %}{{ '$' ~ '{:,.2f}'.format(v) }}{% endmacro %}
+<section class="card full" id="fleet" aria-label="All your vehicles">
+  <div class="label">All your vehicles · {{ fl.name }}</div>
+  <div id="fleet-summary" style="font-size:15px; margin-top:2px;">
+    <span id="fleet-vehicle-count" data-count="{{ fl.vehicle_count }}">{{ fl.vehicle_count }} vehicle{{ 's' if fl.vehicle_count != 1 }}</span>
+    · <span id="fleet-visit-count" data-count="{{ fl.visit_count }}">{{ fl.visit_count }} visit{{ 's' if fl.visit_count != 1 }}</span>
+    {% if fl.balance > 0 %}· <strong id="fleet-balance" data-balance="{{ '%.2f'|format(fl.balance) }}">{{ fmoney(fl.balance) }} due across your vehicles</strong>
+    {% else %}· <span id="fleet-balance" data-balance="0.00">Nothing due</span>{% endif %}
+  </div>
+  <div class="btn-row">
+    <a class="btn btn-line" id="fleet-book-new" href="/site/book?fleet={{ fl.book_token }}&amp;vehicle=new">Book service for another vehicle</a>
+  </div>
+
+  <div class="fleet-grid">
+  {% for v in fl.vehicles %}
+  <article class="fleet-vehicle" data-vehicle-id="{{ v.id }}" aria-label="{{ v.label }}">
+    <div class="fleet-head">
+      <div>
+        <div class="fleet-name">{{ v.label }}{% if v.current %} <span class="fleet-tag">This visit</span>{% endif %}</div>
+        <div class="fleet-sub">{% if v.engine %}{{ v.engine }}{% endif %}{% if v.plate %}{% if v.engine %} · {% endif %}Plate {{ v.plate }}{% endif %}{% if v.vin_end %}{% if v.engine or v.plate %} · {% endif %}VIN ends {{ v.vin_end }}{% endif %}</div>
+      </div>
+      {% if v.balance > 0 %}<div class="fleet-due" data-balance="{{ '%.2f'|format(v.balance) }}">{{ fmoney(v.balance) }} due</div>{% endif %}
+    </div>
+    {% if v.visits %}
+    <ol class="fleet-visits">
+      {% for x in v.visits %}
+      <li class="fleet-visit" data-ro="{{ x.id }}">
+        <div class="fleet-visit-top">
+          <span><strong>{{ x.date }}</strong> · #{{ x.id }} · {{ x.status }}</span>
+          <span class="fleet-amt" data-total="{{ '%.2f'|format(x.total) }}">{% if x.has_price %}{% if x.finished %}{{ fmoney(x.total) }}{% if x.balance > 0 %}, {{ fmoney(x.balance) }} due{% else %}, paid{% endif %}{% else %}Estimate {{ fmoney(x.total) }}{% endif %}{% endif %}</span>
+        </div>
+        {% if x.work %}<div class="fleet-work">{{ x.work|join(' · ') }}{% if x.more %} · and {{ x.more }} more{% endif %}</div>{% endif %}
+        {% if x.mileage %}<div class="fleet-work">{{ '{:,}'.format(x.mileage) }} miles</div>{% endif %}
+        {% if x.url %}<a class="fleet-open" href="{{ x.url }}">See this visit</a>{% elif x.current %}<span class="fleet-work">You're on this visit's page.</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="fleet-work" style="margin-top:8px;">No visits yet.</p>
+    {% endif %}
+    <a class="btn btn-gold fleet-book" href="/site/book?fleet={{ fl.book_token }}&amp;vehicle={{ v.id }}">Book service for this vehicle</a>
+  </article>
+  {% endfor %}
+  </div>
+</section>
+<style>
+  .fleet-grid { display: grid; gap: 12px; margin-top: 14px; }
+  @media (min-width: 900px) { .fleet-grid { grid-template-columns: 1fr 1fr; } }
+  .fleet-vehicle { border: 1px solid var(--imp-line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; }
+  .fleet-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+  .fleet-name { font-size: 17px; font-weight: 700; }
+  .fleet-sub { font-size: 12.5px; color: var(--imp-muted); margin-top: 2px; overflow-wrap: anywhere; }
+  .fleet-tag { font-size: 11px; font-weight: 700; color: var(--imp-purple-deep); background: var(--imp-gold); border-radius: 999px; padding: 2px 8px; vertical-align: middle; }
+  .fleet-due { font-weight: 800; color: var(--imp-gold); white-space: nowrap; }
+  .fleet-visits { list-style: none; margin: 10px 0 0; padding: 0; flex: 1; }
+  .fleet-visit { border-top: 1px solid var(--imp-line); padding: 9px 0; }
+  .fleet-visit-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+  .fleet-amt { white-space: nowrap; }
+  .fleet-work { font-size: 13px; color: var(--imp-muted); margin-top: 3px; line-height: 1.4; }
+  .fleet-open { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--imp-gold); }
+  .fleet-book { margin-top: 10px; flex: 0 0 auto; }
+</style>

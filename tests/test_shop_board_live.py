@@ -348,6 +348,11 @@ class BoardLiveTests(unittest.TestCase):
         return json.loads(result["content"][0]["text"]), result["isError"]
 
     def test_tasks_page_sync_tools_add_once_tick_and_list(self):
+        # The listing's 14-day lookback runs on the real clock, so the tick-off has to be stamped with it too:
+        # a tick frozen at NOW ages out of the list once NOW is more than two weeks ago.
+        live = patch.object(shop_board, "now_local", return_value=datetime.now(PHOENIX))
+        live.start()
+        self.addCleanup(live.stop)
         key = self._key()
         first, err = self._call(key, "add_board_todo", {"title": "Call AutoZone about the cap", "task_key": "task-42"})
         self.assertFalse(err)

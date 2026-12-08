@@ -70,7 +70,7 @@ def content(cells) -> bytes:
     return "\n".join(out).encode("latin-1")
 
 
-def pdf(invoice="09999000123", po="IAC-PO-0021", total="868.64", items=None, pages=None) -> bytes:
+def pdf(invoice="09999000123", po="IAC-0021", total="868.64", items=None, pages=None) -> bytes:
     """A whole invoice PDF. `pages` replaces the cells entirely (a list of cell lists, one per page)."""
     if pages is None:
         fill = lambda cells: [(x, y, t.replace("{invoice}", invoice).replace("{po}", po).replace("{total}", total))
