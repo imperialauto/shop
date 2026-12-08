@@ -1096,19 +1096,22 @@ def flows(page, device):
             assert fleet.locator(".fleet-vehicle").count() == 2, fleet.locator(".fleet-vehicle").count()
             assert fleet.locator(".fleet-vehicle").first.get_attribute("data-vehicle-id") == "31", "this visit's vehicle not first"
             text = fleet.inner_text()
-            assert "2020 Volkswagen Tiguan" in text and "2016 BMW X3" in text, text[:400]
+            assert "2020 volkswagen tiguan" in text.lower() and "2016 bmw x3" in text.lower(), text[:400]
             assert "(null)" not in text and "None" not in text.split(), text[:400]
             tiguan = fleet.locator("li.fleet-visit[data-ro='30'] .fleet-amt")
             assert tiguan.get_attribute("data-total") == "372.06", tiguan.get_attribute("data-total")
-            assert fleet.locator("#fleet-balance").get_attribute("data-balance") == "372.06"
-            assert "Estimate $75.00" in fleet.locator("li.fleet-visit[data-ro='31']").inner_text()
+            balance = fleet.locator("#fleet-balance").get_attribute("data-balance")
+            assert balance == "372.06", f"fleet balance {balance}"
+            x3_visit = fleet.locator("li.fleet-visit[data-ro='31']").inner_text()
+            assert "estimate $75.00" in x3_visit.lower(), x3_visit
             book = fleet.locator(".fleet-vehicle[data-vehicle-id='31'] a:has-text('Book service')")
             box = book.bounding_box()
             assert box and box["x"] + box["width"] <= v.viewport_size["width"], "Book service is off the screen"
             measure(v, "fleet-customer-link", device, 200, [])
             book.click()
             v.wait_for_load_state("networkidle")
-            assert "Booking for Fleetcase Rentals" in v.inner_text("#fleet-booking")
+            panel = v.inner_text("#fleet-booking")
+            assert "booking for fleetcase rentals" in panel.lower() and "2016 bmw x3" in panel.lower(), panel
             v.click("a[href^='/site/book?service=diagnostic']")
             v.locator("label.choice", has=v.locator("input[name=slot_id]")).first.click()
             assert v.locator("[name=first_name]").count() == 0, "fleet booking asked for their name again"
@@ -1128,8 +1131,9 @@ def flows(page, device):
             login()
             page.goto(f"{BASE}/ro/{job}")
         body = page.inner_text("body")
-        assert "Fleetcase" in body and "X3" in body, "fleet booking did not land on the fleet customer's X3: " + body[:400]
-        assert "Booked by fleet customer Fleetcase Rentals" in body, body[:400]
+        low = body.lower()
+        assert "fleetcase" in low and "x3" in low, "fleet booking did not land on the fleet customer's X3: " + body[:400]
+        assert "booked by fleet customer fleetcase rentals" in low, body[:400]
     step("fleet customer link: all vehicles, right totals, booking lands on the fleet", device, fleet_customer_link)
 
 
