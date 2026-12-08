@@ -78,7 +78,7 @@ class DraftsKeyCannotTouchMoney(_Setup):
         self.assertFalse(set(agent_keys.default_checked()) & agent_keys.OFF_BY_DEFAULT)
         self.assertFalse(set(agent_keys.default_checked(list(agent_keys.SCOPES))) & agent_keys.OFF_BY_DEFAULT)
         self.assertNotIn("drafts only", agent_keys.SCOPES["estimates:write"])
-        page = self.sign_in().get("/settings")
+        page = self.sign_in().get("/developer/access")  # assistant keys live in Developer > Logs & access
         for scope in agent_keys.OFF_BY_DEFAULT:
             self.assertNotIn(f'value="{scope}" checked', page.text)
         self.assertIn('value="customers:read" checked', page.text)

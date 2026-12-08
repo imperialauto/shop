@@ -35,7 +35,7 @@
   <div class="ml-list">
     {% for n in items %}
     <div class="nt-row" id="n-{{ n.key }}">
-      <span class="nt-ico {{ n.tone }}">{{ ic.i({'System': 'alert', 'Texting': 'alert', 'Review': 'star', 'Question': 'pen', 'Answer': 'pen', 'Job': 'wrench'}.get(n.kind, 'dot'), 18) }}</span>
+      <span class="nt-ico {{ n.tone }}">{{ ic.i({'System': 'alert', 'Texting': 'alert', 'Review': 'star', 'Question': 'pen', 'Answer': 'pen', 'Job': 'wrench', 'Fixed': 'check'}.get(n.kind, 'dot'), 18) }}</span>
       <a class="nt-main" href="{{ n.link }}">
         <span class="nt-kind">{{ n.kind }}</span>
         <span class="nt-title" style="display:block;">{{ n.title }}</span>

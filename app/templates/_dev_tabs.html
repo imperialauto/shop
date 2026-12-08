@@ -1,0 +1,13 @@
+{# The Developer section's tab row. Expects dev_tabs from app.dev_section.tabs(). #}
+{% if dev_tabs %}
+<nav class="chip-row dev-tabs" aria-label="Developer">
+  {% for t in dev_tabs %}
+  <a href="{{ t.href }}" class="qchip{% if t.active %} active{% endif %}"{% if t.active %} aria-current="page"{% endif %}>{{ t.label }}{% if t.count %} <span class="dev-tab-n">{{ t.count }}</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+<style>
+  .dev-tabs { margin: 0 0 12px; }
+  .dev-tabs .qchip { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+  .dev-tab-n { background: var(--imp-gold, #EAD272); color: #1a1426; border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 700; line-height: 18px; }
+</style>
+{% endif %}

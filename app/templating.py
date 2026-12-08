@@ -66,6 +66,9 @@ class Jinja2Templates(_Base):
         from app import staff_guide
         self.env.globals["guide_state"] = staff_guide.page_state  # Julie's guided tips: office logins only
         self.env.globals["guide_lessons"] = staff_guide.lessons_json
+        from app import dev_section
+        self.env.globals["dev_section_enabled"] = dev_section.enabled  # one Developer link, owner only
+        self.env.globals["is_dev_path"] = dev_section.is_dev_path
         from app.static_assets import static_v
         self.env.globals["static_v"] = static_v  # /static/x.css?v={{ static_v('x.css') }}: cached until x.css changes
 
