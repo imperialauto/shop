@@ -144,6 +144,24 @@ def start_idle_alerts() -> bool:
     return True
 
 
+async def vehicle_details_job():
+    """Every six hours: year, model, trim and engine filled from the VIN where blank (app/vehicle_details.py)."""
+    import asyncio
+    from app import vehicle_details
+    await asyncio.to_thread(vehicle_details.run_sweep)
+
+
+def start_vehicle_details() -> bool:
+    """The VIN details fill. Reads NHTSA's decoder and fills blanks only; sends nothing. True when scheduled."""
+    from app import vehicle_details
+    scheduler.add_job(vehicle_details_job, "interval", seconds=vehicle_details.SWEEP_EVERY_SECONDS,
+                      id="vehicle_details_job", replace_existing=True, max_instances=1, coalesce=True,
+                      next_run_time=datetime.now(scheduler.timezone) + timedelta(seconds=90))
+    if not scheduler.running:
+        scheduler.start()
+    return True
+
+
 def start_scheduler():
     scheduler.add_job(followup_job, "cron", hour=9, minute=0, id="followup_job", replace_existing=True)
     scheduler.add_job(finance_rollover_job, "cron", hour=0, minute=15, id="finance_rollover_job", replace_existing=True)
