@@ -21,7 +21,8 @@ IMPERIAL_ONLY = ("/changes", "/alerts", "/finance", "/questions", "/suggestions"
                  "/notifications", "/live",
                  "/dispatch/policies", "/dispatch/sending", "/board/todos", "/board/timers",
                  "/settings/phone-times", "/settings/security-privacy",
-                 "/settings/shops")
+                 "/settings/shops",
+                 "/developer")  # Imperial's health, send log and assistant keys
 
 
 def other_shop(user: User | None) -> bool:
