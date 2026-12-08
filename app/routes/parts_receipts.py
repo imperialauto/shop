@@ -107,7 +107,7 @@ def _place(db: Session, user, data: bytes, kind: str, name: str, *, po: str = ""
         return result
     typed = po_numbers.parse(po) if po.strip() else None
     if po.strip() and typed is None:
-        result["error"] = "that doesn't look like a PO. Type it as it's printed, like IAC-PO-0021"
+        result["error"] = "that doesn't look like a PO. Type it as it's printed, like IAC-0021"
         return result
     on_receipt = parts_receipts.po_jobs_on(data, kind, name)
     printed = po_numbers.parse((invoice or {}).get("po"))
@@ -124,7 +124,7 @@ def _place(db: Session, user, data: bytes, kind: str, name: str, *, po: str = ""
             return result
         job_id = None
     if job_id is None and invoice is None:
-        result["error"] = ("no PO was found on this receipt. Type the PO printed on it, like IAC-PO-0021"
+        result["error"] = ("no PO was found on this receipt. Type the PO printed on it, like IAC-0021"
                            + (". Photos can't be read for a PO, so type it in" if kind != "application/pdf" else ""))
         return result
     db.add(parts_receipts.make(job_id, data, kind, name, user.username,

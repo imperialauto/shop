@@ -705,9 +705,39 @@ def _class_words(vehicle_class: str) -> str:
     return (first if first.isupper() else first.lower()) + (" " + rest if rest else "")
 
 
+def fleet_booking(db: Session, values: dict, query) -> dict | None:
+    """A fleet customer booking from their customer link (app/fleet_links.py): their record and the vehicle they
+    picked, so the visit lands on them without retyping who they are. None is the plain website booking."""
+    from app import fleet_links
+    return fleet_links.booking_customer(db, values.get("fleet") or query.get("fleet"),
+                                        values.get("vehicle") or query.get("vehicle"))
+
+
+def fleet_query(fleet: dict | None) -> str:
+    """Carries the fleet link through the booking page's own links ("&fleet=...&vehicle=...")."""
+    if not fleet:
+        return ""
+    from urllib.parse import urlencode
+    return "&" + urlencode({"fleet": fleet["token"], "vehicle": fleet["vehicle_ref"]})
+
+
+def fleet_person(form, fleet: dict) -> dict:
+    """The person on a fleet booking: the customer on file. Only how to reach them is asked, never assumed."""
+    customer = fleet["customer"]
+    contact = form.get("contact_method")
+    if contact not in CONTACT_OPTIONS:
+        raise FormError("Choose how we should reach you.")
+    email = normalize_email(form.get("email")) or normalize_email(customer.email)
+    if contact == "email" and not email:
+        raise FormError("Enter an email address, or choose text or call.")
+    return {"first": (customer.first_name or "").strip() or "Fleet", "last": (customer.last_name or "").strip() or "customer",
+            "phone": phone_digits(customer.phone)[-10:], "email": email, "contact": contact}
+
+
 def booking_page(request: Request, db: Session, status_code: int = 200, error: str = "", values: dict | None = None):
     values = values or {}
     query = request.query_params
+    fleet = fleet_booking(db, values, query)
     service = bookable_service(values.get("service") or query.get("service", ""))
     reason = booking_unavailable_reason(db)
     where = values.get("where") or query.get("where", "shop")
@@ -726,7 +756,8 @@ def booking_page(request: Request, db: Session, status_code: int = 200, error: s
                   service=service, days=booking_times(db, service, zone) if ready else {},
                   where=where, zip_code=zip_code, zone=zone, diesel=diesel, total=total, ready=ready,
                   unavailable=reason, error=error, values=values, contact_options=CONTACT_OPTIONS,
-                  found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40))
+                  found_us_options=FOUND_US_OPTIONS, utm_source=clean_text(values.get("utm_source") or query.get("utm_source"), 40),
+                  fleet=fleet, fleet_qs=fleet_query(fleet))
 
 
 @router.get("/book", response_class=HTMLResponse)
@@ -750,8 +781,16 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         service = bookable_service(values.get("service", ""))
         if service is None:
             raise FormError("Choose a service.")
-        person = person_fields(form)
-        vehicle_details = vehicle_fields(form)
+        fleet = fleet_booking(db, values, {})
+        if (values.get("fleet") or "").strip() and fleet is None:
+            raise FormError("This booking link has expired. Please call or text us to book.")
+        person = fleet_person(form, fleet) if fleet else person_fields(form)
+        if fleet and fleet["vehicle"] is not None:
+            v = fleet["vehicle"]
+            vehicle_details = {"year": v.year, "make": v.make or "", "model": v.model or "", "vin": v.vin or "",
+                               "mileage": normalize_mileage(form.get("mileage"))}
+        else:
+            vehicle_details = vehicle_fields(form)
         notes = clean_text(form.get("notes"), TEXT_LIMIT)
         source = found_us(form.get("found_us"), form.get("utm_source"))
         referrer = referred_by(form.get("referred_by"))
@@ -797,8 +836,17 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
         candidate = booking_window(slot, service, zone)
         if not fits(db, candidate, calendar_busy(datetime.now(timezone.utc)), mobile=zone is not None):
             raise FormError(taken)
-        customer, matched = find_or_create_customer(db, person)
-        vehicle = find_or_create_vehicle(db, customer, matched, vehicle_details)
+        if fleet:
+            # The fleet's own record and vehicle, from their private link: no matching by phone or name.
+            customer, matched = fleet["customer"], False
+            vehicle = fleet["vehicle"] or find_or_create_vehicle(db, customer, True, vehicle_details)
+            if fleet["vehicle"] is not None and vehicle_details["mileage"]:
+                vehicle.mileage = max(vehicle.mileage or 0, vehicle_details["mileage"])
+            if person["email"] and not customer.email:
+                customer.email = person["email"]
+        else:
+            customer, matched = find_or_create_customer(db, person)
+            vehicle = find_or_create_vehicle(db, customer, matched, vehicle_details)
         referral_note = referrals.from_website(db, customer, form.get("referral_code"))
         offer_line = launch_offer.claim(db, person["phone"])
         label = phoenix_label(starts_at, shop_zone())
@@ -817,6 +865,8 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             f"Found us: {source}." if source else "",
             f"Referred by: {referrer}." if referrer else "",
             f"Mileage given: {vehicle_details['mileage']:,}" if vehicle_details["mileage"] else "",
+            (f"Booked by fleet customer {fleet['name']} from their customer link (job #{fleet['job_id']}), "
+             + ("for a vehicle not on file yet." if fleet["vehicle"] is None else f"for their {vehicle.label}.")) if fleet else "",
             referral_note,
             offer_line,
         ])
@@ -858,7 +908,8 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",
                                        "fee": (zone.fee or 0) if zone else 0, "token": order.public_token,
-                                       "texted": texted, "pending": pending, "offer": launch_offer.config()["percent"] if offer_line else 0}
+                                       "texted": texted, "pending": pending, "offer": launch_offer.config()["percent"] if offer_line else 0,
+                                       "fleet_back": fleet["token"] if fleet else ""}
     if offer_line:
         launch_offer.forget()
     remember_submission(request, resend, "booking", request.session["site_booking"])

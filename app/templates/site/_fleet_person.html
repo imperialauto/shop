@@ -1,0 +1,34 @@
+{# A fleet customer booking from their customer link: who they are comes from their record, so only the vehicle
+   (when it's a new one), the mileage and how to reach them are asked. #}
+{% if fleet.vehicle %}
+<fieldset>
+  <legend>Your vehicle</legend>
+  <p style="margin:0 0 10px"><strong>{{ fleet.vehicle.label }}</strong></p>
+  <label for="mileage">Mileage <span class="hint">Optional</span></label>
+  <input id="mileage" name="mileage" type="text" inputmode="numeric" maxlength="9" value="{{ values.mileage or '' }}">
+</fieldset>
+{% else %}
+<fieldset>
+  <legend>Which vehicle?</legend>
+  <div class="row">
+    <div><label for="year">Year</label><input id="year" name="year" type="text" inputmode="numeric" maxlength="4" autocomplete="off" value="{{ values.year or '' }}"></div>
+    <div><label for="make">Make</label><input id="make" name="make" type="text" maxlength="64" required placeholder="Ford" value="{{ values.make or '' }}"></div>
+    <div><label for="model">Model</label><input id="model" name="model" type="text" maxlength="128" required placeholder="F-250" value="{{ values.model or '' }}"></div>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <div><label for="vin">VIN <span class="hint">17 characters, on the driver's door jamb or windshield. Optional.</span></label><input id="vin" name="vin" type="text" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{ values.vin or '' }}"></div>
+    <div><label for="mileage">Mileage <span class="hint">Optional</span></label><input id="mileage" name="mileage" type="text" inputmode="numeric" maxlength="9" value="{{ values.mileage or '' }}"></div>
+  </div>
+</fieldset>
+{% endif %}
+<fieldset>
+  <legend>How should we reach you?</legend>
+  <p id="contact-hint" class="hint">We'll use the number we have on file for {{ fleet.name }}. Selecting text does not opt you in to promotional messages.</p>
+  <div class="choices" role="radiogroup" aria-label="How should we reach you" aria-describedby="contact-hint">
+    {% for key, label in contact_options.items() %}
+    <label class="choice"><input type="radio" name="contact_method" value="{{ key }}" required {% if values.contact_method == key %}checked{% endif %}><span>{{ label }}</span></label>
+    {% endfor %}
+  </div>
+  <div style="margin-top:14px"><label for="email">Email <span class="hint">Only needed if you pick email{% if fleet.customer.email %}; leave blank to use the one on file{% endif %}.</span></label><input id="email" name="email" type="email" maxlength="128" autocomplete="email" value="{{ values.email or '' }}"></div>
+  <div class="hp" aria-hidden="true"><label for="company">Company</label><input id="company" name="company" type="text" tabindex="-1" autocomplete="off"></div>
+</fieldset>

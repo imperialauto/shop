@@ -194,6 +194,7 @@
   {% if business.phone_display %}<p class="contact-note">Questions? Text or call us at {{ business.phone_display }}</p>{% endif %}
   {% if cl %}<p class="contact-note">Imperial Auto Care · 7915 N Glen Harbor Blvd, Suite 508, Glendale, AZ 85307<br>This page is private to you. Please don't share the link.</p>{% endif %}
   </div>
+  {% if cl and cl.fleet %}{% include "_fleet_section.html" %}{% endif %}
 
 </div>
 {% if cl %}

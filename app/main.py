@@ -81,6 +81,7 @@ app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
 app.include_router(local_node.staff_router, prefix="/ro", tags=["local_node"])
 app.include_router(ro_evidence.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.customer_link", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
+app.include_router(__import__("app.routes.job_report", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(job_deposit_routes.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_tracking", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
 app.include_router(__import__("app.routes.parts_receipts", fromlist=["router"]).router, prefix="/ro", tags=["repair_orders"])
@@ -324,8 +325,12 @@ def startup():
     if not app.state.read_only and start_mail_sync():
         logging.getLogger("uvicorn.error").info("mail_sync scheduled every 60 seconds")
     # Phone reminders for anything left waiting too long (only does anything once phone alerts are on).
-    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off" and start_idle_alerts():
-        logging.getLogger("uvicorn.error").info("idle alerts scheduled")
+    if not app.state.read_only and os.getenv("IDLE_ALERTS", "on").strip().lower() != "off":
+        try:  # a reminder timer that can't start must never stop the dashboard from starting
+            if start_idle_alerts():
+                logging.getLogger("uvicorn.error").info("idle alerts scheduled")
+        except Exception:  # noqa: BLE001
+            logging.getLogger("uvicorn.error").warning("idle alerts not scheduled", exc_info=True)
     # The TV board's alert catch-up (SHOP_BOARD_ALERTS on): it writes board to-dos, so it runs here, not in a page view.
     if not app.state.read_only and start_board_catch_up():
         logging.getLogger("uvicorn.error").info("board alert catch-up scheduled every %s seconds", shop_board.RECONCILE_EVERY)
@@ -1095,8 +1100,11 @@ def public_bill_pdf(token: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found")  # the PDF letterhead is Imperial's own
     if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
         raise HTTPException(status_code=404, detail="Not found")
+    from app import job_report
     bill = customer_links.bill(ro)
-    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill)
+    shows = customer_links.settings(db, ro.id)["shows"]
+    report = job_report.for_pdf(db, ro) if shows.get("report") else None
+    pdf = estimate_pdf.build(ro, kind="invoice" if bill["finished"] else "estimate", bill=bill, report=report)
     name = estimate_pdf.filename(ro)
     if bill["finished"]:
         name = name.replace("Estimate_", "Invoice_", 1)
