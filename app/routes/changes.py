@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app import change_review
+from app import change_review, dev_section
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import User
@@ -22,15 +22,8 @@ def require_owner(request: Request, db: Session = Depends(get_db)) -> User:
     user = get_current_user(request, db)
     if user.role != "owner":
         raise HTTPException(403, "The Changes page is owner-only.")
+    dev_section.require(user)
     return user
-
-
-def _fix_list_count(db: Session) -> int | None:
-    try:
-        from app.routes import imperial_tasks
-        return len(imperial_tasks.problem_reports(db))
-    except Exception:  # tasks table missing or turned off: leave the line out
-        return None
 
 
 @router.get("/changes", response_class=HTMLResponse)
@@ -38,11 +31,11 @@ def changes_page(request: Request, refresh: bool = False, saved: str = "", db: S
                  user: User = Depends(require_owner)):
     data = change_review.fetch(force=refresh)
     sections = change_review.grouped(data["changes"], change_review.decisions())
-    waiting = sum(len(s["changes"]) for s in sections if s["key"] in ("ready", "changed"))
+    waiting = sum(len(s["changes"]) for s in sections if s["key"] in change_review.WAITING_KEYS)
     return templates.TemplateResponse("changes.html", {
         "request": request, "user": user, "data": data, "sections": sections, "waiting": waiting,
         "decision_names": change_review.DECISIONS, "saved": saved,
-        "dev_work": dev_work.dashboard_snapshot(db, user.role), "fix_list_count": _fix_list_count(db),
+        "dev_work": dev_work.dashboard_snapshot(db, user.role), "dev_tabs": dev_section.tabs(db, "changes"),
     })
 
 

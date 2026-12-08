@@ -118,18 +118,19 @@ class MultiShopTests(unittest.TestCase):
             self.add_test_shop(self.sign_in())
             other = self.second_shop_owner()
             for path in ("/changes", "/alerts", "/finance/", "/finance/costs", "/notifications", "/questions",
-                         "/suggestions", "/mail", "/uhaul", "/settings/security-privacy", "/settings/phone-times"):
+                         "/suggestions", "/mail", "/uhaul", "/settings/security-privacy", "/settings/phone-times",
+                         "/developer", "/developer/health", "/developer/access"):
                 self.assertEqual(other.get(path).status_code, 403, path)
             self.assertEqual(other.post("/board/todos", data={"title": "Not ours"}).status_code, 403)
             home = other.get("/dashboard")
             self.assertEqual(home.status_code, 200)
-            for link in ('href="/changes"', 'href="/alerts"', 'href="/finance/"', 'href="/notifications"', "Report a problem"):
+            for link in ('href="/changes"', 'href="/developer"', 'href="/alerts"', 'href="/finance/"', 'href="/notifications"', "Report a problem"):
                 self.assertNotIn(link, home.text, link)
             self.assertNotIn("Imperial Auto Care<small>", home.text)
             self.assertNotIn("Imperial Auto Care", home.text.split("</title>")[0])
             owner = self.sign_in()  # Imperial's own owner still has everything
             self.assertEqual(owner.get("/changes").status_code, 200)
-            self.assertIn('href="/changes"', owner.get("/dashboard").text)
+            self.assertIn('href="/developer"', owner.get("/dashboard").text)
 
     def test_another_shops_office_has_no_ask_jae_box_and_cannot_send_him_a_question(self):
         # "Ask Jae" sends Imperial's owner a phone alert; another shop's office must not reach him.

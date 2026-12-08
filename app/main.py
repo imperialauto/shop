@@ -16,6 +16,8 @@ from app.routes import tags as tag_routes
 from app.routes import changes as change_routes
 from app.routes import owner_questions_page
 from app.routes import suggestions_page
+from app.routes import developer as developer_routes
+from app import dev_section
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
 from app.routes import uhaul as uhaul_routes
@@ -34,7 +36,7 @@ import time
 from app.security import limiter
 from app.permissions import ROLES, other_shop, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, public_links, system_health
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, public_links
 from app import tags as tag_store
 from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
 import hashlib
@@ -113,6 +115,7 @@ app.include_router(my_day.router, tags=["my_day"])
 app.include_router(change_routes.router, tags=["changes"])
 app.include_router(owner_questions_page.router, tags=["questions"])
 app.include_router(suggestions_page.router, tags=["suggestions"])
+app.include_router(developer_routes.router, tags=["developer"])
 app.include_router(shop_board.router, tags=["shop_board"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
@@ -646,9 +649,12 @@ def report_problem(request: Request, page: str = Form(""), comment: str = Form(.
 @app.get("/problems", response_class=HTMLResponse)
 def problem_list(request: Request, fixed: bool = False, db: Session = Depends(get_db),
                  user: User = Depends(require_tracker_owner)):
+    from app import dev_section
+    dev_section.require(user)
     return templates.TemplateResponse("problems.html", {
         "request": request, "user": user, "fixed": fixed,
         "problems": imperial_tasks.problem_reports(db, include_fixed=fixed),
+        "dev_tabs": dev_section.tabs(db, "fixes"),
     })
 
 
@@ -721,7 +727,20 @@ def dashboard_inbox(request: Request, view: str = "open", reply: int = 0, db: Se
     context["queue_path"] = "/dashboard/inbox"
     context["queue_back"] = f"/dashboard/inbox?view={context['dispatch_view']}"
     context["sheet"] = dispatch.sheet_context(db, reply, user) if reply > 0 else None
+    from app import send_failures
+    context["send_failures"] = send_failures.recent(db) if user.role in send_failures.ROLES else []
     return templates.TemplateResponse("inbox.html", context)
+
+
+@app.post("/dashboard/send-failures/{outbound_id}/handled")
+def send_failure_handled(outbound_id: int, request: Request, db: Session = Depends(get_db)):
+    """Takes a text that didn't go out off Needs you once someone has dealt with it."""
+    from app import send_failures
+    user = get_current_user(request, db)
+    if user.role not in send_failures.ROLES:
+        raise HTTPException(403, "Only the office or the owner can clear this.")
+    send_failures.mark_handled(db, outbound_id, user.username)
+    return RedirectResponse("/dashboard/inbox#queue", status_code=303)
 
 
 def _home_jobs(db: Session, all_open: list | None = None) -> tuple[list, dict, dict, int]:
@@ -775,7 +794,6 @@ def _home_context(request: Request, db: Session, user: User, view: str, jobs: li
         "request": request,
         # Saved internal tasks share the attention list. Feature stays off until its migration is verified.
         "imperial_task_snapshot": imperial_tasks.owner_dashboard_tasks(db, user.role),
-        "dev_work_snapshot": dev_work.dashboard_snapshot(db, user.role),
         "user": user,
         "open_ros": open_ros,
         # Same next step as the Jobs board and job page (one source), not the raw concern text.
@@ -791,7 +809,6 @@ def _home_context(request: Request, db: Session, user: User, view: str, jobs: li
         "now": datetime.now(PHOENIX),
         **queue,
         "home": home_summary.summary(db, user),
-        "health": system_health.report(db) if user.role in ("owner", "admin") else None,
         "legal_review": _legal_review_titles() if user.role == "owner" else [],
         "read_only": app.state.read_only,
     }
@@ -811,7 +828,9 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
         "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
         "own_shop_setup": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) != 1,
-        **_push_devices(db, user), **_tech_cells(db, user), **_guide_team(db, user), **_assistant_keys(db, user, request), **_calendar_feed(user),
+        **_push_devices(db, user), **_tech_cells(db, user), **_guide_team(db, user),
+        **({} if dev_section.enabled() else developer_routes.assistant_keys(db, user, request)),
+        "dev_section_on": dev_section.enabled(), "agent_keys_on": agent_keys.enabled(), **_calendar_feed(user),
         **_phone_times(db, user), **extra})
 
 
@@ -898,23 +917,11 @@ def new_calendar_feed(request: Request, db: Session = Depends(get_db)):
     return response
 
 
-def _query_int(value) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _assistant_keys(db: Session, user: User, request: Request | None = None) -> dict:
-    """Owner-only Settings section. Hidden until the feature and its tables are turned on."""
-    if user.role != "owner" or not agent_keys.enabled():
-        return {}
-    return {"agent_api_on": True, "agent_scopes": agent_keys.SCOPES, "agent_scopes_off": agent_keys.OFF_BY_DEFAULT, "agent_expiry_days": agent_keys.EXPIRY_DAYS,
-            "agent_default_days": agent_keys.DEFAULT_EXPIRY_DAYS,
-            "agent_keys": db.query(agent_keys.AgentKey).order_by(agent_keys.AgentKey.id.desc()).all(),
-            "agent_actions": agent_keys.recent_actions(db),
-            "agent_saved": _query_int(request.query_params.get("agent_saved")) if request else None,
-            "agent_revoked": bool(request and request.query_params.get("agent_revoked"))}
+def _keys_page(request: Request, db: Session, owner: User, **extra):
+    """Answer to a key form: the page the keys live on, with the result shown there."""
+    if dev_section.enabled():
+        return developer_routes.access_page(request, db, owner, **extra)
+    return _settings(request, db, owner, **extra)
 
 
 def _assistant_owner(request: Request, db: Session) -> User:
@@ -934,10 +941,10 @@ async def create_assistant_key(request: Request, db: Session = Depends(get_db)):
         days = int(form.get("days", agent_keys.DEFAULT_EXPIRY_DAYS))
         key, raw = agent_keys.issue(db, owner.id, str(form.get("name", "")), form.getlist("scopes"), days)
     except ValueError as exc:
-        return _settings(request, db, owner, agent_error=str(exc))
+        return _keys_page(request, db, owner, agent_error=str(exc))
     logging.getLogger("uvicorn.error").info("assistant_key_issued id=%s prefix=%s by_user=%s", key.id, key.key_prefix, owner.id)
     # The plain key is in this one response only. It is never stored, logged or put in a link.
-    response = _settings(request, db, owner, agent_new_key=raw, agent_new_name=key.name)
+    response = _keys_page(request, db, owner, agent_new_key=raw, agent_new_name=key.name)
     response.headers.update(PRIVATE_PAGE)
     return response
 
@@ -953,17 +960,17 @@ async def change_assistant_key_scopes(key_id: int, request: Request, db: Session
     except ValueError as exc:
         if wants_json:
             return JSONResponse({"saved": False, "error": str(exc)}, status_code=400)
-        return _settings(request, db, owner, agent_error=str(exc))
+        return _keys_page(request, db, owner, agent_error=str(exc))
     if key is None:
         message = "That key is revoked or expired. Create a new one."
         if wants_json:
             return JSONResponse({"saved": False, "error": message}, status_code=409)
-        return _settings(request, db, owner, agent_error=message)
+        return _keys_page(request, db, owner, agent_error=message)
     logging.getLogger("uvicorn.error").info("assistant_key_scopes_changed id=%s by_user=%s scopes=%s",
                                             key.id, owner.id, key.scopes)
     if wants_json:
         return JSONResponse({"saved": True, "scopes": key.scope_list})
-    return RedirectResponse(f"/settings?agent_saved={key.id}#key-{key.id}", status_code=303)
+    return RedirectResponse(f"{developer_routes.keys_page()}?agent_saved={key.id}#key-{key.id}", status_code=303)
 
 
 @app.post("/settings/users/assistant-keys/{key_id}/revoke")
@@ -971,8 +978,8 @@ def revoke_assistant_key(key_id: int, request: Request, db: Session = Depends(ge
     owner = _assistant_owner(request, db)
     if agent_keys.revoke(db, key_id, owner.id):
         logging.getLogger("uvicorn.error").info("assistant_key_revoked id=%s by_user=%s", key_id, owner.id)
-        return RedirectResponse("/settings?agent_revoked=1#assistant-keys", status_code=303)
-    return RedirectResponse("/settings#assistant-keys", status_code=303)
+        return RedirectResponse(f"{developer_routes.keys_page()}?agent_revoked=1#assistant-keys", status_code=303)
+    return RedirectResponse(f"{developer_routes.keys_page()}#assistant-keys", status_code=303)
 
 
 @app.get("/settings", response_class=HTMLResponse)

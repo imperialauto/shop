@@ -1,4 +1,4 @@
-"""Alert Center shows truthful Quo send state and separates recipients."""
+"""The send log (Developer > Logs & access) shows truthful Quo send state and separates recipients."""
 import unittest
 
 import fixture_environment  # noqa: F401
@@ -44,9 +44,15 @@ class AlertHistoryTests(unittest.TestCase):
         self.engine.dispose()
 
     def test_customer_and_owner_history_accurately_labeled(self):
-        page = self.client.get("/alerts")
+        page = self.client.get("/developer/access")
         self.assertEqual(page.status_code, 200)
         self.assertIn("Messaging activity", page.text)
+        # Failed sends sort to the top so they can't hide in the log.
+        self.assertLess(page.text.index("Failed — review needed"), page.text.index("Sent via Quo (delivery unconfirmed)"))
+        rules = self.client.get("/alerts")
+        self.assertEqual(rules.status_code, 200)
+        self.assertIn("Save alert rules", rules.text)
+        self.assertNotIn("Messaging activity", rules.text)
         self.assertIn("To customer", page.text)
         self.assertIn("To owner", page.text)
         self.assertIn("Sent via Quo (delivery unconfirmed)", page.text)
