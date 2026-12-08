@@ -1081,6 +1081,57 @@ def flows(page, device):
             visitor_context.close()
     step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
 
+    def fleet_customer_link():
+        """Dec 7, Jae: fleet customers see every vehicle's history from their link and book new service from there.
+        Opened with no sign-in: both vehicles, each visit's total matching its bill, the unpaid finished visit as the
+        balance; then Book service for the X3 lands the visit on this fleet customer and the X3, not a new customer."""
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-fleet-x3", wait_until="networkidle")
+            assert "/login" not in v.url, "fleet link asked for a sign-in"
+            v.click("#fleet-jump")
+            fleet = v.locator("#fleet")
+            assert fleet.is_visible(), "no fleet section"
+            assert fleet.locator(".fleet-vehicle").count() == 2, fleet.locator(".fleet-vehicle").count()
+            assert fleet.locator(".fleet-vehicle").first.get_attribute("data-vehicle-id") == "31", "this visit's vehicle not first"
+            text = fleet.inner_text()
+            assert "2020 Volkswagen Tiguan" in text and "2016 BMW X3" in text, text[:400]
+            assert "(null)" not in text and "None" not in text.split(), text[:400]
+            tiguan = fleet.locator("li.fleet-visit[data-ro='30'] .fleet-amt")
+            assert tiguan.get_attribute("data-total") == "372.06", tiguan.get_attribute("data-total")
+            assert fleet.locator("#fleet-balance").get_attribute("data-balance") == "372.06"
+            assert "Estimate $75.00" in fleet.locator("li.fleet-visit[data-ro='31']").inner_text()
+            book = fleet.locator(".fleet-vehicle[data-vehicle-id='31'] a:has-text('Book service')")
+            box = book.bounding_box()
+            assert box and box["x"] + box["width"] <= v.viewport_size["width"], "Book service is off the screen"
+            measure(v, "fleet-customer-link", device, 200, [])
+            book.click()
+            v.wait_for_load_state("networkidle")
+            assert "Booking for Fleetcase Rentals" in v.inner_text("#fleet-booking")
+            v.click("a[href^='/site/book?service=diagnostic']")
+            v.locator("label.choice", has=v.locator("input[name=slot_id]")).first.click()
+            assert v.locator("[name=first_name]").count() == 0, "fleet booking asked for their name again"
+            v.check("input[name=contact_method][value=text]")
+            v.fill("[name=notes]", f"Made-up fleet booking ({device})")
+            measure(v, "fleet-booking-form", device, 200, [])
+            v.click("form[action='/site/book'] button[type=submit]")
+            v.wait_for_url("**/site/book/received")
+            assert v.locator("#fleet-back").is_visible(), "no way back to their vehicles"
+            reference = v.inner_text("#ref").strip()
+            measure(v, "fleet-booked", device, 200, [])
+        finally:
+            visitor_context.close()
+        job = re.search(r"WEB-(\d+)", reference).group(1)
+        page.goto(f"{BASE}/ro/{job}")
+        if "/login" in page.url:
+            login()
+            page.goto(f"{BASE}/ro/{job}")
+        body = page.inner_text("body")
+        assert "Fleetcase" in body and "X3" in body, "fleet booking did not land on the fleet customer's X3: " + body[:400]
+        assert "Booked by fleet customer Fleetcase Rentals" in body, body[:400]
+    step("fleet customer link: all vehicles, right totals, booking lands on the fleet", device, fleet_customer_link)
+
 
     def job_photos_and_videos():
         """Dec 6, Jae: no place to upload photos and videos so the customer sees what she's approving. Upload a video

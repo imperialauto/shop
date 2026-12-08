@@ -33,6 +33,8 @@ SHOWS = {
     "pdf": ("PDF download", True),
     "snap": ("Snap Finance option", False),
     "report": ("Repair report (tech notes, tests, before and after)", True),
+    # Fleet customers only (app/fleet_links.py): every vehicle's past visits and booking from the link.
+    "fleet": ("All their vehicles and booking (fleet customers)", True),
 }
 NOTE_MAX = 500
 CAPTION_MAX = 140
@@ -500,7 +502,16 @@ def page(db: Session, ro) -> dict:
             "photos": photos(db, ro, link["photo_notes"], report["photo_ids"] if report else None),
             "report": report, "pay": pay_options(link),
             "inspection": ro_evidence.inspection_for(db, ro.id), "job_key": job_key,
-            "scans": scan_view(db, ro) if link["shows"].get("scan", True) else None}
+            "scans": scan_view(db, ro) if link["shows"].get("scan", True) else None,
+            "fleet": fleet_view(db, ro, link)}
+
+
+def fleet_view(db: Session, ro, link: dict):
+    """Every vehicle a fleet customer has with us, with past visits and booking (app/fleet_links.py)."""
+    from app import fleet_links
+    if not fleet_links.shows(db, ro, link):
+        return None
+    return fleet_links.view(db, ro)
 
 
 def scan_view(db: Session, ro):
