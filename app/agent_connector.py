@@ -609,7 +609,7 @@ TOOLS = {
     "add_vehicle": ("customers:write", "Add a vehicle to a customer. A VIN already on that customer returns the existing vehicle.",
                     _Vehicle, _call_vehicle, False),
     "get_job": ("estimates:read", "One job (repair order) with its estimate lines and its parts PO number. A PO "
-                "like IAC-PO-0021 on a parts receipt is job 21.", _Job,
+                "like IAC-0021 on a parts receipt is job 21.", _Job,
                 lambda db, key, a: agent_api.get_job(a.job_id, db, key), True),
     "get_customer_link": ("estimates:write", "A job's private customer link (on imperialautophx.com): the page with "
                           "their bill or estimate, ways to pay, what we found, photos and recommended next work. Returns "
