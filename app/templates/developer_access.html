@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Logs &amp; access — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Developer</h1>
+  <a href="/alerts" class="btn-secondary">Alert rules</a>
+</div>
+<div class="page-body" style="max-width:820px; display:grid; gap:14px;">
+  {% include "_dev_tabs.html" %}
+  <section class="card" id="messaging-activity" aria-label="Messaging activity">
+    <h2 style="margin:0 0 4px; font-size:16px;">Messaging activity</h2>
+    <p class="text-sm text-stone-400" style="margin:0 0 8px;">Every text the app sent or tried{% if failed %}, failed ones first{% endif %}. A sent result means Quo accepted it; it doesn't confirm it reached the phone.</p>
+    {% macro send_row(h) %}
+    <div class="py-2 border-b border-stone-800 text-sm">
+      <div><strong>To {{ h.recipient|lower }} · {{ h.what }}</strong>{% if h.item %} #{{ h.item }}{% endif %} · <span class="{{ 'text-red-400' if h.failed else 'text-stone-400' }}">{{ h.status }}</span></div>
+      <div class="text-stone-400">{{ h.when.strftime('%a %b %-d, %-I:%M %p') }}{% if h.about %} · {{ h.about }}{% endif %}</div>
+    </div>
+    {% endmacro %}
+    {% for h in history %}{{ send_row(h) }}{% else %}<p class="text-sm text-stone-400">No outbound messages recorded yet.</p>{% endfor %}
+    {% if older %}
+    <details style="margin-top:8px;"><summary style="cursor:pointer; min-height:32px;">Older ({{ older|length }})</summary>
+      {% for h in older %}{{ send_row(h) }}{% endfor %}
+    </details>
+    {% endif %}
+  </section>
+  {% if agent_api_on %}{% include "_assistant_access.html" %}{% endif %}
+</div>
+{% endblock %}

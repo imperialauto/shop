@@ -1,6 +1,5 @@
-"""Owner Alert Center: what was sent, and the rules for what gets sent."""
+"""Owner Alert Center: the rules for which texts reach the owner, and quiet hours."""
 import re
-from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -9,10 +8,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import alert_rules, business_settings
-from app.appointments import PHOENIX
 from app.auth import get_current_user
 from app.database import get_db
-from app.dispatch_model import DispatchItem, DispatchOutbound
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -38,15 +35,11 @@ def _owner(request: Request, db: Session):
 
 
 def page(request, db, user, status=200, **extra):
-    rows = db.query(DispatchOutbound).order_by(DispatchOutbound.id.desc()).limit(60).all()
-    items = {i.id: i for i in db.query(DispatchItem).filter(DispatchItem.id.in_([r.item_id for r in rows if r.item_id])).all()}
-    history = [{"when": (r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)).astimezone(PHOENIX),
-                "what": alert_rules.LABELS.get(r.kind, r.kind.replace("_", " ")), "item": r.item_id,
-                "about": " ".join((items[r.item_id].summary if r.item_id in items else "").split())[:70],
-                "status": STATUS.get(r.status, r.status), "failed": r.status == "failed",
-                "recipient": recipient_for(r.kind)} for r in rows]
+    """The rules only. The send history lives on Developer > Logs & access (app/routes/developer.py)."""
+    from app import dev_section
     return templates.TemplateResponse("alert_center.html", {"request": request, "user": user, "rules": alert_rules.rules(),
-                                      "optional": alert_rules.OPTIONAL, "history": history, **extra}, status_code=status)
+                                      "optional": alert_rules.OPTIONAL, "dev_section_on": dev_section.enabled(), **extra},
+                                      status_code=status)
 
 
 @router.get("/alerts", response_class=HTMLResponse)

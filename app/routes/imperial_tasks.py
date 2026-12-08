@@ -378,6 +378,40 @@ def create_problem_report(db, user, page: str, comment: str, source: str = PROBL
     return task
 
 
+def reporter_matches(actor: str, user_id, is_owner: bool) -> bool:
+    """Whether a Fix list entry's "reported" audit actor is this person. The owner's texted reports count as his."""
+    actor = actor or ""
+    return actor == f"user:{user_id}" or (is_owner and actor.startswith("user:owner (text)"))
+
+
+def fixed_for(db, user, days: int = 7) -> list[ImperialTask]:
+    """This person's own Fix list reports marked fixed in the last few days, by someone other than them."""
+    from datetime import timedelta
+    uid, is_owner = getattr(user, "id", None), getattr(user, "role", None) == "owner"
+    if uid is None:
+        return []
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    tasks = db.query(ImperialTask).filter(
+        ImperialTask.category == PROBLEM_CATEGORY, ImperialTask.status == "done_verified",
+        ImperialTask.updated_at >= since).order_by(ImperialTask.updated_at.desc()).limit(50).all()
+    if not tasks:
+        return []
+    audits = db.query(ImperialTaskAudit).filter(
+        ImperialTaskAudit.task_id.in_([t.id for t in tasks]),
+        ImperialTaskAudit.action.in_(("reported", "complete"))).order_by(ImperialTaskAudit.id).all()
+    reported, completed = {}, {}
+    for a in audits:
+        (reported if a.action == "reported" else completed)[a.task_id] = a.actor or ""
+    mine = []
+    for t in tasks:
+        if not reporter_matches(reported.get(t.id, ""), uid, is_owner):
+            continue
+        if completed.get(t.id) in (f"owner:{uid}", f"user:{uid}"):
+            continue  # he marked his own report fixed: nothing to tell him
+        mine.append(t)
+    return mine
+
+
 def problem_reports(db, include_fixed: bool = False) -> list[ImperialTask]:
     statuses = ("open", "in_progress", "blocked") + (("done_verified",) if include_fixed else ())
     return db.query(ImperialTask).filter(

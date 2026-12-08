@@ -337,15 +337,16 @@ class JobStatusTests(_Setup):
 class OwnerSettingsTests(_Setup):
     def test_owner_issues_key_once_and_revokes_it(self):
         owner = self.sign_in()
-        page = owner.get("/settings")
+        page = owner.get("/developer/access")  # Developer > Logs & access
         self.assertIn("Assistant Access", page.text)
+        self.assertNotIn('id="assistant-keys"', owner.get("/settings").text)
         made = owner.post("/settings/users/assistant-keys/create",
                           data={"name": "Claude", "days": "90", "scopes": ["customers:read", "estimates:write"]})
         self.assertEqual(made.status_code, 200)
         self.assertEqual(made.headers.get("cache-control"), "no-store")
         raw = made.text.split('value="iak_', 1)[1].split('"', 1)[0]
         raw = "iak_" + raw
-        self.assertNotIn(raw, owner.get("/settings").text)
+        self.assertNotIn(raw, owner.get("/developer/access").text)
         headers = {"Authorization": f"Bearer {raw}"}
         self.assertEqual(self.client.get("/internal/agent/v1/customers", headers=headers).status_code, 200)
         with self.Session() as db:
@@ -354,13 +355,13 @@ class OwnerSettingsTests(_Setup):
         self.assertEqual(self.client.get("/internal/agent/v1/customers", headers=headers).status_code, 401)
 
     def test_key_boxes_save_as_they_are_flipped(self):
-        """Settings flips save on their own: the page posts the boxes and gets JSON back, no Save press."""
+        """Key boxes save on their own: the page posts the boxes and gets JSON back, no Save press."""
         owner = self.sign_in()
         owner.post("/settings/users/assistant-keys/create",
                    data={"name": "Claude", "days": "90", "scopes": ["customers:read"]})
         with self.Session() as db:
             key_id = db.query(AgentKey).one().id
-        page = owner.get("/settings").text
+        page = owner.get("/developer/access").text
         self.assertIn("data-autosave", page)
         self.assertIn("data-autosave-note", page)
         saved = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes",
@@ -370,9 +371,10 @@ class OwnerSettingsTests(_Setup):
         self.assertEqual(saved.json(), {"saved": True, "scopes": ["customers:read", "estimates:write"]})
         with self.Session() as db:
             self.assertEqual(db.get(AgentKey, key_id).scope_list, ["customers:read", "estimates:write"])
-        # Without the script, the button still posts and comes back to Settings with Saved.
+        # Without the script, the button still posts and comes back to the keys page with Saved.
         plain = owner.post(f"/settings/users/assistant-keys/{key_id}/scopes", data={"scopes": ["customers:read"]})
         self.assertEqual(plain.status_code, 303)
+        self.assertEqual(plain.headers["location"], f"/developer/access?agent_saved={key_id}#key-{key_id}")
         with self.Session() as db:
             self.assertEqual(db.get(AgentKey, key_id).scope_list, ["customers:read"])
         owner.post(f"/settings/users/assistant-keys/{key_id}/revoke")
@@ -387,9 +389,22 @@ class OwnerSettingsTests(_Setup):
                                      data={"scopes": ALL}).status_code, 403)
         with patch.dict(os.environ, {"AGENT_API_ENABLED": "false"}):
             owner = self.sign_in()
-            self.assertNotIn("Assistant Access", owner.get("/settings").text)
+            self.assertNotIn("Assistant Access", owner.get("/developer/access").text)
             self.assertEqual(owner.post("/settings/users/assistant-keys/create",
                                         data={"scopes": ALL}).status_code, 404)
+
+    def test_shops_without_the_developer_section_keep_keys_on_settings(self):
+        """SaaS: a shop with DEV_SECTION=off has no Developer pages, so its keys stay on Settings."""
+        with patch.dict(os.environ, {"DEV_SECTION": "off"}):
+            owner = self.sign_in()
+            self.assertEqual(owner.get("/developer/access").status_code, 404)
+            self.assertIn('id="assistant-keys"', owner.get("/settings").text)
+            owner.post("/settings/users/assistant-keys/create", data={"name": "Claude", "days": "90",
+                                                                      "scopes": ["customers:read"]})
+            with self.Session() as db:
+                key_id = db.query(AgentKey).one().id
+            done = owner.post(f"/settings/users/assistant-keys/{key_id}/revoke")
+            self.assertEqual(done.headers["location"], "/settings?agent_revoked=1#assistant-keys")
 
     def test_recovery_audit_ignores_tables_until_enabled(self):
         from app import recovery
