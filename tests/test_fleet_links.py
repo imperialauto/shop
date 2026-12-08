@@ -197,6 +197,14 @@ class OnlyForFleetCustomers(_Fleet):
         self.set_customer(fleet_name=None)
         self.assertIn("Dwight Sample", self.fleet_part(self.page()))
 
+    def test_a_placeholder_first_name_greets_as_there(self):
+        self.set_customer(first_name="Unknown", last_name="(4220)", fleet_name=None)
+        page = self.page()
+        self.assertIn("Hi there, here&#39;s your visit", page.replace("'", "&#39;"))
+        self.assertNotIn("Unknown", page)
+        self.set_customer(first_name="Dwight")
+        self.assertIn("Hi Dwight", self.page())
+
     def test_a_placeholder_name_from_quo_never_shows(self):
         self.set_customer(fleet_name=None, first_name="Unknown", last_name="(4220)")
         part = self.fleet_part(self.page())
