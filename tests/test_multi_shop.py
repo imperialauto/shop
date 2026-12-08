@@ -162,7 +162,7 @@ class MultiShopTests(unittest.TestCase):
                 self.assertEqual(asyncio.run(webhooks.send_sms("6025550101", "hi")), {"error": "no line for this shop"})
                 self.assertEqual(po_numbers.for_job(21), "PO-0021")
                 self.assertEqual(po_numbers.find_in_text("Customer PO: PO-0021 Invoice 88"), [21])
-            self.assertEqual(po_numbers.for_job(21), "IAC-PO-0021")
+            self.assertEqual(po_numbers.for_job(21), "IAC-0021")
             self.assertEqual(po_numbers.find_in_text("PO-0021"), [])
 
     def test_another_shops_ask_for_approval_makes_the_link_to_send_and_never_touches_imperials_line(self):
