@@ -35,13 +35,14 @@ class MailAutoCheckTests(unittest.TestCase):
         app.state.read_only = False
         with patch.dict(os.environ, ON):
             ids = self.start_app()
-        # Reminders go only to the owner's own devices; nothing here texts a customer or rolls bills forward.
-        self.assertEqual(ids, ["mail_sync_job", "idle_alerts_job"])
+        # Reminders go only to the owner's own devices and the VIN check only fills blank vehicle details;
+        # nothing here texts a customer or rolls bills forward.
+        self.assertEqual(ids, ["mail_sync_job", "vehicle_details_job", "idle_alerts_job"])
 
     def test_email_check_doesnt_run_when_switched_off(self):
         app.state.read_only = False
         with patch.dict(os.environ, {"MAIL_SYNC_ENABLED": "false", "MAIL_INBOX_ENABLED": "true"}):
-            self.assertEqual(self.start_app(), ["idle_alerts_job"])
+            self.assertEqual(self.start_app(), ["vehicle_details_job", "idle_alerts_job"])
 
     def test_nothing_runs_when_both_are_switched_off(self):
         app.state.read_only = False
