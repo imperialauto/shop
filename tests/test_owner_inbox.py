@@ -84,14 +84,16 @@ class InboxTests(_Setup):
         self.assertEqual(done.status_code, 303)
         self.assertTrue(done.headers["location"].startswith("/questions?done=send"))
         self.assertNotIn('action="/alerts/handled/11"', owner.get("/questions").text)
-        alerts = owner.get("/alerts").text
-        self.assertIn('id="send-11"', alerts)
-        self.assertIn("Handled", alerts)
-        self.assertIn('action="/alerts/handled/12"', alerts)
+        from app import send_failures
+        with self.Session() as db:
+            self.assertIn(11, send_failures._handled(db))  # Needs you clears it too
+        # marked from Needs you instead: it leaves Questions for you as well
+        self.assertEqual(owner.post("/dashboard/send-failures/12/handled").status_code, 303)
+        self.assertNotIn('action="/alerts/handled/12"', owner.get("/questions").text)
         with self.Session() as db:
             self.assertEqual(db.get(DispatchOutbound, 11).status, "failed")  # the send row itself is untouched
         self.assertEqual(owner.post("/alerts/handled/13").status_code, 404)  # a sent text can't be marked
-        self.assertEqual(self.sign_in("office").post("/alerts/handled/12").status_code, 403)
+        self.assertEqual(self.sign_in("office").post("/alerts/handled/14").status_code, 403)
 
     def test_approving_an_idea_from_here_moves_it_to_in_progress(self):
         with self.Session() as db:

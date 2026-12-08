@@ -11,6 +11,7 @@ url = make_url(os.environ['TEST_DATABASE_URL'])
 assert url.host in ('localhost', '127.0.0.1') and url.database == 'appointment_test'
 os.environ['DATABASE_URL'] = str(url.render_as_string(hide_password=False))
 os.environ['APP_READ_ONLY'] = 'false'
+os.environ['IDLE_ALERTS'] = 'off'  # each TestClient opens a new event loop; the idle-alert timer from #340 would bind to a closed one
 os.environ['SECRET_KEY'] = 'test-only-secret'
 os.environ['LIVE_OVERLAY_TOKEN'] = 'overlay-fixture-token'
 os.environ['SHOP_HOURS_JSON'] = '{"0":["10:00","18:00"],"1":["10:00","18:00"],"2":["10:00","18:00"],"3":["10:00","18:00"],"4":["10:00","18:00"]}'
@@ -47,8 +48,10 @@ class PostgreSQLWorkflow(unittest.TestCase):
             vehicle = Vehicle(customer_id=customer.id, make='TEST', model='ONLY')
             db.add(vehicle); db.flush()
             ro = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, public_token='fixture-only')
-            db.add(ro); db.commit()
+            other = RepairOrder(customer_id=customer.id, vehicle_id=vehicle.id, public_token='fixture-other')
+            db.add_all([ro, other]); db.commit()
             cls.ro_id = ro.id
+            cls.other_ro_id = other.id  # a second job, for two different jobs wanting the same bay
 
     def setUp(self):
         with SessionLocal() as db:
@@ -126,8 +129,9 @@ class PostgreSQLWorkflow(unittest.TestCase):
 
     def test_conflict_normalization_back_to_back_and_other_bay(self):
         self.assertEqual(self.book().status_code, 201)
-        self.assertEqual(self.book(resource_id=' BAY-1 ').status_code, 409)
-        self.assertEqual(self.book(resource_id='bay-2').status_code, 201)
+        # Another job can't take the same bay at the same time, however the bay is typed.
+        self.assertEqual(self.book(repair_order_id=self.other_ro_id, resource_id=' BAY-1 ').status_code, 409)
+        self.assertEqual(self.book(repair_order_id=self.other_ro_id, resource_id='bay-2').status_code, 201)
         end = datetime.fromisoformat(self.payload['ends_at'])
         self.assertEqual(self.book(starts_at=end.isoformat(), ends_at=(end+timedelta(hours=1)).isoformat()).status_code, 409)
         after_buffer = end + timedelta(hours=1)
@@ -154,12 +158,41 @@ class PostgreSQLWorkflow(unittest.TestCase):
         self.assertTrue(again.json()['duplicate'])
 
     def test_simultaneous_bookings_only_one_wins(self):
+        # Two different jobs reach for the same bay and time at once: one gets it, the other a 409.
+        def attempt(ro_id):
+            with TestClient(app) as client:
+                client.post('/login', data={'username':'fixture','password':'fixture-pass'})
+                return client.post('/appointments/', json={**self.payload, 'repair_order_id': ro_id}).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(attempt, [self.ro_id, self.other_ro_id])), [201,409])
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Appointment).count(), 1)
+
+    def test_same_visit_sent_twice_at_once_books_one_visit(self):
+        # A double tap: the same job, bay and time sent twice at once makes one visit, and both get its id.
         def attempt(_):
             with TestClient(app) as client:
                 client.post('/login', data={'username':'fixture','password':'fixture-pass'})
-                return client.post('/appointments/', json=self.payload).status_code
+                got = client.post('/appointments/', json=self.payload)
+                return got.status_code, got.json()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(sorted(pool.map(attempt, range(2))), [201,409])
+            results = list(pool.map(attempt, range(2)))
+        self.assertEqual([code for code, _ in results], [201, 201])
+        self.assertEqual(len({body['id'] for _, body in results}), 1)
+        self.assertEqual(sorted(bool(body.get('already_booked')) for _, body in results), [False, True])
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Appointment).count(), 1)
+
+    def test_one_job_one_visit_at_a_time(self):
+        first = self.book()
+        self.assertEqual(first.status_code, 201)
+        again = self.book(resource_id=' BAY-1 ')  # the same visit sent again, bay typed differently
+        self.assertEqual(again.status_code, 201)
+        self.assertEqual(again.json(), {**first.json(), 'already_booked': True})
+        # The same job in another bay over the same time is a second, overlapping visit: refused.
+        self.assertEqual(self.book(resource_id='bay-2').status_code, 409)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Appointment).count(), 1)
 
     def test_authentication_and_validation(self):
         with TestClient(app) as client:

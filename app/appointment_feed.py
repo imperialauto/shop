@@ -123,7 +123,7 @@ def _stamp(value: datetime) -> str:
 def bay_label(appointment) -> str:
     if appointment.location == "mobile":
         return "Mobile"
-    raw = (appointment.resource_id or "").strip()
+    raw = " ".join((appointment.resource_id or "").split())  # " BAY  1 " reads "Bay 1" like "bay 1"
     match = re.fullmatch(r"bay[-_ ]?(\w+)", raw, re.IGNORECASE)
     return f"Bay {match.group(1)}" if match else (raw.replace("-", " ").title() or "Shop")
 

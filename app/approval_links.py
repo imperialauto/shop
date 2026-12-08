@@ -247,11 +247,13 @@ def send_now(db: Session, ro: RepairOrder, actor: str, actor_user_id: int, offer
     for li in fresh:
         li.approval = "pending"
     if changes:
-        if ro.status in line_changes.REASK_FROM:
+        if line_changes.can_reask(ro.status):
             ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, actor, "estimate changes texted")
     elif fresh:
-        ro.status = "waiting_approval"
+        # Asking about added lines never moves work already under way back to the approval column.
+        if line_changes.can_reask(ro.status):
+            ro.status = "waiting_approval"
         website_alerts.close_for_job(db, ro, actor, "approval link texted")
     if not any(li.approval == "pending" for li in ro.line_items):
         db.commit()

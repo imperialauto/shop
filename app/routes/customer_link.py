@@ -49,11 +49,15 @@ async def save_link(request: Request, ro_id: int, db: Session = Depends(get_db))
     form = await request.form()
     shows = {key: form.get(f"show_{key}") == "on" for key in customer_links.SHOWS}
     notes = {}
+    saved = customer_links.settings(db, ro_id)["photo_notes"]
     for key in form.keys():
         if key.startswith("caption_"):
             att_id = key.removeprefix("caption_")
             if att_id.isdigit():
-                notes[att_id] = {"caption": str(form.get(key) or ""), "area": str(form.get(f"area_{att_id}") or "")}
+                # Before or after (the repair report). A form without the pick keeps the photo's mark.
+                stage = form.get(f"stage_{att_id}") if f"stage_{att_id}" in form else (saved.get(att_id) or {}).get("stage")
+                notes[att_id] = {"caption": str(form.get(key) or ""), "area": str(form.get(f"area_{att_id}") or ""),
+                                 "stage": str(stage or "")}
     try:
         customer_links.save(db, ro_id, user.username, shows=shows, top_note=str(form.get("top_note") or ""),
                             pay_link=str(form.get("pay_link") or ""), photo_notes=notes)

@@ -1,0 +1,121 @@
+{# Repair report (app/job_report.py): tech notes, test results and next steps the customer reads on their link and
+   invoice, each with its own switch. The Tech Notes box above stays shop only. Saving texts nobody. #}
+{% if job_report %}
+{% set jr = job_report %}{% set rq = request.query_params %}
+<div class="card mb-4" id="job-report">
+  <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide">Repair report · customer sees this</h3>
+    {% if jr.ready %}<span class="text-xs text-stone-500" data-report-counts>{{ jr.shown_count }} shown · {{ jr.hidden_count }} shop only</span>{% endif %}
+  </div>
+  <p class="text-stone-500 text-xs mb-3">Tech notes, test results and what's next show on their link and invoice. New ones show unless they read like a shop note (a price, cost, PO, supplier or "ask him..."). Saving texts nobody.</p>
+  {% if rq.get('report') == 'failed' %}<p class="text-sm text-red-400 mb-2" role="alert">Nothing was saved: {{ rq.get('why', 'try again') }}</p>
+  {% elif rq.get('report') == 'added' %}<p class="text-sm text-green-400 mb-2" role="status">Added. It shows on their link. Nothing was texted.</p>
+  {% elif rq.get('report') == 'hidden' %}<p class="text-sm text-amber-300 mb-2" role="status">Added as shop only because it reads like a shop note.{% if jr.office %} Switch it on below if the customer should see it.{% endif %}</p>
+  {% elif rq.get('report') == 'shown' %}<p class="text-sm text-green-400 mb-2" role="status">The customer sees it now. Nothing was texted.</p>
+  {% elif rq.get('report') == 'hidden-now' %}<p class="text-sm text-green-400 mb-2" role="status">Hidden from the customer.</p>
+  {% elif rq.get('report') == 'removed' %}<p class="text-sm text-green-400 mb-2" role="status">Removed.</p>{% endif %}
+  {% if not jr.ready %}
+  <p class="text-sm text-stone-400">The repair report turns on after its database update. Until then the customer sees no notes.</p>
+  {% else %}
+  {% if jr.rows %}
+  <ul class="space-y-2 mb-3" style="list-style:none; padding:0; margin:0;">
+    {% for r in jr.rows %}
+    <li class="p-3 rounded" style="border:1px solid var(--imp-line,#333);" data-report-item="{{ r.id }}" data-shown="{{ '1' if r.shown else '0' }}">
+      <div class="flex items-start gap-2 flex-wrap">
+        {% if r.attachment_id %}<a href="/ro/{{ ro.id }}/attachments/{{ r.attachment_id }}" target="_blank" rel="noopener"><img src="/ro/{{ ro.id }}/attachments/{{ r.attachment_id }}" alt="Test photo" loading="lazy" style="width:72px; height:54px; object-fit:cover; border-radius:6px;"></a>{% endif %}
+        <div style="flex:1; min-width:180px;">
+          <div class="text-xs text-stone-500">{{ jr.kinds[r.kind] }}{% if r.estimate_job %} · {{ r.estimate_job }}{% endif %} · {{ r.created_by }}</div>
+          <div class="text-sm text-stone-200" style="white-space:pre-line;">{{ r.body }}</div>
+          {% if r.reading or r.result %}<div class="text-xs text-stone-300">{% if r.reading %}Reading: {{ r.reading }}{% endif %}{% if r.reading and r.result %} · {% endif %}{% if r.result %}{{ jr.results[r.result] }}{% endif %}</div>{% endif %}
+          <div class="text-xs mt-1 {{ 'text-green-400' if r.shown else 'text-amber-300' }}">{{ 'Customer sees it' if r.shown else 'Shop only' }}{% if r.hidden_reason %}: {{ r.hidden_reason }}{% endif %}</div>
+        </div>
+        <div class="flex gap-2 flex-wrap">
+          {% if jr.office %}
+          <form method="post" action="/ro/{{ ro.id }}/report/{{ r.id }}/show">
+            {% if not r.shown %}<input type="hidden" name="shown" value="on">{% endif %}
+            <button type="submit" class="btn-secondary text-xs" style="min-height:44px">{{ 'Hide from customer' if r.shown else 'Show the customer' }}</button>
+          </form>
+          {% endif %}
+          {% if jr.office or r.created_by == user.username %}
+          <form method="post" action="/ro/{{ ro.id }}/report/{{ r.id }}/delete">
+            <button type="submit" class="btn-secondary text-xs" style="min-height:44px" aria-label="Remove this {{ jr.kinds[r.kind]|lower }}">Remove</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="text-sm text-stone-400 mb-3">Nothing on the report yet.</p>{% endif %}
+
+  <form method="post" action="/ro/{{ ro.id }}/report" class="space-y-2" data-report-add>
+    <div class="grid gap-2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));">
+      <div>
+        <label class="form-label" for="jr-kind">Add</label>
+        <select id="jr-kind" name="kind" class="form-select" style="min-height:44px; font-size:16px;">
+          {% for key, label in jr.kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if jr.jobs %}
+      <div>
+        <label class="form-label" for="jr-job">Repair (optional)</label>
+        <select id="jr-job" name="estimate_job" class="form-select" style="min-height:44px; font-size:16px;">
+          <option value="">Whole visit</option>
+          {% for j in jr.jobs %}<option value="{{ j }}">{{ j }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+    </div>
+    <div>
+      <label class="form-label" for="jr-body">Note, test name or next step</label>
+      <textarea id="jr-body" name="body" rows="2" maxlength="600" class="form-input" style="min-height:64px; font-size:16px;" placeholder="e.g. Battery load test · Replaced both front wheel bearings · Recheck the battery in six months"></textarea>
+    </div>
+    <div class="grid gap-2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));" data-test-fields>
+      <div>
+        <label class="form-label" for="jr-reading">Test reading (tests only)</label>
+        <input id="jr-reading" name="reading" maxlength="120" class="form-input" style="min-height:44px; font-size:16px;" placeholder="e.g. 12.4 V, 380 of 650 CCA">
+      </div>
+      <div>
+        <label class="form-label" for="jr-result">Result (tests only)</label>
+        <select id="jr-result" name="result" class="form-select" style="min-height:44px; font-size:16px;">
+          <option value="">No result</option>
+          {% for key, label in jr.results.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if jr.photos %}
+      <div>
+        <label class="form-label" for="jr-photo">Test photo (tests only)</label>
+        <select id="jr-photo" name="attachment_id" class="form-select" style="min-height:44px; font-size:16px;">
+          <option value="">No photo</option>
+          {% for a in jr.photos %}<option value="{{ a.id }}">Photo {{ loop.index }}{% if a.estimate_job %} · {{ a.estimate_job }}{% endif %} · {{ a.filename[:40] }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+    </div>
+    <div class="flex items-center gap-3 flex-wrap">
+      {% if jr.office %}
+      <input type="hidden" name="shown_choice" value="1">
+      <label class="text-sm text-stone-300 inline-flex items-center gap-2" style="min-height:44px;"><input type="checkbox" name="shown" checked> Customer sees it</label>
+      {% endif %}
+      <button type="submit" class="btn-primary" style="min-height:44px">Add to the report</button>
+    </div>
+  </form>
+
+  {% if jr.office and jr.shop_lines %}
+  <form method="post" action="/ro/{{ ro.id }}/report/from-notes" class="mt-3 pt-3 flex items-end gap-2 flex-wrap" style="border-top:1px solid var(--imp-line,#333);" data-report-copy>
+    <div style="flex:1 1 240px;">
+      <label class="form-label" for="jr-line">Copy a line from the shop-only Tech Notes</label>
+      <select id="jr-line" name="line" class="form-select" style="min-height:44px; font-size:16px;">
+        {% for line in jr.shop_lines %}<option value="{{ loop.index0 }}">{{ jr.strip_stamp(line)[:90] }}</option>{% endfor %}
+      </select>
+    </div>
+    <select name="kind" class="form-select" style="min-height:44px; font-size:16px;" aria-label="Add it as">
+      <option value="note">as a tech note</option><option value="next">as a next step</option>
+    </select>
+    <button type="submit" class="btn-secondary" style="min-height:44px">Copy to the report</button>
+  </form>
+  {% endif %}
+  <p class="text-stone-500 text-xs mt-3" data-report-pairs>Before and after photos: {{ jr.before_count }} before, {{ jr.after_count }} after. Pick Before or After when you add a job photo{% if jr.office %}, or under the customer link's photo captions{% endif %}. A repair's pair shows on their link once it has an after photo the customer can see.</p>
+  {% endif %}
+</div>
+{% endif %}

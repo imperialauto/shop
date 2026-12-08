@@ -11,8 +11,28 @@
   </div>
 </div>
 <div class="page-body">
+  {% if send_failures %}
+  <section id="texts-not-sent" class="card" style="margin-bottom:12px; border-left:3px solid var(--imp-danger);" aria-label="Texts that didn't go out">
+    <h2 style="margin:0 0 4px; font-size:16px;">{{ send_failures|length }} text{{ 's' if send_failures|length != 1 }} to customers didn't go out</h2>
+    <p style="margin:0 0 8px; font-size:12px; color:var(--imp-muted);">Nothing is resent by itself. Open the thread, check what the customer has, and reply or call.</p>
+    {% for f in send_failures %}
+    <div class="send-fail" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px 0; border-top:1px solid var(--imp-border, #2a2238);">
+      <div style="flex:1; min-width:200px;">
+        <strong>{{ f.name }}</strong> · <span style="color:var(--imp-danger);">{{ f.status }}</span>
+        <div style="font-size:12px; color:var(--imp-muted);">{{ (f.when|shop_time).strftime('%a %-I:%M %p') }}{% if f.about %} · {{ f.about }}{% endif %}</div>
+      </div>
+      <a href="{{ f.link }}" class="btn-primary" style="min-height:44px; display:inline-flex; align-items:center;">Open thread</a>
+      <form method="post" action="/dashboard/send-failures/{{ f.id }}/handled" style="margin:0;">
+        <button type="submit" class="btn-secondary" style="min-height:44px;">Handled</button>
+      </form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
   <div id="queue">
   {% include "_dispatch.html" %}
   </div>
 </div>
+{% if sheet %}{% include "_reply_sheet.html" %}
+<script src="/static/reply-sheet.js?v={{ static_v('reply-sheet.js') }}"></script>{% endif %}
 {% endblock %}

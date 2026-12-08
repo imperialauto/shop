@@ -11,6 +11,12 @@
     <p>Review standard services and pricing before contacting the shop.</p>
     {% endif %}
 
+    {% if fleet %}
+    <div class="panel chosen" id="fleet-booking" style="margin-top:14px">
+      <div><div class="tag">Booking for {{ fleet.name }}</div><strong id="fleet-booking-vehicle">{{ fleet.vehicle.label if fleet.vehicle else 'A vehicle not on file yet' }}</strong>{% if fleet.vehicle and fleet.vehicle.vin and fleet.vehicle.vin|length >= 6 %}<div class="hint">VIN ends {{ fleet.vehicle.vin[-6:] }}</div>{% endif %}</div>
+      <a href="/status/{{ fleet.token }}#fleet">Back to your vehicles</a>
+    </div>
+    {% endif %}
     {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
 
     {% if not forms_open %}
@@ -24,7 +30,7 @@
       {% if services %}
       <div class="service-pick">
         {% for s in services %}
-        <a href="/site/book?service={{ s.slug }}"><div class="card"><h3>{{ s.name }}</h3><p>{{ s.description }}</p><span class="more">{{ s.price_label }} · About {{ s.minutes }} minutes · Choose →</span></div></a>
+        <a href="/site/book?service={{ s.slug }}{{ fleet_qs }}"><div class="card"><h3>{{ s.name }}</h3><p>{{ s.description }}</p><span class="more">{{ s.price_label }} · About {{ s.minutes }} minutes · Choose →</span></div></a>
         {% endfor %}
       </div>
       {% endif %}
@@ -40,12 +46,13 @@
     {% else %}
       <div class="panel chosen">
         <div><div class="tag">Service</div><strong>{{ service.name }}</strong><div class="hint">{{ service.price_label }} · About {{ service.minutes }} minutes{% if service.price_type == 'starting' %} · Final price confirmed before work{% endif %}</div></div>
-        <a href="/site/book">Change service</a>
+        <a href="/site/book{% if fleet_qs %}?{{ fleet_qs[1:] }}{% endif %}">Change service</a>
       </div>
 
       {% if service.mobile %}
       <form class="form" method="get" action="/site/book" style="margin-top:18px">
         <input type="hidden" name="service" value="{{ service.slug }}">
+        {% if fleet %}<input type="hidden" name="fleet" value="{{ fleet.token }}"><input type="hidden" name="vehicle" value="{{ fleet.vehicle_ref }}">{% endif %}
         <fieldset>
           <legend>Where should we do it?</legend>
           <div class="choices">
@@ -72,6 +79,7 @@
         <input type="hidden" name="where" value="{{ where }}">
         <input type="hidden" name="diesel" value="{{ 'yes' if diesel else '' }}">
         <input type="hidden" name="zip" value="{{ zip_code }}">
+        {% if fleet %}<input type="hidden" name="fleet" value="{{ fleet.token }}"><input type="hidden" name="vehicle" value="{{ fleet.vehicle_ref }}">{% endif %}
         <fieldset id="booking-time-step">
           <legend>2. Choose a time</legend>
           <p class="hint" style="margin-bottom:12px">Select a time to continue to your vehicle and contact details.</p>
@@ -126,8 +134,13 @@
             <input id="street" name="street" type="text" maxlength="200" required value="{{ values.street or '' }}">
           </fieldset>
           {% endif %}
+          {% if fleet %}
+          {% include "site/_fleet_person.html" %}
+          {% else %}
           {% set require_make = true %}
           {% include "site/_person_vehicle.html" %}
+          {% endif %}
+          {% if not fleet %}
           <fieldset>
             <legend>How did you find us?</legend>
             <label for="found_us">Optional</label>
@@ -145,6 +158,7 @@
             </div>
             {% if utm_source %}<input type="hidden" name="utm_source" value="{{ utm_source }}">{% endif %}
           </fieldset>
+          {% endif %}
           <script>
           (function () {
             // One question: the friend's name and code only show once "Friend or family" is picked.

@@ -234,6 +234,9 @@ def answer(db: Session, question_id: int, reply: str, actor: str) -> ImperialTas
     _save(task, data)
     _audit(db, task, actor, "question_answered")
     _commit(db)
+    if (task.project_key or "").startswith("scan:"):
+        from app import scan_reports  # "which job is this scan for?" is acted on right away
+        scan_reports.on_answer(db, task, actor)
     return task
 
 

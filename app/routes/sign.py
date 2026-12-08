@@ -129,6 +129,39 @@ def _sections(ro, pending, no_charge_ids):
     return sections
 
 
+def _ordered_sections(sections, conditional, no_charge_ids):
+    """The approval page's order: what needs an answer first (each job with its own discounts taken off its
+    heading amount, so it matches the customer link), then the discounts that depend on those answers, then
+    what is already approved under its own heading (found Dec 6: approved lines sat between the jobs to answer,
+    and a job's heading showed its price before its own discounts)."""
+    own, held = {}, {}
+    for c in conditional:
+        held[c["id"]] = c
+        cl = c["clauses"]
+        if len(cl) == 1 and cl[0]["mode"] == "all" and len(cl[0]["jobs"]) == 1 and "field" in cl[0]["jobs"][0]:
+            own.setdefault(cl[0]["jobs"][0]["field"], []).append(c["amount"])
+    ask, hinge, rest = [], [], []
+    for s in sections:
+        if s["job"] and s.get("key"):
+            s["shown_total"] = round(s["total"] + sum(own.get(f"job_{s['key']}", [])), 2)
+            ask.append(s)
+            continue
+        li = s["lines"][0] if not s["job"] else None
+        if li is not None and li.approval == "pending" and li.id not in no_charge_ids:
+            ask.append(s)
+        elif li is not None and li.id in held and any(
+                "field" in j for c in held[li.id]["clauses"] for j in c["jobs"]):
+            hinge.append(s)  # a discount that waits on the jobs above
+        else:
+            rest.append(s)
+    if not ask:
+        return sections
+    out = ask + hinge
+    if rest:
+        out += [{"divider": True, "job": None, "lines": []}] + rest
+    return out
+
+
 def _already_paid(ro) -> float:
     """What the customer has already paid on this job: deposits not yet on an invoice, plus payments on its
     open invoice (a deposit moves onto the invoice as a payment, so nothing is counted twice)."""
@@ -151,7 +184,13 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
             or (money_rules.is_shop_credit(li) and li.approval != "declined")]
     shown = money_rules.one_option(rows)
     subtotal = round(sum(li.total for li in shown) + money_rules.tax_on(shown), 2)
-    fixed = [li for li in rows if li.approval != "pending"]
+    # A discount that depends on a job (its own, or "if you approve ...") is counted by the running total
+    # only once the customer's choices meet it, not as already approved (found Dec 6 on Michaela's link).
+    from app import discount_conditions
+    conditional = discount_conditions.for_page(ro, pending)
+    held = {c["id"] for c in conditional}
+    fixed = [li for li in rows if li.approval != "pending" and li.id not in held]
+    shown = _ordered_sections(sections, conditional, no_charge_ids)
     from app import security_controls
     terms = None
     if security_controls.value("terms_on_approval_page"):
@@ -173,7 +212,7 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
         "line_photos": line_photos, "job_photos": job_photos, "customer_docs": _customer_docs(ro),
         "job_media": job_media, "job_notes": job_notes, "job_key": _job_key,
         "options": approval_options.groups(pending), "tax_rate": SHOP_TAX_RATE,
-        "no_charge_ids": no_charge_ids, "sections": sections, "has_jobs": any(x["job"] for x in sections),
+        "no_charge_ids": no_charge_ids, "sections": shown, "has_jobs": any(x["job"] for x in sections),
         # How many Approve or Decline choices the customer makes: one per job, one per loose item.
         "choice_count": sum(1 for x in sections if (x["key"] if x["job"] else
                                                      x["lines"][0].approval == "pending" and x["lines"][0].id not in no_charge_ids)),
@@ -181,6 +220,7 @@ def _sign_page(request, ro, error=None, status=200, preview=False):
         "changes": line_changes.summary(ro),
         "fixed_total": round(sum(li.total for li in fixed), 2),
         "fixed_taxable": money_rules.taxed_amount(fixed), "supplies": supplies_info,
+        "conditional_discounts": conditional,
         "display_name": _display_name, "is_optional": _optional,
         "already_paid": _already_paid(ro), "as_sent_preview": preview,
     }, status_code=status, headers=PRIVATE_PAGE)

@@ -6,7 +6,7 @@ him elsewhere in the dashboard, so the page is never empty while something needs
 - Suggestions waiting on Approve or Pass (app/suggestions.py)
 - Changes waiting on his yes, or changed since he said yes (app/change_review.py)
 - Wording waiting for his review on Security & Privacy (app/security_controls.py)
-- Customer texts that failed or weren't sent in the last two weeks (Alert Center)
+- Customer texts that failed or weren't sent in the last two weeks (also on Needs you)
 
 It also lists what is moving without him ("In progress") and owner to-dos set for a later time
 ("Pending until a set time"). Each item clears itself once the thing is done where it lives.
@@ -73,7 +73,11 @@ def handled(db: Session) -> dict:
     except Exception:  # table missing or bad text: nothing counts as handled
         db.rollback()
         return {}
-    return data if isinstance(data, dict) else {}
+    data = dict(data) if isinstance(data, dict) else {}
+    from app import send_failures
+    for sid in send_failures._handled(db):  # marked handled from Needs you counts here too
+        data.setdefault(str(sid), "needs-you")
+    return data
 
 
 def mark_handled(db: Session, send_id: int, actor: str) -> bool:
@@ -82,9 +86,14 @@ def mark_handled(db: Session, send_id: int, actor: str) -> bool:
     row = db.get(DispatchOutbound, send_id)
     if row is None or row.status not in ("failed", "skipped"):
         raise LookupError("That text isn't on the failed list.")
+    from app import send_failures
     data = handled(db)
     if str(send_id) in data:
         return False
+    shared = send_failures._handled(db)  # Needs you keeps its own list; mark it there too so both clear
+    if send_id not in shared:
+        business_settings.save(db, send_failures.SETTING, (shared + [send_id])[-send_failures.KEEP:], actor[:64])
+    data = {k: v for k, v in data.items() if v != "needs-you"}
     data[str(send_id)] = utc_now().isoformat(timespec="seconds")
     if len(data) > KEEP_HANDLED:
         data = dict(sorted(data.items(), key=lambda kv: kv[1])[-KEEP_HANDLED:])
@@ -113,8 +122,8 @@ def failed_sends(db: Session, now: datetime | None = None) -> list[dict]:
         what = alert_rules.LABELS.get(r.kind, r.kind.replace("_", " "))
         about = " ".join((items[r.item_id].summary if r.item_id in items else "").split())[:90]
         out.append(_item(f"send:{r.id}", "Text not sent", f"{what[:1].upper()}{what[1:]}: {STATUS.get(r.status, r.status).lower()}",
-                         about or "Check whether the customer still needs this text.", f"/alerts#send-{r.id}",
-                         "See it in Alert Center", r.created_at, now, send_id=r.id))
+                         about or "Check whether the customer still needs this text.",
+                         f"/dashboard/inbox?reply={r.item_id}" if r.item_id else "/dashboard/inbox", "Open the reply", r.created_at, now, send_id=r.id))
     return out
 
 

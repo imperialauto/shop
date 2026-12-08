@@ -383,10 +383,15 @@ class LivePushRouteTests(unittest.TestCase):
         self.assertEqual(endpoints, {"https://fcm.googleapis.com/fcm/send/made-up-1"})
         got = self.received(device, auth)
         titles = [m["title"] for m in got]
-        self.assertEqual(titles, ["Needs you: Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
+        self.assertEqual(titles, ["Text from Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
                                   "New web booking: Pat Sample", "Pat Sample answered the estimate",
-                                  "Needs you: Pat Sample", "Needs you"])
+                                  "Text from Pat Sample", "Text from a new number"])
         self.assertNotIn("555", json.dumps(got))
+        c1 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c1").one().id
+        c2 = self.Session().query(DispatchItem).filter_by(quo_conversation_id="c2").one().id
+        self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={c1}")  # a text opens that customer's reply sheet
+        self.assertEqual(got[6]["url"], f"/dashboard/inbox?reply={c2}")
+        self.assertTrue(got[0]["body"].startswith("Asks if the Focus is ready"))  # the customer's own words
         self.assertEqual(got[1]["url"], "/invoices/1")
         self.assertEqual(got[4]["url"], f"/ro/{self.job}")
         self.assertEqual(got[0]["tag"], got[5]["tag"])  # same item: the newer alert replaces the older one
@@ -422,6 +427,220 @@ class LivePushRouteTests(unittest.TestCase):
 
             self.assertEqual(desk.post(f"/questions/{qid}/clear").status_code, 303)  # reading it sends nothing
             self.assertEqual(len(self.sent), 2)
+
+    def test_a_fixed_report_alerts_only_the_person_who_reported_it(self):
+        owner, desk = self.login("owner"), self.login("desk")
+        with mock.patch.dict(os.environ, dict(vapid_env(), IMPERIAL_TASKS_ENABLED="true")):
+            _, owner_device, owner_auth = self.subscribe(owner)
+            _, desk_device, desk_auth = self.subscribe(desk, "https://fcm.googleapis.com/fcm/send/desk-device")
+            made = desk.post("/problems", data={"page": "/ro/1", "comment": "Print button does nothing"})
+            self.assertEqual(made.status_code, 303)
+            self.assertEqual(len(self.sent), 0)  # a staff report is not a crash: no alert yet
+            from app.imperial_task_model import ImperialTask
+            with self.Session() as db:
+                task_id = db.query(ImperialTask).one().id
+            self.assertEqual(owner.post(f"/problems/{task_id}", data={"operation": "complete"}).status_code, 303)
+            self.assertEqual(len(self.sent), 1)
+            self.assertEqual(str(self.sent[0].url), "https://fcm.googleapis.com/fcm/send/desk-device")
+            alert = json.loads(decrypt(self.sent[0].content, desk_device, desk_auth))
+            self.assertEqual(alert["title"], "Fixed: Print button does nothing")
+            notifications._count_cache.clear()
+            bell = desk.get("/notifications").text
+            self.assertIn("Fixed: Print button does nothing", bell)
+            self.assertNotIn("Fixed: Print button does nothing", owner.get("/notifications").text)
+            # Reopening and fixing again alerts again; the owner fixing his own report tells nobody.
+            owner.post(f"/problems/{task_id}", data={"operation": "reopen"})
+            owner.post(f"/problems/{task_id}", data={"operation": "complete"})
+            self.assertEqual(len(self.sent), 2)
+            owner.post("/problems", data={"page": "/dashboard", "comment": "Owner's own note"})
+            with self.Session() as db:
+                own_id = db.query(ImperialTask).filter_by(title="Owner's own note").one().id
+            owner.post(f"/problems/{own_id}", data={"operation": "complete"})
+            self.assertEqual(len(self.sent), 2)
+
+    def test_claude_questions_uhaul_requests_and_crashes_reach_the_owner(self):
+        from datetime import datetime, timezone
+        from app import deploy_alerts, owner_questions, uhaul
+        owner, desk = self.login("owner"), self.login("desk")
+        crash = {"type": "DEPLOY", "status": "CRASHED", "service": {"name": "web"}, "environment": {"name": "production"}}
+        good = dict(crash, status="SUCCESS")
+        with mock.patch.dict(os.environ, dict(vapid_env(), IMPERIAL_TASKS_ENABLED="true")):
+            _, device, auth = self.subscribe(owner)
+            self.subscribe(desk, "https://fcm.googleapis.com/fcm/send/desk-device")
+            with self.Session() as db:
+                owner_questions.ask(db, "claude", "Use the $14.99 extra quart price? Call 602-555-0100",
+                                    about="Oil change prices")
+            with self.Session() as db:
+                outcome, req = uhaul.receive(db, {
+                    "message_id": "msg-1", "thread_id": "thread-1", "from": "U-Haul <noreply@roadside.uhaul.com>",
+                    "subject": "U-Haul Customer Pat Example needs roadside assistance!",
+                    "date": datetime.now(timezone.utc).isoformat(),
+                    "body": "Can you help? Click here for details. https://roadside.uhaul.net/r/made-up-token", "links": []})
+                db.commit()
+                self.assertEqual(outcome, "new")
+                uhaul_id = req.id
+                uhaul.receive(db, {"message_id": "msg-1", "from": "U-Haul <noreply@roadside.uhaul.com>"})  # same mail: no alert
+                db.commit()
+            for event_payload in (crash, crash, good, crash):  # first crash, still down, fixed, down again
+                with self.Session() as db:
+                    deploy_alerts.record(db, event_payload)
+                    db.commit()
+        endpoints = {str(r.url) for r in self.sent}
+        self.assertEqual(endpoints, {"https://fcm.googleapis.com/fcm/send/made-up-1"})  # office devices: none of these
+        got = self.received(device, auth)
+        self.assertEqual([m["title"] for m in got], [
+            "Question for you: Oil change prices", "U-Haul roadside offer: Pat Example",
+            "Fix the web app: Railway says it went down", "Fix the web app: Railway says it went down"])
+        self.assertIn("$14.99", got[0]["body"])
+        self.assertNotIn("555", json.dumps(got))
+        self.assertTrue(got[0]["url"].startswith("/questions#question-"))
+        self.assertEqual(got[1]["url"], f"/uhaul/{uhaul_id}")
+        self.assertEqual([r.headers["Urgency"] for r in self.sent], ["normal", "high", "high", "high"])
+
+    def test_uhaul_email_alerts_once_not_twice(self):
+        from app import web_push as wp
+        with self.Session() as db:
+            alerts = wp.build_alerts(db, [
+                {"kind": "uhaul", "id": 7, "roadside": False, "name": "", "rpo": "478-00999XX", "summary": "2008 / UHI"},
+                {"kind": "queue", "id": 3, "category": "email", "key": "WEBMAIL1", "summary": "U-Haul: RPO",
+                 "name": "Repair Dispatch", "customer_id": None, "urgent": True, "uhaul_mail": True}])
+        self.assertEqual([a[0]["title"] for a in alerts], ["U-Haul repair request: RPO 478-00999XX"])
+
+    def test_settings_lists_each_device_and_whether_alerts_go_through(self):
+        owner = self.login("owner")
+        with mock.patch.dict(os.environ, vapid_env()):
+            self.subscribe(owner, "https://web.push.apple.com/made-up-phone")
+            page = owner.get("/settings").text
+            self.assertIn("iPhone or iPad", page)
+            self.assertIn("No alert sent yet", page)
+            with self.assertLogs("uvicorn.error", level="INFO") as logs:
+                self.assertEqual(owner.post("/app/push/test", headers=ORIGIN).json()["sent"], 1)
+            self.assertTrue(any("web_push_result" in line and "iPhone or iPad" in line and "201" in line
+                                for line in logs.output))
+            self.assertIn("Working", owner.get("/settings").text)
+            web_push._transport = httpx.MockTransport(lambda request: httpx.Response(403))
+            with self.assertLogs("uvicorn.error", level="WARNING"):
+                self.assertEqual(owner.post("/app/push/test", headers=ORIGIN).json()["failed"], 1)
+            self.assertIn("Last 1 alert didn&#39;t go through", owner.get("/settings").text)
+
+    def test_every_customer_text_and_missed_call_reaches_the_owner(self):
+        from app.routes import internal_messaging
+        owner = self.login("owner")
+        key = "k" * 40
+        intake = TestClient(app)
+        with mock.patch.dict(os.environ, vapid_env()), mock.patch.object(internal_messaging, "INTERNAL_API_KEY", key):
+            _, device, auth = self.subscribe(owner)
+            def send(mid, body, conversation="CNa", **extra):
+                r = intake.post("/internal/dispatch/intake", headers={"X-Internal-Key": key}, json=dict(
+                    {"conversationId": conversation, "messageId": mid, "phone": "+16025550100", "body": body}, **extra))
+                self.assertEqual(r.status_code, 200, r.text)
+                return r.json()
+            first = send("m1", "Is my 2016 Ford Focus ready? Call me at 602-555-0100")
+            send("m1", "Is my 2016 Ford Focus ready? Call me at 602-555-0100")  # repeat delivery: no second alert
+            send("m2", "", conversation="CNb", kind="call", callOutcome="missed")
+        got = self.received(device, auth)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[0]["title"], "Text from Pat Sample · 2016 Ford Focus")  # the car on file, as on the sheet
+        self.assertIn("Focus ready", got[0]["body"])
+        self.assertNotIn("555", json.dumps(got))
+        self.assertTrue(got[1]["title"].startswith("Missed call from Pat Sample"), got[1]["title"])
+        self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={first['itemId']}")  # opens that customer's texts
+        self.assertIn(TestClient(app).get(got[0]["url"], follow_redirects=False).status_code, (200, 302))
+        self.assertEqual(len(self.sent), 2)  # one alert per text, not one for the text and one for its queue item
+
+    def test_new_emails_reach_the_owner_but_promotions_and_old_mail_dont(self):
+        import mail_fake
+        from cryptography.fernet import Fernet
+        from app import business_settings as store
+        from app import mail_sync
+        owner = self.login("owner")
+        env = dict(vapid_env(), MAIL_INBOX_ENABLED="true", MAIL_TOKEN_KEY=Fernet.generate_key().decode(),
+                   GOOGLE_MAIL_CLIENT_ID="cid", GOOGLE_MAIL_CLIENT_SECRET="secret")
+        fake = mail_fake.FakeGmail("shop@example-auto.test")
+        mail_fake.install(fake)
+        try:
+            with mock.patch.dict(os.environ, env), mock.patch.object(store, "SessionLocal", self.Session):
+                store.clear_cache()
+                _, device, auth = self.subscribe(owner)
+                with self.Session() as db:
+                    mail_sync.connect(db, "shop@example-auto.test", "refresh-token", 1)
+                    db.commit()
+                fake.add(mail_fake.raw_message("old", "t0", "Old <old@example.test>", "Old mail", "old"), record=False)
+                with self.Session() as db:
+                    mail_sync.sync(db)  # first sync copies old mail quietly
+                    db.commit()
+                self.assertEqual(self.sent, [])
+                fake.add(mail_fake.raw_message("n1", "t1", "Sam Vendor <sam@example.test>", "Parts for job 31",
+                                               "They're in, call 602-555-0100"))
+                fake.add(mail_fake.raw_message("n2", "t2", "Deals <deals@example.test>", "50% off",
+                                               "sale", labels=("INBOX", "UNREAD", "CATEGORY_PROMOTIONS")))
+                with self.Session() as db:
+                    mail_sync.sync(db)
+                    db.commit()
+        finally:
+            mail_fake.uninstall()
+            store.clear_cache()
+        got = self.received(device, auth)
+        self.assertEqual([m["title"] for m in got], ["Email from Sam Vendor"])
+        self.assertEqual(got[0]["body"], "Parts for job 31")
+        self.assertTrue(got[0]["url"].startswith("/mail/t/"))
+
+    def test_idle_reminders_fire_once_at_each_mark_and_respect_quiet_hours(self):
+        from datetime import datetime, timedelta, timezone
+        from app import idle_alerts
+        from app.imperial_task_model import QUESTION_CATEGORY, ImperialTask
+        owner = self.login("owner")
+        idle_alerts.session_factory = self.Session
+        self.addCleanup(setattr, idle_alerts, "session_factory", None)
+        idle_alerts._state.update(last=None, morning=None)
+        start = datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc)  # 10:00 AM Phoenix
+        with mock.patch.dict(os.environ, dict(vapid_env(), IMPERIAL_TASKS_ENABLED="true")):
+            _, device, auth = self.subscribe(owner)
+            with self.Session() as db:
+                db.add(DispatchItem(quo_conversation_id="c1", customer_phone="+16025550100", customer_id=self.customer,
+                                    last_message_id="m1", status="needs_owner", summary="Is it ready?",
+                                    created_at=start, updated_at=start))
+                db.add(ImperialTask(title="Use $14.99?", source="claude_question", external_id="q1",
+                                    category=QUESTION_CATEGORY, status="open", created_at=start, updated_at=start,
+                                    details=json.dumps({"question": "Use $14.99 for the extra quart?", "about": "Oil"})))
+                db.commit()
+            self.sent.clear()
+            ticks = [start + timedelta(minutes=5 * n) for n in range(1, 60)]  # every 5 min for ~5 hours
+            fired = []
+            for tick in ticks:
+                before = len(self.sent)
+                idle_alerts.run_check(tick)
+                if len(self.sent) > before:
+                    fired.append(((tick - start).total_seconds() / 60, len(self.sent) - before))
+            got = self.received(device, auth)
+        self.assertEqual([f[0] for f in fired], [60, 120, 240])  # text at 1 h, question at 2 h, text at 4 h
+        self.assertEqual([m["title"] for m in got], ["Still waiting on you: Pat Sample",
+                                                     "Question still waiting on you: Oil",
+                                                     "Still waiting on you: Pat Sample"])
+        self.assertTrue(got[0]["body"].startswith("1 hour ago"))
+
+        # Quiet hours: an 11 PM mark is held; the 7 AM check sends one summary instead
+        self.sent.clear()
+        idle_alerts._state.update(last=None, morning=None)
+        late = datetime(2026, 12, 8, 5, 0, tzinfo=timezone.utc)  # 10 PM Phoenix
+        with self.Session() as db:
+            item = db.query(DispatchItem).filter_by(quo_conversation_id="c1").one()
+            item.updated_at = late
+            db.commit()
+        with mock.patch.dict(os.environ, vapid_env()):
+            web_push.forget_stored_key()
+            with self.Session() as db:
+                db.query(PushSubscription).delete()
+                db.commit()
+            _, device, auth = self.subscribe(owner)
+            idle_alerts.run_check(late + timedelta(hours=1))
+            self.assertEqual(self.sent, [])
+            morning = datetime(2026, 12, 8, 14, 2, tzinfo=timezone.utc)  # 7:02 AM Phoenix
+            idle_alerts.run_check(morning)
+            idle_alerts.run_check(morning + timedelta(minutes=5))
+            got = self.received(device, auth)
+        self.assertEqual([m["title"] for m in got], ["Good morning: 2 things are waiting on you"])
+        self.assertEqual(got[0]["body"], "1 customer text, 1 question")
 
     def test_many_queue_items_at_once_make_one_alert(self):
         owner = self.login("owner")

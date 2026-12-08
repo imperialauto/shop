@@ -69,6 +69,7 @@ KEYS = {
     "change_approvals": "CHANGE_APPROVALS_JSON",
     # Bell notifications someone cleared, by their key (app/notifications.py).
     "notifications_cleared": "NOTIFICATIONS_CLEARED_JSON",
+    "send_failures_handled": "SEND_FAILURES_HANDLED_JSON",
     # Automatic shop supplies (app/shop_supplies.py): {"on": true, "rate": 0.08, "cap": 35, "waived": [job ids]}.
     "shop_supplies_rules": "SHOP_SUPPLIES_RULES_JSON",
     # Inspection checklists by vehicle (app/inspection_checklists.py): the lists, and each job's switched list.
