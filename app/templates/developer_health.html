@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Health — Imperial Auto Care{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Developer</h1>
+</div>
+<div class="page-body" style="max-width:760px; display:grid; gap:12px;">
+  {% include "_dev_tabs.html" %}
+  {% if problems is none %}
+  <p class="card-sm" style="margin:0; color:var(--imp-danger);">The health checks couldn't run. Check the app's logs in Railway.</p>
+  {% elif problems %}
+  <p style="margin:0; font-size:15px;"><strong>{{ problems }} thing{{ 's' if problems != 1 }} need{{ 's' if problems == 1 }} a look.</strong> They're also in the bell until fixed.</p>
+  {% else %}
+  <p style="margin:0; font-size:15px;"><strong>All systems working.</strong></p>
+  {% endif %}
+  {% for c in checks %}
+  <div class="card-sm health-check" id="check-{{ loop.index }}" style="{% if not c.ok %}border-left:3px solid var(--imp-danger);{% endif %}">
+    <div style="display:flex; justify-content:space-between; gap:10px; align-items:baseline;">
+      <strong>{{ c.name }}</strong>
+      <span class="pill {% if not c.ok %}pill-warn{% endif %}">{{ 'Needs a look' if not c.ok else ('Info' if c.info else 'Working') }}</span>
+    </div>
+    <p style="margin:6px 0 0; font-size:14px;">{{ c.detail }}</p>
+    {% if not c.ok and c.fix %}<p style="margin:6px 0 0; font-size:13px; color:var(--imp-muted);">What to do: {{ c.fix }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

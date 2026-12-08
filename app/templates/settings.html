@@ -239,87 +239,14 @@
   {% endif %}
 
   {% if agent_api_on %}
-  <div class="card" id="assistant-keys">
-    <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Assistant Access (Claude)</h3>
-    <p class="text-sm text-stone-400 mb-4">A key lets your assistant add customers, vehicles, estimate lines and tentative appointments when you ask. Recording deposits, closing out jobs and changing your prices stay off until you tick them. It cannot see finance, invoices or logins, and it never texts customers on its own. Every change it makes is listed below. Revoke a key any time.</p>
+  {% include "_assistant_access.html" %}
+  {% endif %}
 
-    {% if agent_error %}
-    <div class="bg-red-900 border border-red-700 text-red-200 text-sm rounded px-3 py-2 mb-4">{{ agent_error }}</div>
-    {% endif %}
-    {% if agent_revoked %}
-    <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-4" role="status">Key revoked. It no longer works.</div>
-    {% endif %}
-    {% if agent_new_key %}
-    <div class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-3 mb-4">
-      <p class="mb-2"><strong>Key for {{ agent_new_name }} created.</strong> Copy it now. It is shown only this once.</p>
-      <input type="text" readonly value="{{ agent_new_key }}" class="form-input" style="font-family: monospace;" autocomplete="off" />
-      <p class="mt-2">Put it only in the assistant's secure settings, never in a text or chat.</p>
-    </div>
-    {% endif %}
-
-    {% if agent_keys %}
-    <div class="space-y-3 mb-6" id="assistant-key-list">
-      {% for k in agent_keys if k.status == 'active' %}
-      <div class="rounded border border-stone-700 p-3" id="key-{{ k.id }}" style="max-width: 640px;">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <div>
-            <strong>{{ k.name }}</strong>
-            <span class="text-stone-400 text-sm" style="font-family: monospace;">{{ k.key_prefix }}…</span>
-            <div class="text-sm text-stone-400">Last used {{ (k.last_used_at|shop_time).strftime('%b %d %H:%M') if k.last_used_at else 'never' }} · expires {{ (k.expires_at|shop_time).strftime('%b %d, %Y') }}</div>
-          </div>
-          <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/revoke">
-            <button type="submit" class="btn-danger" style="min-height: 44px;">Revoke</button>
-          </form>
-        </div>
-        {% if agent_saved == k.id %}<p class="bg-green-900 border border-green-700 text-green-200 text-sm rounded px-3 py-2 mb-2" role="status">Saved. {{ k.name }} can now do what's ticked below.</p>{% endif %}
-        <p class="text-sm text-stone-300 mb-1">What it may do. <span data-autosave-hint>Tick or untick, then press Save changes.</span></p>
-        <form method="post" action="/settings/users/assistant-keys/{{ k.id }}/scopes" data-autosave>
-          {% for scope, label in agent_scopes.items() %}
-          <label class="flex items-start gap-2 text-sm mb-2" style="min-height: 32px;"><input type="checkbox" name="scopes" value="{{ scope }}" style="flex: none;"{% if scope in k.scope_list %} checked{% endif %} /> <span>{{ label }}</span></label>
-          {% endfor %}
-          <p class="text-sm text-stone-400" data-autosave-note role="status" aria-live="polite"></p>
-          <button type="submit" class="btn-primary mt-1" style="min-height: 44px; width: 100%; max-width: 320px;" data-autosave-button>Save changes</button>
-        </form>
-      </div>
-      {% endfor %}
-      {% set old_keys = agent_keys|rejectattr('status', 'equalto', 'active')|list %}
-      {% if old_keys %}
-      <p class="text-sm text-stone-400">{{ old_keys|length }} older key{{ '' if old_keys|length == 1 else 's' }} no longer work{{ 's' if old_keys|length == 1 else '' }}.</p>
-      {% endif %}
-    </div>
-    {% endif %}
-
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-1">New Key</h4>
-    <p class="text-sm text-stone-400 mb-3">Only for connecting a new assistant. To change what an existing key may do, use its boxes above.</p>
-    <form method="post" action="/settings/users/assistant-keys/create" class="space-y-4 max-w-md">
-      <div>
-        <label class="form-label">Name</label>
-        <input type="text" name="name" value="Claude" maxlength="64" class="form-input" />
-      </div>
-      <div>
-        <label class="form-label">It may</label>
-        {% for scope, label in agent_scopes.items() %}
-        <label class="flex items-center gap-2 text-sm mb-1"><input type="checkbox" name="scopes" value="{{ scope }}"{% if scope not in agent_scopes_off %} checked{% endif %} /> {{ label }}</label>
-        {% endfor %}
-      </div>
-      <div>
-        <label class="form-label">Expires after</label>
-        <select name="days" class="form-select">
-          {% for d in agent_expiry_days %}<option value="{{ d }}" {% if d == agent_default_days %}selected{% endif %}>{{ d }} days</option>{% endfor %}
-        </select>
-      </div>
-      <button type="submit" class="btn-primary">Create Key</button>
-    </form>
-
-    {% if agent_actions %}
-    <div class="divider"></div>
-    <h4 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Recent Assistant Changes</h4>
-    <ul class="text-sm space-y-1">
-      {% for a in agent_actions %}
-      <li>{{ (a.created_at|shop_time).strftime('%b %d %H:%M') }} · {{ a.action }}{% if a.target_id %} #{{ a.target_id }}{% endif %}{% if a.summary %} · {{ a.summary }}{% endif %}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
+  {% if user.role == 'owner' %}
+  <div class="card" id="alerts-and-access">
+    <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-2">Alerts{% if dev_section_on %} and Logs{% endif %}</h3>
+    <p class="text-sm mb-3"><a href="/alerts" class="text-yellow-400" style="text-decoration:underline;">Alert rules</a>: which texts reach you, and your quiet hours.</p>
+    {% if dev_section_on %}<p class="text-sm"><a href="/developer/access" class="text-yellow-400" style="text-decoration:underline;">Developer › Logs &amp; access</a>: every text the app sent{% if agent_keys_on %}, and your assistant keys{% endif %}.</p>{% endif %}
   </div>
   {% endif %}
 

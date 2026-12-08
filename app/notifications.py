@@ -43,10 +43,23 @@ def collect(db: Session, user) -> list[dict]:
     items: list[dict] = []
     if role in ("owner", "admin"):
         try:
-            from app import system_health
+            from app import dev_section, system_health
+            link = "/developer/health" if dev_section.enabled() else "/dashboard"
             for c in system_health.report(db)["problems"]:
                 items.append({"key": _key("health", c["name"], c["detail"]), "kind": "System", "tone": "red",
-                              "title": c["name"], "detail": c["detail"], "link": "/alerts"})
+                              "title": c["name"], "detail": c["detail"], "link": link})
+        except Exception:
+            db.rollback()
+    if role in ("owner", "admin", "office"):
+        try:
+            from app import send_failures
+            failed = send_failures.recent(db)
+            if failed:
+                names = ", ".join(dict.fromkeys(f["name"] for f in failed[:3]))
+                items.append({"key": _key("sendfail", *[f["id"] for f in failed]), "kind": "Texting", "tone": "red",
+                              "title": f"{len(failed)} customer text{'s' if len(failed) != 1 else ''} didn't go out",
+                              "detail": f"To {names}. Open Needs you to reply or call.",
+                              "link": "/dashboard/inbox#texts-not-sent"})
         except Exception:
             db.rollback()
     try:
@@ -91,6 +104,15 @@ def collect(db: Session, user) -> list[dict]:
                                   "link": f"/questions#mine-{q['question_id']}"})
         except Exception:
             db.rollback()
+    try:
+        from app.routes import imperial_tasks
+        if imperial_tasks.enabled():
+            for t in imperial_tasks.fixed_for(db, user):
+                items.append({"key": _key("fixed", t.id), "kind": "Fixed", "tone": "gold",
+                              "title": f"Fixed: {t.title}", "detail": "The problem you reported was marked fixed.",
+                              "link": "/problems?fixed=1" if role == "owner" else "/notifications"})
+    except Exception:
+        db.rollback()
     try:
         from app import job_flags
         for ro, flags in job_flags.open_jobs_with_flags(db, 20):
