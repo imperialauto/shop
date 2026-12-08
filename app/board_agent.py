@@ -50,7 +50,7 @@ def _on():
 
 def list_todos(db: Session, args: BoardList) -> dict:
     _on()
-    now = datetime.now(timezone.utc)
+    now = shop_board.now_local().astimezone(timezone.utc)  # one clock for "today" and the 14-day limit
     since = args.completed_since or shop_board.now_local().replace(hour=0, minute=0, second=0, microsecond=0)
     if since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
