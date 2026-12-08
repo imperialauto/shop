@@ -9,6 +9,12 @@ old and new value with who changed it, so there is no database change. A yes is 
 exact version (commit) he saw: if the change is updated afterwards, the page asks him to look again.
 
 Approving here only records the owner's yes. Nothing is merged, deployed or turned on from this page.
+
+Since Dec 7 the owner's standard is: when every test passes, Claude puts a change live without
+waiting on him. So the page asks for his call only on changes labeled NEEDS_OWNER_LABEL on GitHub
+(domain switch, turning on live automations, money or sign-in security). Everything else shows
+where it stands, with a Hold button to keep one from going live. Drafts nobody has touched in
+PARK_AFTER_DAYS days, and test copies that are never merged, fold into Parked.
 """
 import json
 import os
@@ -26,17 +32,23 @@ CACHE_SECONDS = 300
 TIMEOUT = 8.0
 MAX_CHECKED = 30  # check results are looked up for at most this many open changes
 RECENT_DAYS = 7
-DECISIONS = {"approved": "Approved", "not_now": "Not now"}
+DECISIONS = {"approved": "Approved", "not_now": "On hold"}
+NEEDS_OWNER_LABEL = "needs-owner"
+PARK_AFTER_DAYS = 14
+_TEST_COPY = re.compile(r"do not merge|test only|test copy", re.IGNORECASE)
 NOTE_MAX = 300
 
 SECTIONS = (
+    ("needs_call", "Needs your call", "These change something only you decide, like the domain switch, live automations, money or sign-in security."),
     ("changed", "Changed since you approved", "It was updated after your yes. Look again before it goes live."),
-    ("ready", "Waiting on your yes", "Checks passed. Open it, then approve or set it aside."),
-    ("failing", "Needs a fix first", "A check failed. Claude fixes these before asking you."),
-    ("running", "Still being worked on", "Checks are running or the change is being built."),
-    ("approved", "You approved", "Waiting to be merged and made live. That still needs a final go from you."),
-    ("not_now", "Set aside", "You said not now. Nothing happens with these."),
+    ("ready", "Passed its tests", "Claude puts these live once the work is finished. Tap Hold to keep one from going live."),
+    ("running", "Testing", "Tests are running or the change is still being built."),
+    ("failing", "Being fixed", "A test failed. Claude fixes it before it goes anywhere."),
+    ("approved", "You approved", "Your yes is saved on this exact version."),
+    ("parked", "Parked", "On hold, test copies that never go live, and drafts nobody has touched in two weeks."),
 )
+WAITING_KEYS = ("needs_call", "changed")
+FOLDED_KEYS = ("parked",)
 
 _cache: dict = {"at": 0.0, "data": None}
 _SHA = re.compile(r"^[0-9a-f]{7,40}$")
@@ -106,6 +118,7 @@ def _change(pr: dict, checks: str) -> dict:
         "branch": str(head.get("ref") or ""), "sha": str(head.get("sha") or ""),
         "updated_at": _when(pr.get("updated_at")), "summary": _summary(pr.get("body")),
         "checks": checks,
+        "labels": [str(l.get("name") or "") for l in (pr.get("labels") or []) if isinstance(l, dict)],
     }
 
 
@@ -173,11 +186,23 @@ def record(db, number: int, sha: str, decision: str, note: str, actor: str) -> d
     return current.get(str(number), {})
 
 
-def section_of(change: dict, decision: dict | None) -> str:
+def _stale(change: dict, now: datetime | None = None) -> bool:
+    updated = change.get("updated_at")
+    now = now or datetime.now(timezone.utc)
+    return bool(change.get("draft") and updated and now - updated > timedelta(days=PARK_AFTER_DAYS))
+
+
+def section_of(change: dict, decision: dict | None, now: datetime | None = None) -> str:
     if decision and decision.get("decision") == "approved":
         return "approved" if decision.get("sha") == change["sha"] else "changed"
     if decision and decision.get("decision") == "not_now":
-        return "not_now"
+        return "parked"
+    if _TEST_COPY.search(change.get("title") or ""):
+        return "parked"
+    if NEEDS_OWNER_LABEL in (change.get("labels") or []):
+        return "needs_call"
+    if _stale(change, now):
+        return "parked"
     if change["checks"] == "failing":
         return "failing"
     if change["checks"] == "running":
@@ -191,7 +216,7 @@ def grouped(changes: list[dict], saved: dict) -> list[dict]:
     for change in changes:
         decision = saved.get(str(change["number"]))
         buckets[section_of(change, decision)].append(dict(change, decision=decision))
-    return [{"key": key, "title": title, "help": help_text, "changes": buckets[key]}
+    return [{"key": key, "title": title, "help": help_text, "changes": buckets[key], "folded": key in FOLDED_KEYS}
             for key, title, help_text in SECTIONS if buckets[key]]
 
 

@@ -505,7 +505,12 @@ def _run(events: list[dict]) -> None:
                     asker = active_subs(db, e["user_id"]) if e.get("user_id") else []
                     if asker:
                         deliver(db, asker, answer_alert(db, e), "normal")
-            alerts = build_alerts(db, [e for e in events if e["kind"] != "answer"])
+                elif e["kind"] == "fixed":  # to the person who reported it, never everyone's devices
+                    uid = fixed_recipient(db, e)
+                    reporter = active_subs(db, uid) if uid else []
+                    if reporter:
+                        deliver(db, reporter, fixed_alert(e), "normal")
+            alerts = build_alerts(db, [e for e in events if e["kind"] not in ("answer", "fixed")])
             subs = active_subs(db) if alerts else []
             for data, urgency in alerts if subs else []:
                 deliver(db, subs, data, urgency)
@@ -709,6 +714,48 @@ def _problem_events(session) -> list[dict]:
     return found
 
 
+def _fixed_events(session) -> list[dict]:
+    """A Fix list report just marked fixed: its reporter hears about it on their own phone."""
+    from app.imperial_task_model import ImperialTask, ImperialTaskAudit
+    from app.routes.imperial_tasks import PROBLEM_CATEGORY
+    found = []
+    for obj in session.dirty:
+        if not isinstance(obj, ImperialTask) or obj.id is None or obj.category != PROBLEM_CATEGORY \
+                or obj.status != "done_verified":
+            continue
+        status = inspect(obj).attrs.status.history
+        if not status.has_changes() or (status.deleted and status.deleted[0] == "done_verified"):
+            continue
+        by = next((a.actor for a in session.new if isinstance(a, ImperialTaskAudit) and a.task_id == obj.id
+                   and a.action == "complete"), "")
+        found.append({"kind": "fixed", "id": obj.id, "title": obj.title or "", "by": by or ""})
+    return found
+
+
+def fixed_recipient(db: Session, e: dict) -> int | None:
+    """Who reported this problem, unless they are the one who marked it fixed. None: tell nobody."""
+    from app.imperial_task_model import ImperialTaskAudit
+    from app.models import User
+    row = db.query(ImperialTaskAudit).filter(ImperialTaskAudit.task_id == e["id"],
+                                             ImperialTaskAudit.action == "reported").first()
+    actor = (row.actor if row else "") or ""
+    if actor.startswith("user:owner (text)"):
+        owner = db.query(User).filter(User.role == "owner", User.is_active.isnot(False)).order_by(User.id).first()
+        uid = owner.id if owner else None
+    elif actor.startswith("user:") and actor[5:].isdigit():
+        uid = int(actor[5:])
+    else:
+        return None  # a crash or deploy report the app opened itself
+    if e.get("by") in (f"owner:{uid}", f"user:{uid}"):
+        return None
+    return uid
+
+
+def fixed_alert(e: dict) -> dict:
+    return payload("Fixed: " + (e.get("title") or "the problem you reported"),
+                   "The problem you reported was marked fixed.", "/notifications", f"fixed-{e['id']}")
+
+
 def _uhaul_events(session) -> list[dict]:
     """A new U-Haul roadside offer or repair request landed on the U-Haul page."""
     try:
@@ -747,6 +794,7 @@ def _collect(session, flush_context) -> None:
                               "amount": float(obj.amount or 0), "method": obj.method or ""})
         found.extend(_question_events(session))
         found.extend(_problem_events(session))
+        found.extend(_fixed_events(session))
         found.extend(_uhaul_events(session))
         for obj in session.dirty:
             if not isinstance(obj, DispatchItem) or obj.id is None or obj.status != "needs_owner":
