@@ -117,6 +117,54 @@
 </div>
 {% endif %}
 
+{# The repair report (app/job_report.py): only the notes and tests the shop switched on, never the shop's own notes. #}
+{% set rp = cl.report %}
+{% if sh.report and rp and (rp.notes or rp.tests or rp.next or (rp.before_after and sh.photos)) %}
+<div class="card full" id="report">
+  <div class="label">Your repair report</div>
+  {% if rp.notes %}
+  <h2 style="font-size:15px; margin:8px 0 4px;">From your technician</h2>
+  <ul style="padding-left:18px; margin:0;">
+    {% for n in rp.notes %}<li class="report-note" style="font-size:14px; margin:4px 0; white-space:pre-line;">{% if n.estimate_job %}<span style="color:var(--imp-muted);">{{ n.estimate_job }}: </span>{% endif %}{{ n.body }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if rp.tests %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">Test results</h2>
+  {% set dots = {'pass': '#5fc28a', 'watch': '#e3b23c', 'fail': '#e0675b'} %}
+  <ul style="list-style:none; padding:0; margin:0;">
+    {% for t in rp.tests %}
+    <li class="finding report-test">
+      <span aria-hidden="true" style="flex:0 0 10px; width:10px; height:10px; margin-top:6px; border-radius:50%; background:{{ dots.get(t.item.result, '#8a8a8a') }};"></span>
+      <div style="flex:1; min-width:0;">
+        <div style="font-size:15px;">{{ t.item.body }}{% if t.item.result %} · <span style="color:{{ dots[t.item.result] }};">{{ rp.results[t.item.result] }}</span>{% endif %}</div>
+        {% if t.item.reading %}<div style="font-size:13px; color:var(--imp-muted);">Reading: {{ t.item.reading }}</div>{% endif %}
+        {% if t.file %}{{ thumbs([{'file': t.file, 'caption': t.caption}]) }}{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if rp.before_after and sh.photos %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">Before and after</h2>
+  {% for p in rp.before_after %}
+  <div class="report-pair" style="margin-top:8px;">
+    <div style="font-size:14px; font-weight:600;">{{ p.job }}</div>
+    <div class="grid" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+      <div><div style="font-size:12px; color:var(--imp-muted);">Before</div>{% if p.before %}{{ thumbs(p.before) }}{% else %}<div style="font-size:13px; color:var(--imp-muted); margin-top:8px;">No before photo</div>{% endif %}</div>
+      <div><div style="font-size:12px; color:var(--imp-muted);">After</div>{{ thumbs(p.after) }}</div>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if rp.next %}
+  <h2 style="font-size:15px; margin:14px 0 4px;">What's next for your car</h2>
+  <ul style="padding-left:18px; margin:0;">
+    {% for n in rp.next %}<li class="report-next" style="font-size:14px; margin:4px 0; white-space:pre-line;">{{ n.body }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if sh.findings and cl.inspection %}
 <div class="card" id="findings">
   <div class="label">Inspection: what we found</div>
@@ -199,12 +247,6 @@
 </div>
 {% endif %}
 
-{% if sh.tech_notes and ro.tech_notes %}
-<div class="card">
-  <div class="label">Technician notes</div>
-  <div style="font-size:14px; white-space:pre-line;">{{ ro.tech_notes }}</div>
-</div>
-{% endif %}
 </div>
 
 
