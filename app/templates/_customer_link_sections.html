@@ -39,6 +39,7 @@
     {% if sh.pay and sh.bill and b.balance > 0 and b.finished %}<a class="btn btn-gold" href="#pay">Pay now</a>{% endif %}
     {% if b.to_answer %}<a class="btn btn-gold" id="review-approve" href="/sign/ro/{{ ro.public_token }}">Review &amp; approve</a>{% endif %}
     {% if sh.pdf and b.lines %}<a class="btn btn-line" href="/status/{{ ro.public_token }}/bill.pdf">Download {{ 'your invoice' if b.finished else 'the estimate' }} (PDF)</a>{% endif %}
+    {% if cl.fleet %}<a class="btn btn-line" id="fleet-jump" href="#fleet">All your vehicles ({{ cl.fleet.vehicle_count }})</a>{% endif %}
   </div>
   {% if b.to_answer %}<div id="waiting-count" style="font-size:13.5px; margin-top:10px;">{% if estimate_updated %}Your estimate was updated. {% endif %}{% if b.jobs_to_answer %}{{ b.jobs_to_answer }} job{{ 's' if b.jobs_to_answer != 1 }}{% if b.items_to_answer %} and {{ b.items_to_answer }} item{{ 's' if b.items_to_answer != 1 }}{% endif %}{% else %}{{ b.items_to_answer }} item{{ 's' if b.items_to_answer != 1 }}{% endif %} to approve or decline. You only pay for what you approve.</div>
   <div id="approval-split" style="font-size:13.5px; margin-top:4px;">Approved so far: <strong id="approved-total">{{ money(b.approved_total) }}</strong>{% if not b.has_options %} · Waiting on your okay: <strong id="waiting-total">{{ money(b.to_answer_total) }}</strong> if you approve all of it{% endif %}</div>{% endif %}
