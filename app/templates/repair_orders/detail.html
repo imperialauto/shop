@@ -200,13 +200,16 @@
 
 <!-- Tech Notes -->
 <div class="card mb-4">
-  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-3">Tech Notes / Diagnostic Second-Brain</h3>
+  <h3 class="text-xs text-stone-400 uppercase tracking-wide mb-1">Tech Notes / Diagnostic Second-Brain · shop only</h3>
+  <p class="text-stone-500 text-xs mb-3">The customer never sees this box. Put what they should read in the Repair report below.</p>
   <form id="notes" method="post" action="/ro/{{ ro.id }}/update-notes">
     <textarea name="tech_notes" rows="5" class="form-input mb-3"
       placeholder="Document your diagnostic process, findings, parts replaced, labor performed…">{{ ro.tech_notes or '' }}</textarea>
     <button type="submit" class="btn-secondary text-xs">Save Notes</button>
   </form>
 </div>
+
+{% include "repair_orders/_job_report_card.html" %}
 
 <!-- AI Assist Bar -->
 <div class="card mb-4 border-gold-400 border">

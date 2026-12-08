@@ -1128,6 +1128,61 @@ def flows(page, device):
             visitor_context.close()
     step("customer link: items, prices, sign invoice 1030, receipt", device, customer_link_shows_work)
 
+    def fleet_customer_link():
+        """Dec 7, Jae: fleet customers see every vehicle's history from their link and book new service from there.
+        Opened with no sign-in: both vehicles, each visit's total matching its bill, the unpaid finished visit as the
+        balance; then Book service for the X3 lands the visit on this fleet customer and the X3, not a new customer."""
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-fleet-x3", wait_until="networkidle")
+            assert "/login" not in v.url, "fleet link asked for a sign-in"
+            v.click("#fleet-jump")
+            fleet = v.locator("#fleet")
+            assert fleet.is_visible(), "no fleet section"
+            assert fleet.locator(".fleet-vehicle").count() == 2, fleet.locator(".fleet-vehicle").count()
+            assert fleet.locator(".fleet-vehicle").first.get_attribute("data-vehicle-id") == "31", "this visit's vehicle not first"
+            text = fleet.inner_text()
+            assert "2020 volkswagen tiguan" in text.lower() and "2016 bmw x3" in text.lower(), text[:400]
+            assert "(null)" not in text and "None" not in text.split(), text[:400]
+            tiguan = fleet.locator("li.fleet-visit[data-ro='30'] .fleet-amt")
+            assert tiguan.get_attribute("data-total") == "372.06", tiguan.get_attribute("data-total")
+            balance = fleet.locator("#fleet-balance").get_attribute("data-balance")
+            assert balance == "372.06", f"fleet balance {balance}"
+            x3_visit = fleet.locator("li.fleet-visit[data-ro='31']").inner_text()
+            assert "estimate $75.00" in x3_visit.lower(), x3_visit
+            book = fleet.locator(".fleet-vehicle[data-vehicle-id='31'] a:has-text('Book service')")
+            box = book.bounding_box()
+            assert box and box["x"] + box["width"] <= v.viewport_size["width"], "Book service is off the screen"
+            measure(v, "fleet-customer-link", device, 200, [])
+            book.click()
+            v.wait_for_load_state("networkidle")
+            panel = v.inner_text("#fleet-booking")
+            assert "booking for fleetcase rentals" in panel.lower() and "2016 bmw x3" in panel.lower(), panel
+            v.click("a[href^='/site/book?service=diagnostic']")
+            v.locator("label.choice", has=v.locator("input[name=slot_id]")).first.click()
+            assert v.locator("[name=first_name]").count() == 0, "fleet booking asked for their name again"
+            v.check("input[name=contact_method][value=text]")
+            v.fill("[name=notes]", f"Made-up fleet booking ({device})")
+            measure(v, "fleet-booking-form", device, 200, [])
+            v.click("form[action='/site/book'] button[type=submit]")
+            v.wait_for_url("**/site/book/received")
+            assert v.locator("#fleet-back").is_visible(), "no way back to their vehicles"
+            reference = v.inner_text("#ref").strip()
+            measure(v, "fleet-booked", device, 200, [])
+        finally:
+            visitor_context.close()
+        job = re.search(r"WEB-(\d+)", reference).group(1)
+        page.goto(f"{BASE}/ro/{job}")
+        if "/login" in page.url:
+            login()
+            page.goto(f"{BASE}/ro/{job}")
+        body = page.inner_text("body")
+        low = body.lower()
+        assert "fleetcase" in low and "x3" in low, "fleet booking did not land on the fleet customer's X3: " + body[:400]
+        assert "booked by fleet customer fleetcase rentals" in low, body[:400]
+    step("fleet customer link: all vehicles, right totals, booking lands on the fleet", device, fleet_customer_link)
+
 
     def job_photos_and_videos():
         """Dec 6, Jae: no place to upload photos and videos so the customer sees what she's approving. Upload a video
@@ -1270,6 +1325,63 @@ def flows(page, device):
         assert "Alert Check" in page.inner_text("body") or words in page.inner_text("body"), "the text isn't where the alert opens"
         measure(page, "alert-opens-inbox", device, 200, [])
     step("a customer text alerts the owner's device and shows in Settings", device, phone_alerts)
+
+
+    def repair_report():
+        """Dec 7, Jae: every job's final invoice shows the tech notes (with a switch for shop-only ones), test results
+        with their reading, what's next, and before and after photos. Add a note, a test, a next step and a shop-only
+        note on the job page, then open the customer's link with no sign-in: the report shows exactly the shown
+        ones, the shop's own notes never show, the bill doesn't move, and the before and after pair fits the screen."""
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/12", wait_until="networkidle")
+        card = page.locator("#job-report")
+        card.scroll_into_view_if_needed()
+        for kind, body, reading in (("note", f"Cleaned the cable ends ({device})", ""),
+                                    ("test", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA"),
+                                    ("next", f"Recheck the battery in six months ({device})", ""),
+                                    ("note", f"Battery cost us $142 ({device})", "")):
+            form = page.locator("form[data-report-add]")
+            form.locator("[name=kind]").select_option(kind)
+            form.locator("[name=body]").fill(body)
+            if reading:
+                form.locator("[name=reading]").fill(reading)
+                form.locator("[name=result]").select_option("pass")
+            box = form.get_by_role("button", name="Add to the report").bounding_box()
+            assert box and box["height"] >= 43 and box["x"] + box["width"] <= page.viewport_size["width"] + 1, box
+            with page.expect_navigation():
+                form.get_by_role("button", name="Add to the report").click()
+            page.wait_for_load_state("networkidle")
+        hidden = page.locator("[data-report-item]", has_text=f"Battery cost us $142 ({device})")
+        expect(hidden).to_contain_text("Shop only: it has a price in it")
+        expect(hidden.get_by_role("button", name="Show the customer")).to_be_visible()
+        assert not errors, errors
+        measure(page, "repair-report-staff", device, 200, [])
+
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-report-token", wait_until="networkidle")
+            assert "/login" not in v.url, "customer page asked for a sign-in"
+            report = v.locator("#report")
+            text = report.inner_text()
+            for want in (f"Cleaned the cable ends ({device})", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA",
+                         "Passed", f"Recheck the battery in six months ({device})", "Old battery, corroded posts",
+                         "New battery installed", "Before", "After"):
+                assert want in text, f"{want!r} missing from the report"
+            body = v.inner_text("body")
+            for never in ("$142", "AutoZone", "gas cap"):
+                assert never not in body, f"shop-only {never!r} reached the customer"
+            assert v.locator("[data-total]").first.get_attribute("data-total") == "75.00", "the bill moved"
+            pics = report.locator(".report-pair img")
+            assert pics.count() == 2, pics.count()
+            for i in range(2):
+                b = pics.nth(i).bounding_box()
+                assert b and b["width"] >= 80 and b["x"] + b["width"] <= v.viewport_size["width"] + 1, b
+            measure(v, "customer-repair-report", device, 200, [])
+        finally:
+            visitor_context.close()
+    step("repair report on the job and the customer's link", device, repair_report)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},

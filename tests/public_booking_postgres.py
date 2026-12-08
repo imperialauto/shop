@@ -617,6 +617,99 @@ class PublicBooking(unittest.TestCase):
             self.assertIn(message, response.text)
         self.assertEqual((self.count(Appointment), self.count(RepairOrder)), (0, 0))
 
+    # ── Fleet customers booking from their customer link (app/fleet_links.py) ──
+    def fleet(self, customer_type='fleet', fleet_name='Hamblin Rentals'):
+        """A fleet owner with two vehicles and a job link, and someone else's vehicle. Returns ids and the token."""
+        with SessionLocal() as db:
+            owner = Customer(customer_type=customer_type, fleet_name=fleet_name, first_name='Dana', last_name='Fleetowner',
+                             phone='(630) 555-0199', email='fleet@example.com')
+            other = Customer(first_name='Pat', last_name='Stranger', phone='(602) 555-0123')
+            db.add_all([owner, other]); db.flush()
+            tiguan = Vehicle(customer_id=owner.id, year=2020, make='Volkswagen', model='Tiguan', vin='3VV3B7AX6LM000001', mileage=50000)
+            x3 = Vehicle(customer_id=owner.id, year=2016, make='BMW', model='X3', vin='5UXWX9C50G0000002')
+            theirs = Vehicle(customer_id=other.id, year=2012, make='Honda', model='Civic')
+            db.add_all([tiguan, x3, theirs]); db.flush()
+            job = RepairOrder(customer_id=owner.id, vehicle_id=tiguan.id, status='complete', public_token='fleet-token-' + 'f' * 30)
+            db.add(job); db.commit()
+            return {'owner': owner.id, 'other': other.id, 'tiguan': tiguan.id, 'x3': x3.id, 'theirs': theirs.id,
+                    'token': job.public_token, 'job': job.id}
+
+    def fleet_form(self, slot_id, f, vehicle, **changes):
+        data = {'service': 'diagnostic', 'slot_id': str(slot_id), 'fleet': f['token'], 'vehicle': str(vehicle),
+                'contact_method': 'text', 'mileage': '61000', 'notes': 'Made-up test: check engine light.'}
+        return {**data, **changes}
+
+    def test_fleet_link_books_on_the_fleet_customer_and_the_vehicle_picked(self):
+        f = self.fleet()
+        slot_id = self.slot(weekday_at(11))
+        page = self.client.get(f"/site/book?service=diagnostic&fleet={f['token']}&vehicle={f['x3']}")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('Booking for Hamblin Rentals', page.text)
+        self.assertIn('2016 BMW X3', page.text)
+        self.assertNotIn('name="first_name"', page.text)  # who they are comes from their record
+        self.assertIn(f'name="fleet" value="{f["token"]}"', page.text)
+        before = self.count(Customer)
+        response = self.client.post('/site/book', data=self.fleet_form(slot_id, f, f['x3']), follow_redirects=False)
+        self.assertEqual(response.status_code, 303, response.text)
+        self.assertEqual(self.count(Customer), before)  # no new customer record
+        with SessionLocal() as db:
+            order = db.query(RepairOrder).filter(RepairOrder.id != f['job']).one()
+            self.assertEqual((order.customer_id, order.vehicle_id), (f['owner'], f['x3']))
+            self.assertIn('Booked by fleet customer Hamblin Rentals from their customer link', order.concern)
+            self.assertIn('for their 2016 BMW X3', order.concern)
+            self.assertEqual(order.mileage_in, 61000)
+            appt = db.query(Appointment).filter(Appointment.repair_order_id == order.id).one()
+            self.assertEqual(appt.status, 'confirmed')
+            self.assertEqual(appt.starts_at.astimezone(timezone.utc), weekday_at(11).astimezone(timezone.utc))
+            self.assertEqual(db.get(Vehicle, f['x3']).mileage, 61000)
+        received = self.client.get('/site/book/received')
+        self.assertIn(f'/status/{f["token"]}#fleet', received.text)
+
+    def test_fleet_link_books_a_new_vehicle_onto_the_fleet(self):
+        f = self.fleet()
+        slot_id = self.slot(weekday_at(13))
+        data = self.fleet_form(slot_id, f, 'new', year='2019', make='Ford', model='Transit', vin='')
+        response = self.client.post('/site/book', data=data, follow_redirects=False)
+        self.assertEqual(response.status_code, 303, response.text)
+        with SessionLocal() as db:
+            order = db.query(RepairOrder).filter(RepairOrder.id != f['job']).one()
+            self.assertEqual(order.customer_id, f['owner'])
+            vehicle = db.get(Vehicle, order.vehicle_id)
+            self.assertEqual((vehicle.customer_id, vehicle.year, vehicle.make, vehicle.model), (f['owner'], 2019, 'Ford', 'Transit'))
+            self.assertIn('for a vehicle not on file yet', order.concern)
+
+    def test_fleet_link_cannot_book_someone_elses_vehicle_or_from_a_non_fleet_link(self):
+        f = self.fleet()
+        slot_id = self.slot(weekday_at(11))
+        page = self.client.get(f"/site/book?service=diagnostic&fleet={f['token']}&vehicle={f['theirs']}")
+        self.assertNotIn('Booking for', page.text)  # plain website booking, nothing of the fleet shown
+        response = self.client.post('/site/book', data=self.fleet_form(slot_id, f, f['theirs']), follow_redirects=False)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('booking link has expired', response.text)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(RepairOrder).count(), 1)
+            self.assertEqual(db.query(Appointment).count(), 0)
+        # A made-up token, and an individual customer's link, book nothing either.
+        bad = self.client.post('/site/book', data={**self.fleet_form(slot_id, f, f['x3']), 'fleet': 'not-a-real-token'}, follow_redirects=False)
+        self.assertEqual(bad.status_code, 422)
+        with SessionLocal() as db:
+            db.get(Customer, f['owner']).customer_type = 'individual'
+            db.commit()
+        page = self.client.get(f"/site/book?service=diagnostic&fleet={f['token']}&vehicle={f['x3']}")
+        self.assertNotIn('Booking for', page.text)
+        self.assertEqual(self.client.post('/site/book', data=self.fleet_form(slot_id, f, f['x3']), follow_redirects=False).status_code, 422)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Appointment).count(), 0)
+
+    def test_fleet_booking_still_asks_how_to_reach_them(self):
+        f = self.fleet()
+        slot_id = self.slot(weekday_at(11))
+        response = self.client.post('/site/book', data=self.fleet_form(slot_id, f, f['x3'], contact_method=''), follow_redirects=False)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('Choose how we should reach you', response.text)
+        with SessionLocal() as db:
+            self.assertEqual(db.query(Appointment).count(), 0)
+
     def test_simultaneous_requests_for_one_time_only_one_wins(self):
         slot_id = self.slot(weekday_at(11))
 
