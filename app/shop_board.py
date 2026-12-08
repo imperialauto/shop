@@ -314,13 +314,18 @@ def worked_seconds(clock: dict | None, now: datetime, who: str | None = None) ->
 def _split_by_day(start: datetime, end: datetime) -> dict:
     """Seconds from start to end, split at Phoenix midnights: {"YYYY-MM-DD": seconds}."""
     out = {}
-    current = start.astimezone(PHOENIX)
+    begin = current = start.astimezone(PHOENIX)
     end = end.astimezone(PHOENIX)
+    counted = 0
     while current < end:
         midnight = (current + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         stop = min(end, midnight)
         key = current.strftime("%Y-%m-%d")
-        out[key] = out.get(key, 0) + int((stop - current).total_seconds())
+        # Whole seconds from the start, so the days add up to the clock's total even across midnight
+        # (each piece cut to whole seconds on its own lost a second, Dec 8).
+        upto = int((stop - begin).total_seconds())
+        out[key] = out.get(key, 0) + upto - counted
+        counted = upto
         current = stop
     return out
 

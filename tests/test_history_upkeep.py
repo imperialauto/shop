@@ -223,5 +223,16 @@ class PastWorkInHistory(_Key):
         self.assertEqual(out["balance"], 220.0)
 
 
+
+class WorkClockDaysAddUp(unittest.TestCase):
+    def test_a_clock_across_midnight_splits_without_losing_a_second(self):
+        from app.shop_board import _split_by_day
+        end = datetime(2026, 12, 8, 7, 55, 0, 371000, tzinfo=timezone.utc)  # 12:55 AM in Phoenix
+        start = end - timedelta(hours=2) + timedelta(microseconds=500000)
+        days = _split_by_day(start, end)
+        self.assertEqual(sorted(days), ["2026-12-07", "2026-12-08"])
+        self.assertEqual(sum(days.values()), int((end - start).total_seconds()))
+
+
 if __name__ == "__main__":
     unittest.main()
