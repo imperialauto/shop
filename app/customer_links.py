@@ -218,6 +218,64 @@ def set_photo_note(db: Session, ro_id: int, att_id: int, caption: str, area: str
     return True
 
 
+# Link previews and agents fetch the page without anyone reading it (found Dec 8: Google Messages' preview,
+# Claude's own checks and a signed-out shop browser were counted as Dwight opening his link).
+NOT_A_PERSON = ("bot", "crawler", "spider", "preview", "facebookexternalhit", "googlemessages", "whatsapp",
+                "telegram", "slack", "discord", "skype", "linkedin", "embedly", "claude-user", "claude-agent",
+                "headless", "curl/", "wget/", "python-", "python/", "httpx", "go-http", "okhttp", "node-fetch")
+
+
+def check_code(ro_id: int) -> str:
+    """The ?check= code for a job's link: staff and the assistant open it to look without counting an open."""
+    import hashlib
+    import hmac
+    from app.config import SECRET_KEY
+    return hmac.new(str(SECRET_KEY).encode(), f"link-check:{ro_id}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def counts_as_open(request, ro_id: int, staff: bool) -> bool:
+    """True when this page view is the customer: not staff, not a check link, not a preview or agent."""
+    import hmac
+    if staff:
+        return False
+    given = (request.query_params.get("check") or "").strip()
+    if given and hmac.compare_digest(given, check_code(ro_id)):
+        return False
+    agent = (request.headers.get("user-agent") or "").lower()
+    return bool(agent) and not any(mark in agent for mark in NOT_A_PERSON)
+
+
+def correct_opens(db: Session, ro_id: int, open_count: int, last_opened_at) -> dict:
+    """Takes opens off that weren't the customer (a check, a preview), from the server's request log. Only
+    lowers the count and only moves the last-opened time back. Caller commits."""
+    link = row(db, ro_id, create=False)
+    if link is None:
+        raise ValueError("That job's link has no opens recorded.")
+    have = link.open_count or 0
+    if open_count < 0 or open_count > have:
+        raise ValueError(f"The count can only go down (it is {have}).")
+    if open_count == 0:
+        link.first_opened_at = None
+        link.last_opened_at = None
+    elif last_opened_at is not None:
+        current = link.last_opened_at
+        if current is not None and current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        if last_opened_at.tzinfo is None:
+            last_opened_at = last_opened_at.replace(tzinfo=timezone.utc)
+        if current is not None and last_opened_at > current:
+            raise ValueError("The last-opened time can only move back.")
+        link.last_opened_at = last_opened_at
+        first = link.first_opened_at
+        if first is not None and first.tzinfo is None:
+            first = first.replace(tzinfo=timezone.utc)
+        if first is not None and first > last_opened_at:
+            link.first_opened_at = last_opened_at
+    link.open_count = open_count
+    return {"open_count": link.open_count, "first_opened_at": link.first_opened_at,
+            "last_opened_at": link.last_opened_at}
+
+
 def record_open(db: Session, ro_id: int) -> None:
     """Counts a customer opening their page. Staff looking at it don't count."""
     try:

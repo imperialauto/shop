@@ -23,7 +23,7 @@
 {% endif %}
 <fieldset>
   <legend>How should we reach you?</legend>
-  <p id="contact-hint" class="hint">We'll use the number we have on file for {{ fleet.name }}. Selecting text does not opt you in to promotional messages.</p>
+  <p id="contact-hint" class="hint">We'll use the number we have on file for {{ fleet.name or 'you' }}. Selecting text does not opt you in to promotional messages.</p>
   <div class="choices" role="radiogroup" aria-label="How should we reach you" aria-describedby="contact-hint">
     {% for key, label in contact_options.items() %}
     <label class="choice"><input type="radio" name="contact_method" value="{{ key }}" required {% if values.contact_method == key %}checked{% endif %}><span>{{ label }}</span></label>
