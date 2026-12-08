@@ -1,7 +1,7 @@
 """Parts store receipts kept on a job: a phone photo or the store's PDF, with the store, the total and the PO.
 
 A receipt is saved on a job either from that job's page, or from the "Match a receipt" page by its
-PO (typed in, or read off the receipt when it is a PDF that prints the shop's own IAC-PO-... number).
+PO (typed in, or read off the receipt when it is a PDF that prints the shop's own IAC-... number).
 Saving or reading one never changes a price, a part's status, the job or anything a customer sees,
 and texts nobody.
 
@@ -137,7 +137,7 @@ def _streams(data: bytes):
 
 def pdf_text(data: bytes) -> str:
     """Best-effort text of a PDF: the strings drawn on its pages. Pieces of one string run together, so a PO
-    the PDF draws in parts ("IAC-PO-" then "0021") still reads whole. Fonts that encode text as glyph
+    the PDF draws in parts ("IAC-" then "0021") still reads whole. Fonts that encode text as glyph
     numbers can't be read this way; the PO is then typed in."""
     if not data.startswith(b"%PDF-"):
         return ""
