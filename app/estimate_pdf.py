@@ -174,11 +174,15 @@ def _qty(line) -> str:
     return text
 
 
-def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bill: dict | None = None) -> bytes:
+def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bill: dict | None = None,
+          report: dict | None = None) -> bytes:
     """The estimate as a one- or two-page letter PDF, in the shop's purple and gold.
 
     kind="invoice" (the customer link, once the job is finished) titles it INVOICE, drops the validity date and
-    deposit terms, and adds paid and balance from bill (app/customer_links.bill)."""
+    deposit terms, and adds paid and balance from bill (app/customer_links.bill).
+
+    report (app/job_report.for_pdf) adds the repair report: the tech notes, test results and next steps the shop
+    switched on for the customer. Photos stay on the customer's link."""
     invoice = kind == "invoice"
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
@@ -332,6 +336,21 @@ def build(ro: RepairOrder, today: date | None = None, kind: str = "estimate", bi
                       grand, Spacer(1, 10)]
     if declined and not invoice:
         story += [para("DECLINED", "label"), item_table(declined, [], strike=True), Spacer(1, 10)]
+    if report and (report.get("notes") or report.get("tests") or report.get("next")):
+        part = [para("REPAIR REPORT", "label")]
+        if report.get("notes"):
+            part.append(para("From your technician", "small"))
+            part += [para("\u2022 " + n) for n in report["notes"]]
+        if report.get("tests"):
+            part.append(para("Test results", "small"))
+            for name, reading, result in report["tests"]:
+                bits = [b for b in (reading, result) if b]
+                part.append(para("\u2022 " + name + (": " + ", ".join(bits) if bits else "")))
+        if report.get("next"):
+            part.append(para("What's next for your car", "small"))
+            part += [para("\u2022 " + n) for n in report["next"]]
+        part += [para("Photos from your repair are on your online link.", "small"), Spacer(1, 10)]
+        story += part
 
     terms = [para("TERMS", "label")]
     for line in (TERMS[-1:] if invoice else TERMS):

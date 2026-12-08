@@ -128,6 +128,56 @@ for d, kind, qty, price in (("[Front air struts] Shock kit", "part", 1, 400.0), 
                             ("[Front wheel bearings] Hub bearings", "part", 1, 180.0), ("[Front wheel bearings] Labor", "labor", 1.5, 150.0)):
     db.add(LineItem(repair_order_id=11, description=d, item_type=kind, quantity=qty, unit_price=price, approval="pending",
                     taxable=kind == "part"))
+# The text alert reply sheet (Dec 7): a made-up customer with a job ($300 approved, $50 declined, $100 deposit,
+# so $200 left) and four texts waiting on the shop: one per screen size to answer, one per screen size that
+# someone else answers while the sheet is open.
+from app.models import JobDeposit
+db.add(Customer(id=20, first_name="Robin", last_name="Sheetcase", phone="+16025550120"))
+db.add(Vehicle(id=20, customer_id=20, year=2016, make="BMW", model="X3", vin="TESTVIN0000000020", mileage=82815))
+db.add(RepairOrder(id=20, customer_id=20, vehicle_id=20, status="in_progress", concern="Made-up reply sheet job",
+                   public_token="walkthrough-reply-sheet-token"))
+db.flush()
+db.add(LineItem(repair_order_id=20, description="Water pump labor", item_type="labor", quantity=2, unit_price=150, approval="approved"))
+db.add(LineItem(repair_order_id=20, description="Thermostat labor", item_type="labor", quantity=1, unit_price=50, approval="declined"))
+db.add(JobDeposit(repair_order_id=20, amount=100, method="cash"))
+for n in (20, 21, 22, 23):
+    db.add(DispatchItem(id=n, quo_conversation_id=f"CNsheet{n}", last_message_id=f"MSGsheet{n}", customer_phone="+16025550120",
+                        customer_id=20, vehicle_id=20, vehicle_text="2016 BMW X3", status="needs_owner", category="general",
+                        summary=f"Is my X3 ready today? (sheet {n})", proposed_action="Review the message and reply.",
+                        draft_reply="It should be ready after 4.", approval_reasons='["customer_reply"]',
+                        updated_at=now - timedelta(days=1, minutes=n), created_at=now - timedelta(days=1, minutes=n)))
+db.commit()
+# A made-up finished battery job (Dec 7): the repair report on the customer's link. The shop-only tech notes hold a
+# price and a reminder that must never reach the customer; a before and an after photo pair up under the repair.
+from app.customer_links import CustomerLink
+import json as _json
+db.add(RepairOrder(id=12, customer_id=6, vehicle_id=6, status="complete", concern="Slow crank in the morning",
+                   public_token="walkthrough-report-token",
+                   tech_notes="[Dec 07 09:15 AM Jae] Battery cost us $142 at AutoZone\n[Dec 07 09:20 AM Jae] Ask him about the gas cap"))
+db.flush()
+db.add(LineItem(repair_order_id=12, description="[Battery] Battery replacement", item_type="labor", quantity=1,
+                unit_price=75.0, approval="approved"))
+_png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                     "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a5d8e1b30000000049454e44ae426082")
+_pair = []
+for _name in ("old-battery.png", "new-battery.png"):
+    _att = RoAttachment(repair_order_id=12, estimate_job="Battery", filename=_name, content_type="image/png", size=len(_png),
+                        visibility="customer", uploaded_by="walkthrough", data=_png)
+    db.add(_att)
+    db.flush()
+    _pair.append(_att.id)
+db.add(CustomerLink(repair_order_id=12, photo_notes=_json.dumps({
+    str(_pair[0]): {"caption": "Old battery, corroded posts", "area": "", "stage": "before"},
+    str(_pair[1]): {"caption": "New battery installed", "area": "", "stage": "after"}})))
+
+# A made-up LAUNCH scan report waiting for its job (Dec 7), so the scan's own page is walked through on a phone and a
+# computer. Its VIN is the made-up Escalade's above, so the page offers job 11.
+from app.scan_reports import ScanReport
+db.add(ScanReport(id=1, status="waiting", source="email", subject="Pre-Repair Report", vin="TESTVIN0000000006",
+                  year=2012, make="Cadillac", model="Escalade", odometer=150123, tool="LAUNCH", report_type="codes",
+                  codes='[{"system": "Engine", "code": "P0300", "text": "Random/Multiple Cylinder Misfire Detected", "state": "Current"}]',
+                  ok_systems="[]", fingerprint="walkthrough-scan-1", filename="pre-repair.pdf", content_type="application/pdf",
+                  data=b"%PDF-1.4\n%walkthrough\n", size=24))
 db.commit()
 if engine.dialect.name == "postgresql":
     from sqlalchemy import text

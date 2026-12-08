@@ -86,6 +86,11 @@ def apply_to_invoice(db: Session, invoice: Invoice) -> int:
         carried += 1
     if carried:
         _settle(invoice)
+        if invoice.status == "paid":
+            # Paid in full by deposits counts like any other payment: the referrer earns their credit
+            # (same rule as a payment recorded on the invoice, app/routes/invoices.py).
+            from app import referrals
+            referrals.on_paid(db, invoice)
     return carried
 
 

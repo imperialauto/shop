@@ -1,4 +1,5 @@
-"""The once-a-minute email check starts with the app; nothing else in the scheduler does. No network."""
+"""The once-a-minute email check and the owner's waiting-too-long reminders start with the app; nothing else in the
+scheduler does (no follow-up texts to customers, no bill roll-forward). No network."""
 import os
 import unittest
 from unittest.mock import patch
@@ -30,15 +31,21 @@ class MailAutoCheckTests(unittest.TestCase):
                 self.assertEqual(client.get("/healthz").status_code, 200)
                 return [j.id for j in jobs.scheduler.get_jobs()]
 
-    def test_startup_schedules_only_the_email_check(self):
+    def test_startup_schedules_only_the_email_check_and_owner_reminders(self):
         app.state.read_only = False
         with patch.dict(os.environ, ON):
             ids = self.start_app()
-        self.assertEqual(ids, ["mail_sync_job"])  # no follow-up texts, no bill roll-forward
+        # Reminders go only to the owner's own devices; nothing here texts a customer or rolls bills forward.
+        self.assertEqual(ids, ["mail_sync_job", "idle_alerts_job"])
 
-    def test_nothing_runs_when_switched_off(self):
+    def test_email_check_doesnt_run_when_switched_off(self):
         app.state.read_only = False
         with patch.dict(os.environ, {"MAIL_SYNC_ENABLED": "false", "MAIL_INBOX_ENABLED": "true"}):
+            self.assertEqual(self.start_app(), ["idle_alerts_job"])
+
+    def test_nothing_runs_when_both_are_switched_off(self):
+        app.state.read_only = False
+        with patch.dict(os.environ, {"MAIL_SYNC_ENABLED": "false", "MAIL_INBOX_ENABLED": "true", "IDLE_ALERTS": "off"}):
             self.assertEqual(self.start_app(), [])
 
     def test_nothing_runs_in_read_only_mode(self):

@@ -16,7 +16,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("ro-new", "/ro/new"), ("ro-detail", "/ro/1"), ("estimates", "/estimates/"), ("invoices", "/invoices/"), ("invoice-detail", "/invoices/1"),
          ("finance", "/finance/"), ("customers", "/customers/"), ("fleet", "/customers/?type_filter=fleet"), ("missing-page", "/ro/99999"), ("customer-new", "/customers/new"),
          ("customer-detail", "/customers/1"), ("vehicle-new", "/vehicles/new?customer_id=1"), ("vehicle-detail", "/vehicles/1"),
-         ("calendar", "/appointments/calendar"), ("settings", "/settings"), ("business-settings", "/settings/business"), ("alert-center", "/alerts"), ("my-day", "/my-day"), ("live-control", "/live/control"),
+         ("calendar", "/appointments/calendar"), ("settings", "/settings"), ("business-settings", "/settings/business"), ("alert-center", "/alerts"), ("reply-sheet", "/dashboard/inbox?reply=1"), ("my-day", "/my-day"), ("live-control", "/live/control"),
          ("site-home", "/site/"), ("site-services", "/site/services"), ("site-diesel", "/site/services/diesel"),
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
@@ -27,7 +27,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
          ("email", "/mail"), ("email-new", "/mail/compose"), ("email-settings", "/mail/settings"), ("messages", "/messages"),
          ("notifications", "/notifications"), ("questions", "/questions"), ("suggestions", "/suggestions"), ("fix-list", "/problems"),
-         ("parts-receipts", "/ro/receipts"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
+         ("parts-receipts", "/ro/receipts"), ("scan-waiting", "/scans/1"), ("packages", "/settings/canned-jobs"), ("inspection-checklists", "/settings/inspection-checklists"),
          ("phone-times", "/settings/phone-times"), ("tags", "/tags/"), ("uhaul", "/uhaul"),
          ("store", "/store"), ("home", "/home"), ("our-work", "/ourwork"), ("rentals", "/rentals"), ("shop-transport", "/shop-transport"),
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
@@ -1189,6 +1189,155 @@ def flows(page, device):
         finally:
             visitor_context.close()
     step("photos and videos on each job, on her link and approval page", device, job_photos_and_videos)
+
+    def reply_sheet():
+        # The screen a text alert opens: right customer and job, money that adds up, the job link goes into the
+        # reply, Send answers once, and the sheet locks when someone else answers while it's open.
+        answer, other = (20, 22) if device == "phone" else (21, 23)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/dashboard/inbox?reply={answer}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        expect(sheet).to_be_visible()
+        text = sheet.inner_text()
+        assert "Robin" in text and "2016 BMW X3" in text, text[:300]
+        assert f"(sheet {answer})" in text, "the sheet shows another text"
+        money = sheet.locator(".rs-money").inner_text().replace("\n", " ")
+        assert "$300.00" in money and "$100.00" in money and "$200.00" in money, money
+        box, width = sheet.bounding_box(), page.viewport_size["width"]
+        assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, box
+        if device == "desktop":
+            assert box["width"] <= 540, "the sheet should be a centred card on a computer"
+        measure(page, "reply-sheet-open", device, 200, [])
+        reply = sheet.locator("textarea[name=reply_text]")
+        assert "ready after 4" in reply.input_value(), "suggested reply missing"
+        sheet.get_by_role("button", name="Job link").click()
+        assert "/status/walkthrough-reply-sheet-token" in reply.input_value(), reply.input_value()
+        reply.fill("Walkthrough reply: ready after 4.")
+        sheet.get_by_role("button", name="Send to Robin").click()
+        expect(page.locator(".rs-done")).to_contain_text("answered", timeout=15000)
+        expect(page.locator("section.rs button.rs-send")).to_be_disabled()
+        again = page.request.post(f"{BASE}/dispatch/{answer}/decide", headers={"Accept": "application/json"},
+                                  form={"decision": "approve", "expected_message_id": f"MSGsheet{answer}",
+                                        "reply_text": "second tap", "next": "/dashboard/inbox"}, max_redirects=0)
+        assert again.status == 409, f"a second send was not refused: {again.status}"
+        measure(page, "reply-sheet-sent", device, 200, [])
+
+        page.goto(f"{BASE}/dashboard/inbox?reply={other}", wait_until="networkidle")
+        sheet = page.locator("section.rs[data-sheet]")
+        sheet.locator("textarea[name=reply_text]").fill("This should never go out.")
+        closed = page.request.post(f"{BASE}/dispatch/{other}/decide", headers={"Accept": "application/json"},
+                                   form={"decision": "decline", "expected_message_id": f"MSGsheet{other}",
+                                         "next": "/dashboard/inbox"}, max_redirects=0)
+        assert closed.status in (200, 303), closed.status
+        page.evaluate("document.dispatchEvent(new Event('app:changed'))")
+        expect(page.locator("[data-sheet-live]")).to_contain_text("already answered", timeout=10000)
+        expect(sheet.get_by_role("button", name="Send to Robin")).to_be_disabled()
+        measure(page, "reply-sheet-locked", device, 200, [])
+        page.locator("[data-sheet-close]").last.click()
+        expect(page.locator("section.rs")).to_have_count(0)
+        assert "reply=" not in page.url, page.url
+        assert not errors, errors
+    step("text alert reply sheet: right job, money, send once, locks", device, reply_sheet)
+    def phone_alerts():
+        # A customer text reaches the owner's device: the dashboard tries the alert right away and Settings shows
+        # how it went. The device is made up, so Apple turns it away; a real phone shows "Working" instead.
+        import base64, time as _time, uuid
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives import serialization
+        page.goto(BASE + "/settings")
+        if "/login" in page.url:
+            login()
+        made = page.request.post(BASE + "/app/push/setup", max_redirects=0)
+        assert made.status in (303, 200), made.status
+        point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        endpoint = f"https://web.push.apple.com/walkthrough-{device}-{uuid.uuid4().hex}"
+        sub = page.request.post(BASE + "/app/push/subscribe", data={"endpoint": endpoint,
+                                "keys": {"p256dh": b64(point), "auth": b64(uuid.uuid4().bytes)}})
+        assert sub.ok, sub.text()
+        page.goto(BASE + "/settings")
+        devices = page.locator("[data-push-devices] [data-push-device]")
+        assert devices.count() >= 1, "Settings doesn't list this device"
+        assert "No alert sent yet" in devices.first.inner_text(), devices.first.inner_text()
+        words = f"Is my truck ready yet? ({device} alert check)"
+        sent = page.request.post(BASE + "/internal/dispatch/intake",
+                                 headers={"X-Internal-Key": "walkthrough-task-fixture-key"},
+                                 data={"conversationId": f"walk-alerts-{device}", "messageId": uuid.uuid4().hex,
+                                       "phone": "+16025550142", "body": words, "contactName": "Alert Check"})
+        assert sent.ok, sent.text()
+        state = ""
+        for _ in range(30):  # the alert goes out from the background, a moment after the text is saved
+            page.goto(BASE + "/settings")
+            state = page.locator("[data-push-devices] [data-push-device]").first.inner_text()
+            if "No alert sent yet" not in state:
+                break
+            _time.sleep(1)
+        assert "No alert sent yet" not in state, "no alert was tried for the customer text: " + state
+        assert "iPhone or iPad" in state, state
+        measure(page, "settings-alert-devices", device, 200, [])
+        page.goto(BASE + "/dashboard/inbox")  # where the alert opens
+        assert "Alert Check" in page.inner_text("body") or words in page.inner_text("body"), "the text isn't where the alert opens"
+        measure(page, "alert-opens-inbox", device, 200, [])
+    step("a customer text alerts the owner's device and shows in Settings", device, phone_alerts)
+
+
+    def repair_report():
+        """Dec 7, Jae: every job's final invoice shows the tech notes (with a switch for shop-only ones), test results
+        with their reading, what's next, and before and after photos. Add a note, a test, a next step and a shop-only
+        note on the job page, then open the customer's link with no sign-in: the report shows exactly the shown
+        ones, the shop's own notes never show, the bill doesn't move, and the before and after pair fits the screen."""
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
+        page.goto(f"{BASE}/ro/12", wait_until="networkidle")
+        card = page.locator("#job-report")
+        card.scroll_into_view_if_needed()
+        for kind, body, reading in (("note", f"Cleaned the cable ends ({device})", ""),
+                                    ("test", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA"),
+                                    ("next", f"Recheck the battery in six months ({device})", ""),
+                                    ("note", f"Battery cost us $142 ({device})", "")):
+            form = page.locator("form[data-report-add]")
+            form.locator("[name=kind]").select_option(kind)
+            form.locator("[name=body]").fill(body)
+            if reading:
+                form.locator("[name=reading]").fill(reading)
+                form.locator("[name=result]").select_option("pass")
+            box = form.get_by_role("button", name="Add to the report").bounding_box()
+            assert box and box["height"] >= 43 and box["x"] + box["width"] <= page.viewport_size["width"] + 1, box
+            with page.expect_navigation():
+                form.get_by_role("button", name="Add to the report").click()
+            page.wait_for_load_state("networkidle")
+        hidden = page.locator("[data-report-item]", has_text=f"Battery cost us $142 ({device})")
+        expect(hidden).to_contain_text("Shop only: it has a price in it")
+        expect(hidden.get_by_role("button", name="Show the customer")).to_be_visible()
+        assert not errors, errors
+        measure(page, "repair-report-staff", device, 200, [])
+
+        visitor_context = page.context.browser.new_context(**page_options)
+        try:
+            v = visitor_context.new_page()
+            v.goto(BASE + "/status/walkthrough-report-token", wait_until="networkidle")
+            assert "/login" not in v.url, "customer page asked for a sign-in"
+            report = v.locator("#report")
+            text = report.inner_text()
+            for want in (f"Cleaned the cable ends ({device})", f"Battery load test ({device})", "12.6 V, 700 of 720 CCA",
+                         "Passed", f"Recheck the battery in six months ({device})", "Old battery, corroded posts",
+                         "New battery installed", "Before", "After"):
+                assert want in text, f"{want!r} missing from the report"
+            body = v.inner_text("body")
+            for never in ("$142", "AutoZone", "gas cap"):
+                assert never not in body, f"shop-only {never!r} reached the customer"
+            assert v.locator("[data-total]").first.get_attribute("data-total") == "75.00", "the bill moved"
+            pics = report.locator(".report-pair img")
+            assert pics.count() == 2, pics.count()
+            for i in range(2):
+                b = pics.nth(i).bounding_box()
+                assert b and b["width"] >= 80 and b["x"] + b["width"] <= v.viewport_size["width"] + 1, b
+            measure(v, "customer-repair-report", device, 200, [])
+        finally:
+            visitor_context.close()
+    step("repair report on the job and the customer's link", device, repair_report)
 
 
 DEVICE_OPTIONS = {"phone": {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "device_scale_factor": 2},

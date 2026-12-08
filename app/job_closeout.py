@@ -92,3 +92,37 @@ def close_out(db: Session, ro: RepairOrder, actor: str, approved_ids, picked_up:
     db.add(DispatchAudit(item_id=None, actor=who, action="job_closed_out", detail=detail[:255]))
     return {"status": ro.status, "previous": before, "approved": [li.id for li in approved],
             "declined": [li.id for li in declined], "marked_done": [li.id for li in done]}
+
+
+def not_going_ahead(db: Session, ro: RepairOrder, actor: str) -> dict:
+    """The job was just closed as not going ahead. Caller sets the status and commits.
+
+    Its visits still to come are cancelled, so they leave the calendar and free the bay, and the
+    owner's reminder tasks for its visits are closed. Booking-confirmation texts still waiting for the
+    messaging service are skipped, and any queued approval text is closed. Texts already sent (or
+    already handed to the messaging service) and past visits are left as they are. Nothing is texted,
+    and the website lead is not reopened for follow-up, since the customer isn't going ahead.
+    """
+    from app import appointment_followup, approval_links, booking_confirmations
+    from app.appointment_model import Appointment
+    from app.dispatch_model import DispatchOutbound
+
+    now = datetime.now(timezone.utc)
+    who = (actor or "owner")[:64]
+    visits = db.query(Appointment).filter(Appointment.repair_order_id == ro.id).all()
+    cancelled, skipped = [], []
+    for visit in visits:
+        if visit.status in booking_confirmations.LIVE and booking_confirmations._utc(visit.ends_at) > now:
+            visit.status = "cancelled"
+            cancelled.append(visit.id)
+        if visit.status != "completed":
+            appointment_followup.close_reminder(db, visit, who, "cancelled")
+        for row in db.query(DispatchOutbound).filter_by(dedupe_key=booking_confirmations.key_for(visit.id),
+                                                       kind=booking_confirmations.KIND, status="queued"):
+            booking_confirmations._skip(db, row, now, "job closed as not going ahead")
+            skipped.append(row.id)
+    approval_links.close_for(db, ro, actor=who, action="job_not_going_ahead")
+    db.add(DispatchAudit(item_id=None, actor=who, action="job_not_going_ahead",
+                         detail=(f"Job #{ro.id}: {len(cancelled)} visit(s) cancelled, "
+                                 f"{len(skipped)} booking text(s) held back. No text sent.")[:255]))
+    return {"cancelled_visits": cancelled, "skipped_texts": skipped}

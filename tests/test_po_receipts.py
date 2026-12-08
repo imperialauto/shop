@@ -27,26 +27,31 @@ def receipt_pdf(text: str, compress: bool = True) -> bytes:
 
 class PoNumberTests(unittest.TestCase):
     def test_po_comes_from_the_job_number(self):
-        self.assertEqual(po_numbers.for_job(21), "IAC-PO-0021")
-        self.assertEqual(po_numbers.for_job(12345), "IAC-PO-12345")
+        self.assertEqual(po_numbers.for_job(21), "IAC-0021")
+        self.assertEqual(po_numbers.for_job(12345), "IAC-12345")
         self.assertEqual(po_numbers.for_job(None), "")
 
     def test_reads_back_the_ways_stores_print_it(self):
-        for text in ("IAC-PO-0021", "iac po 21", "IACPO0021", "PO# 0021", "P.O. 21", "PO: 21", "po 21",
+        for text in ("IAC-0021", "iac 21", "IAC0021", "IAC#21", "IAC-21 thanks",
+                     "IAC-PO-0021", "iac po 21", "IACPO0021", "PO# 0021", "P.O. 21", "PO: 21", "po 21",
                      "Purchase order 21", "IAC-PO-21 thanks"):
             self.assertEqual(po_numbers.parse(text), 21, text)
-        for text in ("21", "Pat", "SPOKE 21", "POWER 21", "", None, "PO", "IAC-PO-0000"):
+        for text in ("21", "Pat", "SPOKE 21", "POWER 21", "", None, "PO", "IAC-PO-0000", "IAC-0000", "IAC",
+                     "IACOBUCCI 21"):
             self.assertIsNone(po_numbers.parse(text), text)
 
     def test_receipt_text_counts_only_our_own_prefix(self):
         self.assertEqual(po_numbers.find_in_text("PO 1234\nIAC-PO-0021\nREF IAC PO 19 iac-po-0021"), [21, 19])
         self.assertEqual(po_numbers.find_in_text("PO 1234 ORDER 55"), [])
+        # The current style, IAC-0021, is found too; an address like "IAC 1234 W Main" is not a PO.
+        self.assertEqual(po_numbers.find_in_text("CUSTOMER PO: IAC-0028\nIAC 1234 W MAIN ST\nXIAC-55 iac0007"), [28, 7])
 
 
 class JobPoAndReceiptTests(_Setup):
     def setUp(self):
         super().setUp()
         parts_receipts._ready.clear()
+        parts_receipts._lines_ready.clear()
         with self.Session() as db:
             db.add(User(id=3, username="crew", password_hash=hash_password(PASSWORD), role="tech"))
             c = Customer(first_name="Pat", last_name="Example", phone="6025550100")
@@ -66,6 +71,7 @@ class JobPoAndReceiptTests(_Setup):
 
     def tearDown(self):
         parts_receipts._ready.clear()
+        parts_receipts._lines_ready.clear()
         super().tearDown()
 
     def receipts(self):
@@ -84,14 +90,14 @@ class JobPoAndReceiptTests(_Setup):
     def test_every_job_has_a_po_on_its_page_board_pdf_and_assistant_read(self):
         with self.Session() as db:
             ro = db.get(RepairOrder, 21)
-            self.assertEqual(ro.po_number, "IAC-PO-0021")
+            self.assertEqual(ro.po_number, "IAC-0021")
             pdf = estimate_pdf.build(ro)
-        self.assertIn("IAC-PO-0021", parts_receipts.pdf_text(pdf))
-        self.assertIn("IAC-PO-0021", self.owner.get("/ro/21").text)
-        self.assertIn("IAC-PO-0021", self.owner.get("/dashboard").text)
+        self.assertIn("IAC-0021", parts_receipts.pdf_text(pdf))
+        self.assertIn("IAC-0021", self.owner.get("/ro/21").text)
+        self.assertIn("IAC-0021", self.owner.get("/dashboard").text)
         _, headers = self.issue()
         job = self.client.get("/internal/agent/v1/jobs/21", headers=headers).json()
-        self.assertEqual(job["po_number"], "IAC-PO-0021")
+        self.assertEqual(job["po_number"], "IAC-0021")
 
     def test_new_jobs_get_a_po_as_soon_as_they_exist(self):
         with self.Session() as db:
@@ -147,7 +153,7 @@ class JobPoAndReceiptTests(_Setup):
 
     def test_job_page_warns_when_the_pdf_shows_another_jobs_po(self):
         r = self.upload(self.owner, 21, "receipt.pdf", receipt_pdf("PO: IAC-PO-0019"), "application/pdf")
-        self.assertIn("other=IAC-PO-0019", r.headers["location"])
+        self.assertIn("other=IAC-0019", r.headers["location"])
         self.assertEqual(self.receipts()[0][0], 21)
 
     def test_move_and_remove(self):
@@ -187,6 +193,7 @@ class JobPoAndReceiptTests(_Setup):
     def test_without_the_table_everything_else_still_works(self):
         PartsReceipt.__table__.drop(self.engine)
         parts_receipts._ready.clear()
+        parts_receipts._lines_ready.clear()
         page = self.owner.get("/ro/21")
         self.assertEqual(page.status_code, 200)
         self.assertIn("aren't switched on yet", page.text)
