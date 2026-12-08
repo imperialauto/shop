@@ -740,7 +740,7 @@ def customer_rows(scan: ScanReport) -> list[dict]:
     for c in scan.code_list():
         row = {"code": c.get("code", ""), "module": plain_module(c.get("system", "")),
                "text": plain_text(c.get("text", "")), "state": plain_state(c.get("state", "")), "key": _norm(c.get("code", ""))}
-        same = (row["key"], " ".join(str(c.get("system", "")).split()).casefold(), row["text"])  # LAUNCH can list one code twice for one module
+        same = (row["key"], row["module"], row["text"])  # a line that would read the same to the customer shows once
         if same in seen:
             continue
         seen.add(same)

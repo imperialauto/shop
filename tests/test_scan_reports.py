@@ -171,12 +171,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(m("CAS (Car Access System - CAS/FEM/BDC)"), "Keys and locks")
         self.assertEqual(m("09 Electronic Central Electric"), "Body electrics")
 
-    def test_a_code_listed_twice_for_one_system_shows_once(self):
+    def test_a_code_that_reads_the_same_twice_shows_once(self):
         code = {"code": "U112300", "system": "13 Distance Regulation", "text": "Databus Error Value Received", "state": "Active/Static"}
-        other = dict(code, system="A5 Front Sensors Driver Assistance")
-        rows = scan_reports.customer_rows(ScanReport(codes=json.dumps([code, dict(code), other])))
-        self.assertEqual([r["module"] for r in rows], ["Driver assist and parking", "Driver assist and parking"])
-        self.assertEqual(len(rows), 2)  # same code, same words, same system: once; another system keeps its row
+        same_words = dict(code, system="A5 Front Sensors Driver Assistance")  # another module, same plain system
+        other = dict(code, system="03 Brake Electronics")
+        rows = scan_reports.customer_rows(ScanReport(codes=json.dumps([code, dict(code), same_words, other])))
+        self.assertEqual([r["module"] for r in rows], ["Driver assist and parking", "Brakes and stability control"])
 
 
 class _Scans(_Setup):
