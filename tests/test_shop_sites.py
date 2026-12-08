@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from app import appointments, business_settings, public_site, canned_jobs, instant_quote, launch_offer, shop_settings, tenancy
 from app.appointment_model import Appointment
@@ -205,6 +206,14 @@ class ShopSiteTests(unittest.TestCase):
     # Monday December 7, 2026 at 8:00 AM in New York (Eastern standard time), which is 6:00 AM in Phoenix.
     MONDAY_8_EASTERN = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
 
+    @staticmethod
+    def next_monday_8_eastern():
+        """8:00 AM New York time on the next Monday, so a job's upcoming visit is always still upcoming."""
+        new_york = ZoneInfo("America/New_York")
+        today = datetime.now(new_york).date()
+        monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+        return datetime(monday.year, monday.month, monday.day, 8, 0, tzinfo=new_york).astimezone(timezone.utc)
+
     def move_shop_east(self):
         with self.Session() as db, tenancy.all_shops():
             shop = db.get(Shop, 2)
@@ -230,8 +239,9 @@ class ShopSiteTests(unittest.TestCase):
             db.flush()
             db.add(LineItem(repair_order_id=order.id, item_type="labor", description="Made-up test labor",
                             quantity=1, unit_price=100, approval="pending", shop_id=shop_id))
-            db.add(Appointment(repair_order_id=order.id, resource_id="bay-1", starts_at=self.MONDAY_8_EASTERN,
-                               ends_at=self.MONDAY_8_EASTERN + timedelta(hours=1), status="confirmed", shop_id=shop_id))
+            visit = self.next_monday_8_eastern()  # the status page shows only visits still to come
+            db.add(Appointment(repair_order_id=order.id, resource_id="bay-1", starts_at=visit,
+                               ends_at=visit + timedelta(hours=1), status="confirmed", shop_id=shop_id))
             db.commit()
             return order.id
 
@@ -263,7 +273,8 @@ class ShopSiteTests(unittest.TestCase):
             self.assertEqual(page.status_code, 200, page.text[:300])
             self.assertIn("Desert Mobile Fix", page.text)
             self.assertIn("(602) 555-0199", page.text)
-            self.assertIn("Mon Dec 7, 8:00 AM (Eastern time)", page.text)
+            monday = self.next_monday_8_eastern().astimezone(ZoneInfo("America/New_York"))
+            self.assertIn(f"Mon {monday:%b} {monday.day}, 8:00 AM (Eastern time)", page.text)
             self.assertIn('href="/s/desert-mobile-fix"', page.text)
             for imperial in ("Imperial Auto Care", "(480) 914-4144", "Glendale", "Arizona time"):
                 self.assertNotIn(imperial, page.text)
