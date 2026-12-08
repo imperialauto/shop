@@ -816,7 +816,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             f"Found us: {source}." if source else "",
             f"Referred by: {referrer}." if referrer else "",
             f"Mileage given: {vehicle_details['mileage']:,}" if vehicle_details["mileage"] else "",
-            (f"Booked by fleet customer {fleet['name']} from their customer link (job #{fleet['job_id']}), "
+            (f"Booked by fleet customer {fleet['name'] or '(no name on file)'} from their customer link (job #{fleet['job_id']}), "
              + ("for a vehicle not on file yet." if fleet["vehicle"] is None else f"for their {vehicle.label}.")) if fleet else "",
             referral_note,
             offer_line,

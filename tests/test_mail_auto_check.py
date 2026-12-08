@@ -45,7 +45,7 @@ class MailAutoCheckTests(unittest.TestCase):
 
     def test_nothing_runs_when_both_are_switched_off(self):
         app.state.read_only = False
-        with patch.dict(os.environ, {"MAIL_SYNC_ENABLED": "false", "MAIL_INBOX_ENABLED": "true", "IDLE_ALERTS": "off"}):
+        with patch.dict(os.environ, {"MAIL_SYNC_ENABLED": "false", "MAIL_INBOX_ENABLED": "true", "IDLE_ALERTS": "off", "VEHICLE_DETAILS": "off"}):
             self.assertEqual(self.start_app(), [])
 
     def test_nothing_runs_in_read_only_mode(self):
