@@ -112,6 +112,35 @@ def seed() -> bool:
     return True
 
 
+def seed_test_shop() -> bool:
+    """Preview only, with shops on: a second, made-up mobile shop with its own owner login and customer,
+    so a test copy can check that one shop never sees another's records. Its password is random and
+    never shown; on an open test copy it signs in with the one-tap test login."""
+    if not preview_mode() or os.getenv("MULTI_SHOP_ENABLED", "").lower() != "true":
+        return False
+    from app.shop_model import Shop
+    from app.tenancy import all_shops, use_shop
+    with SessionLocal() as db, all_shops():
+        if db.query(Shop).filter(Shop.slug == "test-mobile").first() is not None:
+            return False
+        if db.query(User).filter(User.username == "test-mobile-owner").first() is not None:
+            return False
+        shop = Shop(slug="test-mobile", name="Test Mobile Mechanic", kind="mobile", is_test=True, track_arrivals=True)
+        db.add(shop)
+        db.flush()
+        shop_id = shop.id
+        db.commit()
+    with SessionLocal() as db, use_shop(shop_id):
+        db.add(User(username="test-mobile-owner", full_name="Test Mobile Owner", role="owner", is_active=True,
+                    password_hash=hash_password(secrets.token_urlsafe(32)), shop_id=shop_id))
+        customer = Customer(first_name="Rory", last_name="Mobiletest", phone="(602) 555-0199", email="rory@example.com", shop_id=shop_id)
+        db.add(customer)
+        db.flush()
+        db.add(Vehicle(customer_id=customer.id, year=2012, make="Honda", model="Civic", vin="TESTVINMOBILE0001", mileage=120000, shop_id=shop_id))
+        db.commit()
+    return True
+
+
 _UHAUL_SAMPLES = (
     ("U-Haul Customer Pat Example needs roadside assistance!",
      "Can you help? Made-up preview offer, no link."),

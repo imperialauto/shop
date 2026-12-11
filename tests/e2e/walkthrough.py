@@ -34,7 +34,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("dps6-page", "/ford-dps6-clutch-replacement-phoenix"), ("security", "/settings/security"),
          ("store-product", "/store/p/mobile-auto-heavy-duty-diesel-roadside"),
          ("site-diesel-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000&diesel=yes"),
-         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside")]
+         ("site-terms", "/site/terms"), ("site-privacy", "/site/privacy"), ("site-our-work", "/site/our-work"), ("site-roadside", "/site/roadside"), ("shops", "/settings/shops")]
 # Every customer service page, on phone and computer.
 PAGES += [(f"site-service-{slug}", f"/site/services/{slug}") for slug in (
     "auto-repair", "european-sprinter", "dps6-transmission", "fleet", "towing", "window-tint-wraps", "detailing", "paint-correction-ceramic")]
@@ -877,6 +877,34 @@ def flows(page, device):
         measure(visitor, "site-roadside-received", device, 200, [])
         visitor.context.close()
 
+
+    def second_shop():
+        name = "testshop" + device[0]
+        page.goto(BASE + "/settings")
+        page.click("a[href='/settings/shops']")
+        page.wait_for_url("**/settings/shops")
+        form = page.get_by_role("form", name="Add a test shop")
+        form.get_by_label("Shop name").fill("Walkthrough Mobile " + device)
+        form.get_by_label("Kind").select_option("mobile")
+        form.get_by_label("Username").fill(name)
+        form.get_by_label("Temporary password").fill("temporary-pass-only")
+        form.get_by_role("button", name="Add shop").click()
+        # Pages load in place now, so wait for the result rather than reading the page straight after the tap.
+        expect(page.locator("body")).to_contain_text("Shop added", timeout=15000)
+        expect(page.locator("body")).to_contain_text("Walkthrough Mobile " + device)
+        other = sign_in(name, "temporary-pass-only")
+        other.fill("[name=current_password]", "temporary-pass-only")
+        other.fill("[name=new_password]", "second-shop-password")
+        other.click("form[action='/settings/change-password'] button[type=submit]")
+        expect(other.locator("body")).to_contain_text("Password updated", timeout=15000)
+        other.goto(BASE + "/customers/")
+        assert "Pat Sample" not in other.inner_text("body") and "Testcase" not in other.inner_text("body"), "second shop sees Imperial customers"
+        assert other.goto(BASE + "/ro/1").status == 404, "second shop opened Imperial's job"
+        assert other.goto(BASE + "/settings/shops").status == 403
+        other.context.close()
+        page.goto(BASE + "/customers/")
+        assert "Pat Sample" in page.inner_text("body"), "Imperial lost its own customers"
+
     for name, action in [("wrong password", wrong_password), ("login", login), ("pages load in place", in_place), ("Master Tasks create, reschedule, complete and reopen", master_tasks), ("public site booking", site_booking), ("public mobile booking", site_mobile_booking), ("public diesel booking", site_diesel_booking), ("terms deposit line", site_terms_deposit), ("contact page map", site_contact_map), ("one how-did-you-find-us question", site_referral_question), ("public time conflict", site_taken_time), ("public site estimate", site_estimate),
                          ("public brake package", site_brake_package), ("public unpriced request", site_request_unpriced), ("public roadside", site_roadside), ("new customer", customer), ("new vehicle", vehicle), ("new repair order", repair_order),
                          ("add line item", line_item), ("edit line item", edit_line_item), ("add part", part_item), ("customer status link", public_status), ("tech job link", tech_job_link),
@@ -885,7 +913,7 @@ def flows(page, device):
                          ("book appointment", booking), ("search customers", search),
                          ("send reply from dashboard", queue_reply), ("logged out redirect", logged_out_redirect),
                          ("tech limits", tech_blocked_from_finance),
-                         ("admin limits", admin_limits), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
+                         ("admin limits", admin_limits), ("second shop sees only its own records", second_shop), ("office limits", office_limits), ("office guided tips", office_guide), ("office asks the owner", office_asks_owner), ("new login", new_login_must_change_password)]:
         step(name, device, action)
     results.append({"device": device, "flow": "where new vehicle lands", "ok": True, "url": context.get("after_vehicle", "")})
 

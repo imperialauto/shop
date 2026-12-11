@@ -1,6 +1,6 @@
 {# "Ask Jae" on a job or customer file, for an office or admin login. A real form behind a visible button,
    nothing that only works with script. Needs: ask_about (e.g. "Job #28 · Dwight Hamblin"), ask_back (this page's path). #}
-{% if user.role in ('office', 'admin') %}{% set owner = owner_name() %}
+{% if user.role in ('office', 'admin') and not (other_shop is defined and other_shop(user)) %}{% set owner = owner_name() %}
 <details class="card mb-4 ask-owner" id="ask-owner"{% if request.query_params.get('sent_q') %} open{% endif %}>
   <summary class="btn-secondary" style="min-height:44px;display:inline-flex;align-items:center;cursor:pointer">Ask {{ owner }}</summary>
   {% if request.query_params.get('sent_q') %}<p class="text-sm mt-3" style="color:var(--imp-ok,#8FDCB0)" role="status">Sent to {{ owner }}. You'll get a phone alert when {{ owner }} answers, and it shows on <a href="/questions" class="underline">Questions</a>.</p>{% endif %}
