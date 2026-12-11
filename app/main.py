@@ -1040,6 +1040,12 @@ def _status_photos(db, ro_id: int) -> dict:
     return {"inspection": inspection, "area_files": area_files, "shared_files": shared_files}
 
 
+def _greeting_name(customer) -> str:
+    from app.name_finder import placeholder
+    name = (getattr(customer, "first_name", None) or "").strip()
+    return "" if not name or placeholder(name) else name
+
+
 @app.get("/status/{token}", response_class=HTMLResponse)
 def public_status(request: Request, token: str, db: Session = Depends(get_db)):
     from app.routes.live import phoenix_label
@@ -1070,7 +1076,8 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
         "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
-        "first_name": (ro.customer.first_name or "").strip() if ro.customer else "",
+        # A name still a placeholder ("Unknown") greets as "Hi there" (Dec 8, Lexus job 34).
+        "first_name": _greeting_name(ro.customer),
         # A booked visit reads "Booked", not "Request received" (found Dec 4 testing the customer link).
         "status_words": ("Booked" if visit and ro.status == "intake"
                          else customer_links.STATUS_WORDS.get(ro.status, ro.status.replace("_", " ").title())),
