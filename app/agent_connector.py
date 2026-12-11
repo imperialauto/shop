@@ -17,8 +17,13 @@ How it fits together:
                                                and taps Allow or Deny.
 * POST /internal/agent/oauth/token             Claude trades the one-time code (with PKCE) for
                                                an assistant key. The key is stored hashed, shows
-                                               in Settings as "Claude connector" and can be
-                                               revoked there like any other key.
+                                               in Settings as "Claude connector" (or
+                                               "Claude connector · <name>" when the owner
+                                               names the connection) and can be revoked
+                                               there like any other key. Reconnecting
+                                               under the same name replaces that key;
+                                               another name, such as a second Claude
+                                               account, keeps both working.
 * POST /internal/agent/mcp                     the tools Claude can call, limited to the key's
                                                scopes, with every change logged in agent_actions.
 
@@ -29,6 +34,7 @@ import base64
 import hashlib
 import html
 import json
+import re
 import logging
 import secrets
 import threading
@@ -57,6 +63,19 @@ from app.security_controls import CSP
 log = logging.getLogger("uvicorn.error")
 
 CONNECTOR_NAME = "Claude connector"
+MAX_CONNECTIONS = agent_keys.MAX_ACTIVE_KEYS  # named Claude connections at once, e.g. one per Claude account
+
+
+def connection_name(label: str = "") -> str:
+    """The key name for a connection. A blank label is the plain "Claude connector"."""
+    label = re.sub(r"[^A-Za-z0-9 '&.-]", "", " ".join((label or "").split()))[:24].strip()
+    return f"{CONNECTOR_NAME} · {label}" if label and label.lower() != CONNECTOR_NAME.lower() else CONNECTOR_NAME
+
+
+def connector_keys(db) -> list:
+    """Active keys handed out through this sign-in, one per named connection."""
+    return [k for k in agent_keys.active_keys(db)
+            if k.name == CONNECTOR_NAME or k.name.startswith(CONNECTOR_NAME + " · ")]
 MCP_PATH = "/internal/agent/mcp"
 # Claude's own OAuth callback addresses. A code is only ever sent to one of these.
 # The consent form must be allowed to hand the browser back to Claude; the site-wide
@@ -219,10 +238,17 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
     asked = agent_keys.default_checked(params["scope"].split())
     client = _client(params["client_id"]) or {}
     who = html.escape(str(client.get("name") or "Claude")[:64])
-    current = [k for k in agent_keys.active_keys(db) if k.name == CONNECTOR_NAME]
-    replaces = (f'<p style="color:#fbbf24">Allowing this turns off the Claude connection you made on '
-                f'{html.escape(agent_keys._aware(current[0].created_at).strftime("%b %-d, %Y"))}. '
-                'That Claude stops working here until you connect it again.</p>') if current else ""
+    current = connector_keys(db)
+    listed = "".join(
+        f'<li>{html.escape(k.name)}, made {html.escape(agent_keys._aware(k.created_at).strftime("%b %-d, %Y"))}</li>'
+        for k in current)
+    replaces = (f'<p style="color:#fbbf24">Claude connections already working here:</p><ul>{listed}</ul>'
+                '<p style="color:#a1a1aa">Give this one the same name as a connection above to replace it. '
+                'Give it a new name, like the name of your other Claude account, to keep both working.</p>') if current else ""
+    default_label = "" if not current else ("Second account" if len(current) == 1 else "")
+    name_box = ('<label style="display:block;margin:14px 0">Name this connection '
+                f'<input name="label" maxlength="24" value="{html.escape(default_label)}" '
+                'placeholder="Leave blank for Claude connector" style="display:block;width:100%;min-height:40px;margin-top:6px"></label>')
     warning = (f'<p style="font-weight:600">Asked by: {who}</p>'
                '<p style="color:#fbbf24">Only tap Allow if you just pressed Connect in your own Claude app. '
                'If you got here from a link someone sent you, tap Deny.</p>' + replaces)
@@ -237,7 +263,7 @@ def authorize_page(request: Request, db: Session = Depends(get_db)):
         'It can never invoice, charge a card, see finances, or change logins or settings. Recording a deposit a customer already paid, closing out jobs and changing your prices stay off unless you tick them. It texts customers only '
         'if you tick the approval link box, and then only a job\'s approval link, from the shop line. '
         'Every change it makes is listed in Settings, where you can turn it off any time.</p>'
-        f'{warning}<form method="post" action="/connect/authorize">{hidden}{boxes}'
+        f'{warning}<form method="post" action="/connect/authorize">{hidden}{name_box}{boxes}'
         f'<p>Key lasts <select name="days">{days}</select></p>'
         '<button name="decision" value="allow" style="min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#d4a853;border:0;border-radius:10px">Allow</button> '
         '<button name="decision" value="deny" style="min-height:48px;padding:0 20px;font-size:16px;background:#27272a;color:#e4e4e7;border:0;border-radius:10px">Deny</button>'
@@ -265,8 +291,14 @@ async def authorize_decision(request: Request, db: Session = Depends(get_db)):
         days = 0
     if not scopes or days not in agent_keys.EXPIRY_DAYS:
         return HTMLResponse(PAGE.format(body="<p>Tick at least one thing Claude may do, then try again from Claude.</p>"), status_code=400)
+    name = connection_name(str(form.get("label", "")))
+    current = connector_keys(db)
+    if name.lower() not in {k.name.lower() for k in current} and len(current) >= MAX_CONNECTIONS:
+        return HTMLResponse(PAGE.format(body=f"<p>{MAX_CONNECTIONS} Claude connections are already working here. "
+                                             "Revoke one in Settings, or reuse one of their names, then try again from Claude.</p>"),
+                            status_code=400)
     code = _codes.dumps({"c": hashlib.sha256(params["client_id"].encode()).hexdigest(), "r": redirect,
-                         "p": params["code_challenge"], "s": scopes, "d": days, "u": owner.id,
+                         "p": params["code_challenge"], "s": scopes, "d": days, "u": owner.id, "k": name,
                          "n": secrets.token_urlsafe(16)})
     log.info("assistant_connector_approved by_user=%s scopes=%s days=%s", owner.id, " ".join(scopes), days)
     return RedirectResponse(redirect + "?" + urlencode({"code": code, "state": params["state"]}), status_code=303)
@@ -297,12 +329,13 @@ async def token(request: Request, db: Session = Depends(get_db)):
         return _oauth_error("invalid_grant", "The code doesn't match this request.")
     if not _first_use(data["n"]):
         return _oauth_error("invalid_grant", "That code was already used.")
-    # Reconnecting replaces the old connector key rather than piling up keys.
-    for old in agent_keys.active_keys(db):
-        if old.name == CONNECTOR_NAME:
+    # Reconnecting under the same name replaces that connection's key; other named connections keep working.
+    name = data.get("k") or CONNECTOR_NAME
+    for old in connector_keys(db):
+        if old.name.lower() == name.lower():
             agent_keys.revoke(db, old.id, data["u"])
     try:
-        key, raw = agent_keys.issue(db, data["u"], CONNECTOR_NAME, data["s"], data["d"])
+        key, raw = agent_keys.issue(db, data["u"], name, data["s"], data["d"])
     except ValueError as exc:
         return _oauth_error("invalid_grant", str(exc))
     log.info("assistant_key_issued id=%s prefix=%s by_user=%s via=connector", key.id, key.key_prefix, data["u"])

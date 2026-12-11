@@ -16,7 +16,7 @@ from app.database import Base, get_db
 from app.dispatch_model import DispatchItem
 from app.main import app
 from app.models import Customer, LineItem, RepairOrder, User, Vehicle
-from app.routes import dispatch, internal_messaging
+from app.routes import dispatch, internal_messaging, repair_orders
 
 PASSWORD = "fixture-password-1"
 SIGNATURE = "data:image/png;base64,iVBORw0KGgo="
@@ -44,7 +44,10 @@ class ApprovalLinkTests(unittest.TestCase):
         app.dependency_overrides[get_db] = override
         self.read_only = app.state.read_only
         app.state.read_only = False
-        for target, attr, value in ((internal_messaging, "INTERNAL_API_KEY", KEY), (dispatch, "OWNER_PHONE", OWNER)):
+        # These tests follow a login whose request waits for the owner's YES. The office now sends straight
+        # away (test_one_link_approval), so narrow the senders to keep that queue covered.
+        for target, attr, value in ((internal_messaging, "INTERNAL_API_KEY", KEY), (dispatch, "OWNER_PHONE", OWNER),
+                                    (repair_orders, "SENDERS", ("owner", "admin"))):
             p = patch.object(target, attr, value)
             p.start()
             self.addCleanup(p.stop)
@@ -59,7 +62,7 @@ class ApprovalLinkTests(unittest.TestCase):
             db.commit()
         self.owner = TestClient(app, follow_redirects=False)
         self.owner.post("/login", data={"username": "owner", "password": PASSWORD})
-        # Office staff queue the text for the owner's YES; the owner's own press sends it (test_one_link_approval).
+        # With SENDERS narrowed, the office request queues for the owner's YES.
         self.office = TestClient(app, follow_redirects=False)
         self.office.post("/login", data={"username": "office", "password": PASSWORD})
         self.internal = TestClient(app)

@@ -1,6 +1,7 @@
-"""The Email page: the shop's business mailbox inside the dashboard. Owner only.
+"""The Email page: the shop's business mailbox inside the dashboard. The owner and the office coordinator
+read and answer mail here; connecting or disconnecting the mailbox stays with the owner.
 
-Nothing sends until the owner presses Send. Mail shows as text; a message's original HTML opens only
+Nothing sends until someone presses Send. Mail shows as text; a message's original HTML opens only
 in a sandboxed frame with scripts off and outside images held back until asked for.
 """
 import json
@@ -70,11 +71,33 @@ def _release(key: str) -> None:
         _sent_keys.pop(key, None)
 
 
+MAIL_ROLES = ("owner", "office")
+
+
 def _owner(request: Request, db: Session):
+    """Mailbox setup: connect, disconnect, settings."""
     user = get_current_user(request, db)
     if user.role != "owner":
-        raise HTTPException(403, "Email is owner-only.")
+        raise HTTPException(403, "Only the owner can set up the mailbox.")
     return user
+
+
+def _staff(request: Request, db: Session):
+    """Reading, answering and sorting mail: the owner and the office coordinator."""
+    user = get_current_user(request, db)
+    if user.role not in MAIL_ROLES:
+        raise HTTPException(403, "Your login doesn't have access to email.")
+    return user
+
+
+def signature_for(user) -> str:
+    """The sign-off under a mail: the owner's signature, or the office login's own first name over the
+    shop's details (just the shop's details when that login has no name on file)."""
+    if not user or user.role == "owner":
+        return SIGNATURE
+    shop = SIGNATURE.split("\n", 1)[1]
+    name = ((getattr(user, "full_name", "") or "").split() or [""])[0]
+    return f"{name}\n{shop}" if name else shop
 
 
 def _ctx(request, user, **extra):
@@ -85,6 +108,13 @@ def _ctx(request, user, **extra):
 
 def _off(request, user):
     return templates.TemplateResponse("mail/off.html", _ctx(request, user, missing=mail_gmail.setup_missing()))
+
+
+def _no_mailbox(request, user):
+    """No mailbox connected yet: the owner goes to set it up, the office sees a note."""
+    if user.role == "owner":
+        return RedirectResponse("/mail/settings", status_code=303)
+    return templates.TemplateResponse("mail/off.html", _ctx(request, user, missing=[], not_connected=True))
 
 
 def _account_or_none(db):
@@ -148,12 +178,12 @@ templates.env.filters["mail_when"] = _when
 @router.get("/", response_class=HTMLResponse)
 def inbox(request: Request, tab: str = "", box: str = "inbox", q: str = "", page: int = 1, gmail: int = 0,
           db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         return _off(request, user)
     acct = _account_or_none(db)
     if acct is None:
-        return RedirectResponse("/mail/settings", status_code=303)
+        return _no_mailbox(request, user)
     tab = tab if tab in CATEGORIES else ""
     box = box if box in ("inbox", "starred", "sent", "all") else "inbox"
     q = q.strip()[:200]
@@ -202,7 +232,7 @@ def inbox(request: Request, tab: str = "", box: str = "inbox", q: str = "", page
 # ── One thread ────────────────────────────────────────────────────────────────
 @router.get("/t/{thread_id}", response_class=HTMLResponse)
 def thread_view(request: Request, thread_id: int, find: str = "", db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         return _off(request, user)
     thread = _thread(db, thread_id)
@@ -247,7 +277,7 @@ def _render_thread(request, db, user, thread, find="", error="", draft=None, sta
         jobs=jobs, find=find, matches=matches, sender=sender, error=error, read_error=read_error,
         reply_to=draft.get("to", to), reply_cc=draft.get("cc", ""), reply_body=draft.get("body", ""),
         noreply=mail_parse.is_noreply(to.split(",")[0]) if to else False,
-        starters=STARTERS, signature=SIGNATURE, send_key=secrets.token_urlsafe(16),
+        starters=STARTERS, signature=signature_for(user), send_key=secrets.token_urlsafe(16),
         subject=mail_parse.reply_subject(thread.subject)), status_code=status_code)
 
 
@@ -281,10 +311,10 @@ def _clean_recipients(value: str) -> str:
     return ", ".join(found)
 
 
-def _signed(body: str, sign: bool) -> str:
+def _signed(body: str, sign: bool, user=None) -> str:
     body = (body or "").rstrip()
     if sign and SIGNATURE.splitlines()[1] not in body:
-        body = f"{body}\n\n{SIGNATURE}"
+        body = f"{body}\n\n{signature_for(user)}"
     return body + "\n"
 
 
@@ -302,7 +332,7 @@ def _send(db, acct, raw, thread_gmail_id=None):
 def reply(request: Request, thread_id: int, to: str = Form(""), cc: str = Form(""), body: str = Form(""),
           sign: str = Form(""), send_key: str = Form(""), files: list[UploadFile] = File(default=[]),
           db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     thread = _thread(db, thread_id)
@@ -330,7 +360,7 @@ def reply(request: Request, thread_id: int, to: str = Form(""), cc: str = Form("
     refs = " ".join(filter(None, [m.rfc_message_id for m in db.query(MailMessage).filter_by(thread_id=thread.id)
                                   .order_by(MailMessage.sent_at.asc()).all() if m.rfc_message_id]))[-900:]
     raw = mail_parse.build_message(acct.address, os.getenv("MAIL_SENDER_NAME", "Imperial Auto Care"), to_clean,
-                                   mail_parse.reply_subject(thread.subject), _signed(body, bool(sign)), cc=cc_clean,
+                                   mail_parse.reply_subject(thread.subject), _signed(body, bool(sign), user), cc=cc_clean,
                                    in_reply_to=last.rfc_message_id if last else None,
                                    references=refs.replace(last.rfc_message_id or "", "").strip() if last else "",
                                    files=attached)
@@ -347,7 +377,7 @@ def reply(request: Request, thread_id: int, to: str = Form(""), cc: str = Form("
 
 
 def _label_action(request, db, thread_id, add=(), remove=(), note="", close=False, next_url=""):
-    _owner(request, db)
+    _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     thread = _thread(db, thread_id)
@@ -388,7 +418,7 @@ def star(request: Request, thread_id: int, on: str = Form("1"), next: str = Form
 
 @router.post("/t/{thread_id}/category")
 def move(request: Request, thread_id: int, category: str = Form(...), db: Session = Depends(get_db)):
-    _owner(request, db)
+    _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     if category not in CATEGORIES:
@@ -402,7 +432,7 @@ def move(request: Request, thread_id: int, category: str = Form(...), db: Sessio
 @router.post("/t/{thread_id}/link")
 def link(request: Request, thread_id: int, customer_id: str = Form(""), repair_order_id: str = Form(""),
          save_email: str = Form(""), db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     thread = _thread(db, thread_id)
@@ -439,7 +469,7 @@ def link(request: Request, thread_id: int, customer_id: str = Form(""), repair_o
 # ── Attachments and original view ────────────────────────────────────────────
 @router.get("/a/{attachment_id}")
 def attachment(request: Request, attachment_id: int, db: Session = Depends(get_db)):
-    _owner(request, db)
+    _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     att = db.get(MailAttachment, attachment_id)
@@ -462,7 +492,7 @@ def attachment(request: Request, attachment_id: int, db: Session = Depends(get_d
 
 @router.get("/m/{message_id}/html", response_class=HTMLResponse)
 def original(request: Request, message_id: int, images: int = 0, db: Session = Depends(get_db)):
-    _owner(request, db)
+    _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     msg = db.get(MailMessage, message_id)
@@ -483,36 +513,36 @@ def original(request: Request, message_id: int, images: int = 0, db: Session = D
 # ── Compose ───────────────────────────────────────────────────────────────────
 @router.get("/compose", response_class=HTMLResponse)
 def compose_page(request: Request, to: str = "", customer_id: int = 0, db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         return _off(request, user)
     acct = _account_or_none(db)
     if acct is None:
-        return RedirectResponse("/mail/settings", status_code=303)
+        return _no_mailbox(request, user)
     customer = db.get(Customer, customer_id) if customer_id else None
     if customer and customer.email and not to:
         to = customer.email
     return templates.TemplateResponse("mail/compose.html", _ctx(
         request, user, acct=acct, to=to[:500], cc="", subject="", body="", error="", customer=customer,
-        starters=STARTERS, signature=SIGNATURE, send_key=secrets.token_urlsafe(16)))
+        starters=STARTERS, signature=signature_for(user), send_key=secrets.token_urlsafe(16)))
 
 
 @router.post("/compose")
 def compose_send(request: Request, to: str = Form(""), cc: str = Form(""), subject: str = Form(""),
                  body: str = Form(""), sign: str = Form(""), send_key: str = Form(""), customer_id: str = Form(""),
                  files: list[UploadFile] = File(default=[]), db: Session = Depends(get_db)):
-    user = _owner(request, db)
+    user = _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     acct = _account_or_none(db)
     if acct is None:
-        return RedirectResponse("/mail/settings", status_code=303)
+        return _no_mailbox(request, user)
     customer = db.get(Customer, int(customer_id)) if customer_id.isdigit() else None
 
     def again(error, code):
         return templates.TemplateResponse("mail/compose.html", _ctx(
             request, user, acct=acct, to=to, cc=cc, subject=subject, body=body, error=error, customer=customer,
-            starters=STARTERS, signature=SIGNATURE, send_key=secrets.token_urlsafe(16)), status_code=code)
+            starters=STARTERS, signature=signature_for(user), send_key=secrets.token_urlsafe(16)), status_code=code)
 
     from app import sending_pause
     if sending_pause.is_paused(db):
@@ -534,7 +564,7 @@ def compose_send(request: Request, to: str = Form(""), cc: str = Form(""), subje
     if not _first_use(send_key):
         return _back("/mail?box=sent", "sent")
     raw = mail_parse.build_message(acct.address, os.getenv("MAIL_SENDER_NAME", "Imperial Auto Care"), to_clean,
-                                   subject.strip()[:300], _signed(body, bool(sign)), cc=cc_clean, files=attached)
+                                   subject.strip()[:300], _signed(body, bool(sign), user), cc=cc_clean, files=attached)
     try:
         sent, stored = _send(db, acct, raw)
     except mail_gmail.MailError as exc:
@@ -618,12 +648,12 @@ def oauth_callback(request: Request, state: str = "", code: str = "", error: str
 
 @router.post("/sync")
 def sync_now(request: Request, next: str = Form(""), db: Session = Depends(get_db)):
-    _owner(request, db)
+    _staff(request, db)
     if not enabled():
         raise HTTPException(404)
     acct = _account_or_none(db)
     if acct is None:
-        return RedirectResponse("/mail/settings", status_code=303)
+        return _no_mailbox(request, user)
     try:
         result = mail_sync.sync(db, acct)
         db.commit()

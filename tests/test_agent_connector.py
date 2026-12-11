@@ -37,16 +37,16 @@ class _Flow(_Setup):
         return {"response_type": "code", "client_id": client_id, "redirect_uri": CALLBACK,
                 "code_challenge": challenge, "code_challenge_method": "S256", "state": "st-123", "scope": scope}
 
-    def approve(self, owner, client_id, challenge, scopes=None, decision="allow", days=90):
+    def approve(self, owner, client_id, challenge, scopes=None, decision="allow", days=90, label=""):
         data = dict(self.auth_params(client_id, challenge))
-        data.update(decision=decision, days=str(days), scopes=scopes or list(agent_keys.SCOPES))
+        data.update(decision=decision, days=str(days), scopes=scopes or list(agent_keys.SCOPES), label=label)
         return owner.post("/connect/authorize", data=data)
 
-    def connect(self, scopes=None):
+    def connect(self, scopes=None, label=""):
         client_id = self.register().json()["client_id"]
         verifier, challenge = pkce()
         owner = self.sign_in()
-        back = urlparse(self.approve(owner, client_id, challenge, scopes).headers["location"])
+        back = urlparse(self.approve(owner, client_id, challenge, scopes, label=label).headers["location"])
         code = parse_qs(back.query)["code"][0]
         got = self.client.post("/internal/agent/oauth/token", data={
             "grant_type": "authorization_code", "code": code, "code_verifier": verifier,
@@ -165,6 +165,37 @@ class TokenTests(_Flow):
         self.assertEqual(self.rpc(new, "ping").status_code, 200)
         with self.Session() as db:
             self.assertEqual(len(agent_keys.active_keys(db)), 1)
+
+    def test_a_second_named_connection_keeps_both_working(self):
+        first, _ = self.connect()
+        second, _ = self.connect(label="Second account")
+        self.assertEqual(self.rpc(first, "ping").status_code, 200)
+        self.assertEqual(self.rpc(second, "ping").status_code, 200)
+        again, _ = self.connect(label="second   account")  # same name, spacing aside: replaces only that one
+        self.assertEqual(self.rpc(second, "ping").status_code, 401)
+        self.assertEqual(self.rpc(first, "ping").status_code, 200)
+        self.assertEqual(self.rpc(again, "ping").status_code, 200)
+        with self.Session() as db:
+            self.assertEqual(sorted(k.name for k in agent_keys.active_keys(db)),
+                             ["Claude connector", "Claude connector · second account"])  # the newer spelling stays
+
+    def test_consent_page_lists_connections_and_suggests_a_new_name(self):
+        self.connect()
+        client_id = self.register().json()["client_id"]
+        _, challenge = pkce()
+        page = self.sign_in().get("/connect/authorize?" + urlencode(self.auth_params(client_id, challenge))).text
+        self.assertIn("Claude connector, made", page)
+        self.assertIn('value="Second account"', page)
+        self.assertNotIn("turns off the Claude connection", page)
+
+    def test_connection_names_are_capped(self):
+        for n in range(agent_connector.MAX_CONNECTIONS):
+            self.connect(label=f"acct {n}")
+        client_id = self.register().json()["client_id"]
+        _, challenge = pkce()
+        refused = self.approve(self.sign_in(), client_id, challenge, label="one more")
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("Revoke one in Settings", refused.text)
 
 
 class McpTests(_Flow):

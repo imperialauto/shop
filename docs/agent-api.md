@@ -78,7 +78,10 @@ being copied anywhere. See `app/agent_connector.py`.
    owner (password and two-step code as usual), tick what Claude may do and tap Allow.
 3. The dashboard gives Claude's servers a key named "Claude connector". It shows in
    Settings → Assistant Access with its last use and every change it made, and
-   Revoke there cuts Claude off at once. Connecting again replaces the old key.
+   Revoke there cuts Claude off at once. The consent page asks for a name for the
+   connection. Connecting again under the same name replaces that key; a new name
+   (for example a second Claude account) gets its own key, so both keep working.
+   Assistant keys are capped at three in total, connections included.
 
 Safety rules in the code:
 

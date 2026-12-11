@@ -137,15 +137,23 @@ class StaffGuideTests(unittest.TestCase):
         with self.Session() as db:
             self.assertEqual(db.query(DispatchOutbound).count(), 1)
 
-    def test_ask_customer_to_approve_ticks_quote_and_sends_nothing(self):
-        r = self.julie.post("/ro/23/request-approval")
-        self.assertEqual(r.status_code, 302, r.text[:300])
+    def test_texting_the_approval_link_ticks_quote(self):
+        # The office sends estimates herself: her press texts the link at once from the shop line.
+        thread = lambda *a, **k: ({"messages": [{"id": "AC1", "direction": "INBOUND"}]}, None)
+        with patch.object(customer_file, "_bridge", thread):
+            r = self.julie.post("/ro/23/request-approval")
+        self.assertEqual(r.status_code, 303, r.text[:300])
+        self.assertIn("link=sending", r.headers["location"])
         self.assertEqual(self.done(), ["quote"])
         with self.Session() as db:
             ro = db.get(RepairOrder, 23)
             self.assertEqual(ro.status, "waiting_approval")
-            self.assertEqual([li.approval for li in ro.line_items], ["pending"])
-            self.assertEqual(db.query(DispatchOutbound).count(), 0)
+            self.assertEqual(db.query(DispatchOutbound).count(), 1)
+
+    def test_a_link_that_could_not_go_out_does_not_tick_quote(self):
+        r = self.julie.post("/ro/23/request-approval")  # the phone bridge is down in these tests
+        self.assertIn("link=unavailable", r.headers["location"])
+        self.assertEqual(self.done(), [])
 
     def test_saving_a_visit_ticks_book(self):
         hours = json.dumps({str(d): ["08:00", "18:00"] for d in range(7)})
@@ -182,7 +190,8 @@ class StaffGuideTests(unittest.TestCase):
     def test_all_five_done(self):
         self.julie.get("/customers/1")
         self.julie.get("/invoices/")
-        self.julie.post("/ro/23/request-approval")
+        with patch.object(customer_file, "_bridge", lambda *a, **k: ({"messages": [{"id": "AC1", "direction": "INBOUND"}]}, None)):
+            self.julie.post("/ro/23/request-approval")
         self.julie.post("/dispatch/compose", data={"phone": "+16025550111", "reply_text": "On it.",
                                                     "newest_message_id": "AC2", "next": "/dashboard"})
         with self.Session() as db:

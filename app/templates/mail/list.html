@@ -14,14 +14,14 @@
     </div>
     <div class="ml-tools">
       <form method="post" action="/mail/sync" onsubmit="var b=this.querySelector('button');b.disabled=true;b.title='Checking…';b.setAttribute('aria-label','Checking…');" style="margin:0;"><input type="hidden" name="next" value="{{ request.url.path }}?{{ request.url.query }}"><button class="ml-ibtn" title="Check now" aria-label="Check now">{{ ic.i('refresh') }}</button></form>
-      <a href="/mail/settings" class="ml-ibtn" title="Email settings" aria-label="Email settings">{{ ic.i('gear') }}</a>
+      {% if user.role == 'owner' %}<a href="/mail/settings" class="ml-ibtn" title="Email settings" aria-label="Email settings">{{ ic.i('gear') }}</a>{% endif %}
       <a href="/mail/compose" class="btn-primary ml-compose" aria-label="New email">{{ ic.i('pen') }}<span class="ml-label">New email</span></a>
     </div>
   </header>
 
   {% if note %}<p class="ml-note" role="status">{{ ic.i('check') }}<span>{{ note }}</span></p>{% endif %}
   {% if flash_error %}<p class="ml-err" role="alert">{{ ic.i('alert') }}<span>{{ flash_error }}</span></p>{% endif %}
-  {% if acct.status == 'error' %}<p class="ml-err">{{ ic.i('alert') }}<span>The last check didn't work: {{ acct.last_error }} <a href="/mail/settings">Settings</a></span></p>{% endif %}
+  {% if acct.status == 'error' %}<p class="ml-err">{{ ic.i('alert') }}<span>The last check didn't work: {{ acct.last_error }}{% if user.role == 'owner' %} <a href="/mail/settings">Settings</a>{% endif %}</span></p>{% endif %}
   {% if search_error %}<p class="ml-err">{{ ic.i('alert') }}<span>Gmail search didn't work: {{ search_error }}</span></p>{% endif %}
 
   <form class="ml-search" method="get" action="/mail" role="search">
