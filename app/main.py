@@ -47,6 +47,7 @@ from app import log_redact  # noqa: E402
 log_redact.install()  # link codes stay out of the access log
 
 from app import shop_supplies  # noqa: E402
+from app import inspection_measurements  # noqa: E402
 
 shop_supplies.register()  # keeps the automatic shop supplies line right; off until the owner turns it on
 
@@ -1074,6 +1075,7 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
         "status_url": public_links.public_url(f"/status/{token}"),
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
+        "measure": inspection_measurements,
         "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
         "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         # A name still a placeholder ("Unknown") greets as "Hi there" (Dec 8, Lexus job 34).

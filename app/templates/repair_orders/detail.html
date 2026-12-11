@@ -584,7 +584,7 @@
     <noscript><button type="submit" class="btn-secondary" style="min-height:44px">Switch</button></noscript>
     {% if request.query_params.get('checklist') %}<span class="text-sm text-green-400" role="status">Checklist switched. Areas already checked stay.</span>{% endif %}
   </form>
-  <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2">
+  <form method="post" action="/ro/{{ ro.id }}/inspection" class="space-y-2" data-inspection-form>
     {% set extra = (inspection|rejectattr('area', 'in', inspection_areas)|list) %}
     {% set rows = (inspection_areas|list) + (extra|map(attribute='area')|list) %}
     {% for area in rows %}{% set r = saved.get(area) %}
@@ -598,6 +598,24 @@
       <input name="note_{{ loop.index0 }}" class="form-input" style="min-height:44px" maxlength="500" placeholder="Note for the customer (optional)" value="{{ r.note if r and r.note else '' }}" aria-label="{{ area }} note">
       {{ area_photos(area) }}
     </div>
+    {% set mfields = measure.fields_for(area) %}{% if mfields %}{% set mv = measure.load(r.measurements) if r else {} %}
+    <div class="flex flex-wrap gap-2 items-end" data-readings="{{ area }}" data-cond="cond-{{ loop.index0 }}" style="padding-left:2px;padding-bottom:0.5rem;">
+      {% for f in mfields %}
+      <label class="text-xs text-stone-400 flex flex-col" style="gap:0.25rem;">
+        <span>{{ f.label }}{% if f.unit == '32' %} /32{% elif f.unit == 'mm' %} mm{% elif f.unit == 'in' %} in{% endif %}</span>
+        {% if f.choices %}
+        <select name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-select" style="min-height:44px">
+          <option value="">Not tested</option>
+          {% for val, lab in f.choices %}<option value="{{ val }}" {% if mv.get(f.key) == val %}selected{% endif %}>{{ lab }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input name="m_{{ f.key }}" data-m="{{ f.key }}" class="form-input" style="min-height:44px; width:{{ '5.5rem' if f.unit in ('CCA',) else '4.5rem' }}" type="number" inputmode="decimal" min="{{ f.low|int }}" max="{{ f.high|int }}" step="{{ f.step or ('1' if f.whole else '0.1') }}" value="{{ mv.get(f.key, '') }}">
+        {% endif %}
+      </label>
+      {% endfor %}
+      <span class="text-xs text-stone-500" data-suggest style="min-height:44px; display:flex; align-items:center;"></span>
+    </div>
+    {% endif %}
     {% endfor %}
     <div class="grid gap-2" style="grid-template-columns:minmax(140px,1fr) minmax(150px,1fr) 2fr; align-items:center;">
       <input name="extra_area" class="form-input" style="min-height:44px" maxlength="80" placeholder="Other area" aria-label="Other area">
@@ -614,9 +632,70 @@
     {% if user.role in ("owner", "admin", "office") %}<input type="hidden" name="visibility" value="customer">{% endif %}
     <input type="file" name="files" accept="image/*,application/pdf" multiple id="area-photo-pick">
   </form>
-  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
+  <p class="text-stone-500 text-xs mt-1">Areas left on Not checked don't show. Readings pick a status for you (tread 2/32 or less, semi steer tires 4/32 or less, pads 3 mm or less, a rotor at or under its minimum, pushrod stroke at or past its limit, a failed battery = Needs attention); change it if you know better. On semis, enter the lowest tire and the longest stroke on each side. Tap + Photo on an item to take or pick photos for it; they show next to that item on the customer's link{% if user.role not in ("owner", "admin", "office") %} once the office marks them Show customer{% endif %}. Saving changes no prices and texts nobody.</p>
   <noscript><p class="text-stone-500 text-xs mt-1">To put a photo on an item, pick the item under "What it shows" in Photos &amp; files below.</p></noscript>
   <script>
+  (function () {
+    var T = {{ measure.thresholds_for_js()|tojson }};
+    var rank = {now: 0, watch: 1, good: 2};
+    var words = {good: "Looks good", watch: "Keep an eye on it", now: "Needs attention"};
+    function num(box, key) { var el = box.querySelector('[data-m="' + key + '"]'); if (!el || el.value === "") return null; var v = parseFloat(el.value); return isNaN(v) ? el.value : v; }
+    function worst(list) { list = list.filter(Boolean); if (!list.length) return null; return list.sort(function (a, b) { return rank[a] - rank[b]; })[0]; }
+    function suggest(box) {
+      var out = [];
+      ["lf", "rf", "lr", "rr"].forEach(function (s) {
+        var t = num(box, "tread_" + s); if (t !== null) out.push(t <= T.treadNow ? "now" : t <= T.treadWatch ? "watch" : "good");
+        var p = num(box, "pad_" + s); if (p !== null) out.push(p <= T.padNow ? "now" : p <= T.padWatch ? "watch" : "good");
+      });
+      ["f", "r"].forEach(function (a) {
+        var r = num(box, "rotor_" + a), m = num(box, "rotor_" + a + "_min");
+        if (r !== null && m) out.push(r <= m ? "now" : r <= m + 0.5 ? "watch" : "good");
+      });
+      ["l", "r"].forEach(function (s) {
+        var st = num(box, "tread_steer_" + s); if (st !== null) out.push(st <= T.steerNow ? "now" : st <= T.steerWatch ? "watch" : "good");
+        ["drive", "trailer"].forEach(function (p) {
+          var t = num(box, "tread_" + p + "_" + s); if (t !== null) out.push(t <= T.treadNow ? "now" : t <= T.treadWatch ? "watch" : "good");
+        });
+        var lim = num(box, "stroke_limit");
+        ["steer", "drive", "trailer"].forEach(function (p) {
+          var k = num(box, "stroke_" + p + "_" + s);
+          if (k !== null && lim) out.push(k >= lim ? "now" : k >= lim - T.strokeWatch ? "watch" : "good");
+        });
+      });
+      var rated = num(box, "cca_rated"), tested = num(box, "cca_tested");
+      if (tested !== null && rated) { var share = tested / rated; out.push(share < T.ccaNow ? "now" : share < T.ccaWatch ? "watch" : "good"); }
+      var v = num(box, "volts"); if (v !== null) out.push(v < T.voltsWatch ? "watch" : "good");
+      var res = num(box, "battery_result"); if (res) out.push({pass: "good", recharge: "watch", fail: "now"}[res]);
+      return worst(out);
+    }
+    document.querySelectorAll("[data-readings]").forEach(function (box) {
+      var select = document.getElementById(box.dataset.cond), note = box.querySelector("[data-suggest]");
+      var picked = select.value !== "";  // a status saved earlier or picked by hand is left alone
+      select.addEventListener("change", function () { picked = true; });
+      function update() {
+        var s = suggest(box);
+        note.textContent = s ? "Readings say: " + words[s] : "";
+        if (s && !picked) select.value = s;
+        else if (s && select.value !== s) note.textContent += " (you picked " + (words[select.value] || "Not checked") + ")";
+      }
+      box.addEventListener("input", update); box.addEventListener("change", update); update();
+    });
+    // Readings typed with no status and none they settle on their own (say, tested CCA without the rating):
+    // stop here and say so, rather than lose everything typed to an error page.
+    var form = document.querySelector("[data-inspection-form]");
+    if (form) form.addEventListener("submit", function (e) {
+      var stuck = null;
+      form.querySelectorAll("[data-readings]").forEach(function (box) {
+        var select = document.getElementById(box.dataset.cond), any = false;
+        box.querySelectorAll("[data-m]").forEach(function (el) { if (el.value !== "") any = true; });
+        if (any && select.value === "" && !stuck) stuck = {box: box, select: select};
+      });
+      if (!stuck) return;
+      e.preventDefault();
+      stuck.box.querySelector("[data-suggest]").textContent = "Pick a status. These readings don't settle it on their own.";
+      stuck.select.focus();
+    });
+  })();
     (function () {
       var form = document.getElementById('area-photo-form');
       var pick = document.getElementById('area-photo-pick');
