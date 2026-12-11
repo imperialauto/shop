@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models import RepairOrder, Customer, Vehicle, User, LineItem, Communication, PartsOrder
 from app.auth import get_current_user
 from app import job_flags
+from app import tenancy
 from app import tags, approval_links, customer_file, ro_delete, cycle_time, customer_followups, estimate_pdf, job_closeout, job_events, line_changes, next_action, ro_status_policy, snap_offer, website_alerts
 from app import canned_jobs
 from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
@@ -273,7 +274,7 @@ def view_ro(request: Request, ro_id: int, db: Session = Depends(get_db)):
         **_checklist_context(ro),
         "area_slug": _evidence().area_slug,
         "conditions": _evidence().CONDITIONS,
-        "can_text_link": user.role in SENDERS and uhaul_job is None,
+        "can_text_link": user.role in SENDERS and uhaul_job is None and not tenancy.other_shop(),
         "progress": _evidence().progress(ro),
         "offsite_estimate": customer_followups.offsite_estimate_at(db, ro.id) is not None,
         "delete_blockers": ro_delete.blockers(ro) if user.role == "owner" else None,
@@ -440,6 +441,10 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
         raise HTTPException(status_code=404)
     if user.role in SENDERS:
         return _send_link(db, ro, user, offer_snap)
+    if tenancy.other_shop():  # no shop line of its own yet: the link is for them to send themselves
+        asked = sum(1 for li in ro.line_items if li.approval is None)
+        state = approval_links._ready_to_copy(db, ro, user.username)
+        return RedirectResponse(f"/ro/{ro_id}?asked={asked}&link={state}#line-items", status_code=302)
     fresh = [li for li in ro.line_items if li.approval is None]
     for li in fresh:
         li.approval = "pending"

@@ -15,9 +15,16 @@ from app import approval_options
 DISCOUNT = "discount"
 
 
-def tax_rate() -> float:
-    from app.routes.invoices import SHOP_TAX_RATE  # late import: invoices imports the app's routers
-    return SHOP_TAX_RATE
+def tax_rate(shop_id: int | None = None) -> float:
+    """Imperial's 9.2%; with shops on, another shop's own rate (app/shop_settings.py)."""
+    from app import shop_settings
+    return shop_settings.tax_rate(shop_id)
+
+
+def rate_for(lines) -> float:
+    """The tax rate of the shop these lines belong to (a customer's page has no signed-in shop)."""
+    lines = list(lines)
+    return tax_rate(getattr(lines[0], "shop_id", None) if lines else None)
 
 
 def is_taxed(li) -> bool:
@@ -30,7 +37,8 @@ def taxed_amount(lines) -> float:
 
 
 def tax_on(lines) -> float:
-    return round(taxed_amount(lines) * tax_rate(), 2)
+    lines = list(lines)
+    return round(taxed_amount(lines) * rate_for(lines), 2)
 
 
 def is_shop_credit(li) -> bool:

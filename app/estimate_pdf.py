@@ -35,8 +35,8 @@ TERMS = (
 
 
 def tax_rate() -> float:
-    from app.routes.invoices import SHOP_TAX_RATE  # late import: invoices imports the app's routers
-    return SHOP_TAX_RATE
+    from app import shop_settings
+    return shop_settings.tax_rate()
 
 
 def plain_name(line) -> str:

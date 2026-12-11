@@ -13,13 +13,36 @@ from app.estimate_pdf import GOLD, PURPLE, SHOP_ADDRESS, SHOP_CONTACT, SHOP_NAME
 PHOENIX = ZoneInfo("America/Phoenix")
 
 
-def _when(dt) -> str:
+def letterhead(shop_id) -> dict:
+    """Whose name, address, phone and clock the PDF shows: the invoice's own shop. Imperial: unchanged."""
+    from app.public_site import business_for
+    b = business_for(shop_id)
+    if b.get("imperial", True):
+        return {"name": SHOP_NAME, "short": "Imperial Auto Care", "line": f"{SHOP_ADDRESS} | {SHOP_CONTACT}",
+                "zone": PHOENIX, "zone_label": "Arizona time", "file": "Imperial_Auto_Care"}
+    from app import shop_settings
+    place = ", ".join(p for p in (b.get("street"), b.get("area")) if p)
+    if b.get("postal"):
+        place = f"{place} {b['postal']}".strip()
+    contact = " · ".join(p for p in (b.get("phone_display"), b.get("email")) if p)
+    name = b.get("legal_name") or b.get("name") or "Shop"
+    return {"name": name, "short": b.get("name") or name, "line": " | ".join(p for p in (place, contact) if p),
+            "zone": shop_settings.zone(shop_id), "zone_label": b.get("time_label") or "local time",
+            "file": "".join(c if c.isalnum() else "_" for c in (b.get("name") or "Shop")).strip("_") or "Shop"}
+
+
+def _shop_of(invoice) -> dict:
+    return letterhead(getattr(invoice, "shop_id", None))
+
+
+def _when(dt, shop=None) -> str:
     if dt is None:
         return ""
     from datetime import timezone
+    shop = shop or {"zone": PHOENIX, "zone_label": "Arizona time"}
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(PHOENIX).strftime("%b %d, %Y %I:%M %p Arizona time").replace(" 0", " ")
+    return dt.astimezone(shop["zone"]).strftime(f"%b %d, %Y %I:%M %p {shop['zone_label']}").replace(" 0", " ")
 
 
 def _method(m) -> str:
@@ -28,8 +51,8 @@ def _method(m) -> str:
     return "Other" if label.startswith("Other") else label
 
 
-def _day(dt) -> str:
-    return " ".join(_when(dt).split(" ")[:3])
+def _day(dt, shop=None) -> str:
+    return " ".join(_when(dt, shop).split(" ")[:3])
 
 
 def _money(x) -> str:
@@ -37,12 +60,12 @@ def _money(x) -> str:
     return f"-${abs(x):,.2f}" if x < 0 else f"${x:,.2f}"
 
 
-def _doc(story_fn) -> bytes:
+def _doc(story_fn, shop) -> bytes:
     from reportlab.lib.pagesizes import letter
     from reportlab.platypus import SimpleDocTemplate
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=48, rightMargin=48, topMargin=42, bottomMargin=42,
-                            title="Imperial Auto Care", author=SHOP_NAME, pageCompression=0)
+                            title=shop["short"], author=shop["name"], pageCompression=0)
     doc.build(story_fn())
     return buf.getvalue()
 
@@ -60,10 +83,10 @@ def _styles():
     }
 
 
-def _header(st):
+def _header(st, shop):
     from reportlab.lib import colors
     from reportlab.platypus import HRFlowable, Paragraph
-    return [Paragraph(escape(SHOP_NAME), st["shop"]), Paragraph(escape(f"{SHOP_ADDRESS} | {SHOP_CONTACT}"), st["small"]),
+    return [Paragraph(escape(shop["name"]), st["shop"]), Paragraph(escape(shop["line"]), st["small"]),
             HRFlowable(width="100%", thickness=2, color=colors.HexColor(GOLD), spaceBefore=6, spaceAfter=8)]
 
 
@@ -106,14 +129,15 @@ def signed_pdf(invoice, signoff) -> bytes:
     """The sign-off as signed: invoice lines and total, each statement, the signature and its record."""
     from reportlab.platypus import Image, Paragraph, Spacer
     st = _styles()
+    shop = _shop_of(invoice)
 
     def story():
-        out = _header(st) + [Paragraph("Customer acknowledgment and payment authorization", st["h"])]
+        out = _header(st, shop) + [Paragraph("Customer acknowledgment and payment authorization", st["h"])]
         out.append(_table([[k, v] for k, v in _facts(invoice, signoff)], [90, 420]))
         out += [Spacer(1, 8), _lines(invoice), Paragraph("What I agreed to", st["h"])]
         for n, s in enumerate(invoice_signoff.statement_lines(signoff.signed_statements or signoff.statements), 1):
             out.append(Paragraph(f"{n}. {escape(s)}", st["li"]))
-        out.append(Paragraph("Signed on the Imperial Auto Care website", st["h"]))
+        out.append(Paragraph(escape(f"Signed on the {shop['short']} website"), st["h"]))
         data = signoff.signature_data or ""
         if data.startswith("data:image/png;base64,"):
             try:
@@ -122,25 +146,26 @@ def signed_pdf(invoice, signoff) -> bytes:
                 out.append(img)
             except Exception:  # noqa: BLE001  a damaged image still leaves the written record below
                 out.append(Paragraph("(signature image could not be shown)", st["small"]))
-        out.append(_table([["Signed by", signoff.signed_name or ""], ["Signed at", _when(signoff.signed_at)],
+        out.append(_table([["Signed by", signoff.signed_name or ""], ["Signed at", _when(signoff.signed_at, shop)],
                            ["Total when signed", _money(signoff.signed_total)], ["From IP address", signoff.signed_ip or ""],
                            ["Device", Paragraph(escape(signoff.signed_user_agent or ""), st["small"])]], [110, 400]))
         return out
-    return _doc(story)
+    return _doc(story, shop)
 
 
 def receipt_pdf(invoice, signoff) -> bytes:
     """The paid receipt: total, every payment recorded, balance, and the shop's receipt note."""
     from reportlab.platypus import Paragraph, Spacer
     st = _styles()
+    shop = _shop_of(invoice)
 
     def story():
-        out = _header(st) + [Paragraph("Payment receipt", st["h"])]
+        out = _header(st, shop) + [Paragraph("Payment receipt", st["h"])]
         out.append(_table([[k, v] for k, v in _facts(invoice, signoff)], [90, 420]))
         out += [Spacer(1, 8), _lines(invoice), Paragraph("Payments", st["h"])]
         rows = [["Date", "Method", "Reference", "Amount"]]
         for p in sorted(invoice.payments, key=lambda p: p.paid_at or invoice.created_at):
-            rows.append([_day(p.paid_at),
+            rows.append([_day(p.paid_at, shop),
                          _method(p.method), (p.reference or "")[:40], _money(p.amount)])
         paid, balance = invoice_signoff.amounts(invoice)
         if len(rows) == 1:
@@ -153,9 +178,9 @@ def receipt_pdf(invoice, signoff) -> bytes:
         out += [Spacer(1, 6), _table(summary, [400, 110], money_cols=(1,), bold_last=True), Spacer(1, 10),
                 Paragraph(f"<b>PAID IN FULL</b> for {escape(invoice_signoff.label(invoice, signoff))}. No balance remains.", st["p"])]
         if signoff and signoff.signed_at:
-            out.append(Paragraph(escape(f"Sign-off signed on the website by {signoff.signed_name}, {_when(signoff.signed_at)}."), st["small"]))
+            out.append(Paragraph(escape(f"Sign-off signed on the website by {signoff.signed_name}, {_when(signoff.signed_at, shop)}."), st["small"]))
         if signoff and signoff.receipt_note:
             out += [Spacer(1, 6), Paragraph(escape(signoff.receipt_note), st["p"])]
         out += [Spacer(1, 10), Paragraph("Thank you for your business.", st["p"])]
         return out
-    return _doc(story)
+    return _doc(story, shop)

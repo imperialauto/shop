@@ -213,6 +213,25 @@ def sign_link(ro: RepairOrder) -> str | None:
     return f"{base_url()}/sign/ro/{ro.public_token}" if ro.public_token else None
 
 
+def _ready_to_copy(db: Session, ro: RepairOrder, actor: str) -> str:
+    """Another shop has no shop line yet: mark the undecided lines waiting on the customer and make
+    their approval link, for the shop to send itself. Nothing is texted. Returns "copy" or "nothing"."""
+    from app import website_alerts
+    fresh = [li for li in ro.line_items if li.approval is None]
+    for li in fresh:
+        li.approval = "pending"
+    if fresh:
+        ro.status = "waiting_approval"
+        website_alerts.close_for_job(db, ro, actor, "approval link made to send by hand")
+    if not any(li.approval == "pending" for li in ro.line_items):
+        db.commit()
+        return "nothing"
+    if not ro.public_token:
+        ro.public_token = secrets.token_urlsafe(32)
+    db.commit()
+    return "copy"
+
+
 def send_now(db: Session, ro: RepairOrder, actor: str, actor_user_id: int, offer_snap: bool = False,
              text: str | None = None, audit_detail: str | None = None,
              resend: bool = False) -> tuple[str, DispatchItem | None]:
@@ -235,6 +254,9 @@ def send_now(db: Session, ro: RepairOrder, actor: str, actor_user_id: int, offer
 
     from app import line_changes
 
+    from app import tenancy
+    if tenancy.other_shop():
+        return _ready_to_copy(db, ro, actor), None
     if is_paused(db):
         return "paused", None
     phone = mobile(ro.customer.phone)

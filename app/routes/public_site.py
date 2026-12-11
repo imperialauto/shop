@@ -143,37 +143,62 @@ def _site_controls() -> dict:
             "terms": v["terms_published"]}
 
 
+def _instant_quotes_on() -> bool:
+    from app import instant_quote, shop_settings
+    if shop_settings.other_shop_id() is not None:
+        return instant_quote.enabled() and bool(instant_quote.jobs())  # another shop: only once it has prices
+    return instant_quote.enabled()
+
+
 def render(request: Request, name: str, status_code: int = 200, form_page: bool = False, **context):
-    can_index = indexable() and not form_page
+    from app.public_site import business
+    shop = business()
+    imperial = shop["imperial"]
+    can_index = indexable() and not form_page and imperial
     base = {
-        "request": request, "business": BUSINESS, "google_rating": GOOGLE_RATING, "reviews": REVIEWS, "service_lines": visible_lines(), "line_actions": line_actions,
+        "request": request, "business": shop, "imperial_site": imperial, "service_lines": visible_lines(), "line_actions": line_actions,
+        "google_rating": GOOGLE_RATING if imperial else None, "reviews": REVIEWS if imperial else (),  # Imperial's own Google reviews only
         "hidden_services": hidden_slugs(), "site_controls": _site_controls(),
         "indexable": indexable(), "seo_noindex": not can_index,
         "canonical_url": canonical_url(request.url.path) if can_index else None,
         "forms_open": forms_enabled(request.app.state.read_only),
         "year": datetime.now(PHOENIX).year,
-        "referral_box": referrals.enabled(),
-        "launch_offer": launch_offer.banner(),
+        "referral_box": referrals.enabled() and imperial,
+        "launch_offer": launch_offer.banner() if imperial else None,
+        "instant_quotes_on": _instant_quotes_on(),
     }
     return templates.TemplateResponse(name, {**base, **context}, status_code=status_code,
                                       headers=page_headers(form_page))
 
 
 # ── Pages ────────────────────────────────────────────────────────────────────
+def imperial_only():
+    """Imperial's own marketing pages (services, our work, rentals, FAQ, pricing, roadside). Another shop's
+    site has a short home page, booking, estimate requests, instant price, repair status and contact."""
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:
+        raise HTTPException(303, headers={"Location": "/site/"})
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request):
+    from app import shop_settings
+    if shop_settings.other_shop_id() is not None:
+        return render(request, "site/shop_home.html", active="home")
     from app.gallery import home_photos
     return render(request, "site/home.html", active="home", bookable=bookable_services(), work_photos=home_photos())
 
 
 @router.get("/services", response_class=HTMLResponse)
 def services(request: Request):
+    imperial_only()
     return render(request, "site/services.html", active="services")
 
 
 @router.get("/services/{slug}", response_class=HTMLResponse)
 def service_detail(request: Request, slug: str):
+    imperial_only()
     line = SERVICE_LINE_BY_SLUG.get(slug)
     if line is None or slug in hidden_slugs():
         raise HTTPException(404, "Not found")
@@ -188,11 +213,13 @@ def contact(request: Request):
 
 @router.get("/pricing", response_class=HTMLResponse)
 def pricing(request: Request):
+    imperial_only()
     return render(request, "site/pricing.html", active="pricing", services=approved_bookable_services())
 
 
 @router.get("/rentals", response_class=HTMLResponse)
 def rentals(request: Request):
+    imperial_only()
     if "rentals" in hidden_slugs():
         raise HTTPException(404, "Not found")
     return render(request, "site/service.html", active="rentals", line=SERVICE_LINE_BY_SLUG["rentals"],
@@ -219,12 +246,14 @@ def terms(request: Request):
 
 @router.get("/our-work", response_class=HTMLResponse)
 def our_work(request: Request):
+    imperial_only()
     from app.gallery import PHOTOS
     return render(request, "site/our_work.html", active="our-work", photos=PHOTOS)
 
 
 @router.get("/faq", response_class=HTMLResponse)
 def faq(request: Request):
+    imperial_only()
     return render(request, "site/faq.html", active="faq", questions=FAQ)
 
 
@@ -287,10 +316,13 @@ def status_view(request: Request, db: Session = Depends(get_db)):
     if order is None or not order.public_token or link_expired(order):
         request.session.pop("site_status_view", None)
         return RedirectResponse("/site/status", status_code=303)
+    from app import shop_settings
+    from app.public_site import business_for
     visit = _next_visit(db, order)
     return templates.TemplateResponse("public_status.html", {
         "request": request, "ro": order, "reference": f"WEB-{order.id}", "view_only": True,
-        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
+        "business": business_for(order.shop_id),
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(order.shop_id)) if visit else "",
         "status_url": "", "shared_files": [], "inspection": ro_evidence_inspection(db, order.id),
         "estimate_waiting": customer_estimate.waiting_count(order),
         "invoice_card": invoice_signoff.status_card(db, order),
@@ -395,7 +427,7 @@ def find_or_create_customer(db: Session, person: dict) -> tuple[Customer, bool]:
     customer = Customer(
         customer_type="individual", first_name=person["first"], last_name=person["last"],
         phone=format_phone(person["phone"]), email=person["email"] or None,
-        notes=f"Created from the public website on {datetime.now(PHOENIX):%Y-%m-%d}. Not yet confirmed by staff.",
+        notes=f"Created from the public website on {datetime.now(shop_zone()):%Y-%m-%d}. Not yet confirmed by staff.",
     )
     db.add(customer)
     db.flush()
@@ -482,6 +514,12 @@ def total_price(service, zone, vehicle_class: str = "", axles: int = 1) -> float
     return price + (zone.fee if zone else 0)
 
 
+def shop_zone():
+    """The time zone booking times are offered and checked in: Phoenix for Imperial, the shop's own otherwise."""
+    from app import shop_settings
+    return shop_settings.zone()
+
+
 @dataclass(frozen=True)
 class Opening:
     """A time a customer can pick: a published slot, or one generated from shop hours."""
@@ -499,14 +537,15 @@ def generated_openings(now: datetime) -> list[Opening]:
     except HTTPException:
         return []
     found = []
-    today = now.astimezone(PHOENIX).date()
+    tz = shop_zone()
+    today = now.astimezone(tz).date()
     for offset in range(BOOKING_DAYS + 1):
         day = today + timedelta(days=offset)
         if day.weekday() not in hours:
             continue
         opens, closes = hours[day.weekday()]
-        start = datetime.combine(day, opens, tzinfo=PHOENIX)
-        end = datetime.combine(day, closes, tzinfo=PHOENIX)
+        start = datetime.combine(day, opens, tzinfo=tz)
+        end = datetime.combine(day, closes, tzinfo=tz)
         while start < end:
             for index, resource in enumerate(setup["resources"]):
                 found.append(Opening(f"a{index}-{int(start.timestamp())}", resource, start.astimezone(timezone.utc)))
@@ -532,7 +571,7 @@ def resolve_opening(db: Session, slot_id: str, lock: bool = False) -> Opening | 
             start = datetime.fromtimestamp(int(stamp), tz=timezone.utc)
         except (KeyError, ValueError, IndexError, TypeError):
             return None
-        local = start.astimezone(PHOENIX)
+        local = start.astimezone(shop_zone())
         if local.second or (local.hour * 60 + local.minute) % setup["step_minutes"]:
             return None
         if lock:
@@ -589,10 +628,11 @@ def schedule_conflict(db: Session, window: AppointmentWindow, mobile: bool):
 def mobile_day_full(db: Session, window: AppointmentWindow) -> bool:
     """Too late in the day to drive out, or the day already has its mobile visits."""
     rules = mobile_rules()
-    local = window.starts_at.astimezone(PHOENIX)
+    tz = shop_zone()
+    local = window.starts_at.astimezone(tz)
     if local.time() > rules.last_start:
         return True
-    day_start = datetime.combine(local.date(), datetime.min.time(), tzinfo=PHOENIX)
+    day_start = datetime.combine(local.date(), datetime.min.time(), tzinfo=tz)
     booked = db.query(func.count(Appointment.id)).filter(
         Appointment.status.in_(ACTIVE_STATUSES), Appointment.location == "mobile",
         Appointment.starts_at >= day_start.astimezone(timezone.utc),
@@ -604,19 +644,20 @@ def mobile_day_full(db: Session, window: AppointmentWindow) -> bool:
 def calendar_busy(now: datetime) -> list[dict] | None:
     """Events on the owner's linked calendar for the booking window. [] when no calendar is linked;
     None when one is linked but can't be read, and then nothing is offered (no double booking)."""
-    if not calendar_feed.feed_urls():
-        return []
+    from app import shop_settings
+    if not calendar_feed.feed_urls() or shop_settings.other_shop_id() is not None:
+        return []  # the linked calendar is Imperial's; another shop's times come from its own hours and bookings
     return calendar_feed.upcoming(now, days=BOOKING_DAYS + 2)
 
 
 def fits(db: Session, window: AppointmentWindow, busy: list[dict] | None = (), mobile: bool = False) -> bool:
-    if window.starts_at.astimezone(PHOENIX).weekday() in booking_closed_days():
+    if window.starts_at.astimezone(shop_zone()).weekday() in booking_closed_days():
         return False
     if busy is None or calendar_feed.busy_overlaps(busy, window.blocked_from, window.blocked_until):
         return False
     try:  # the buffer or trip back must also end inside open hours
         held = AppointmentWindow(window.starts_at, window.blocked_until, window.resource_id)
-        validate_slot(held, [], configured_hours())
+        validate_slot(held, [], configured_hours(), shop_zone())
     except AppointmentValidationError:
         return False
     if mobile and mobile_day_full(db, window):
@@ -630,11 +671,12 @@ def booking_times(db: Session, service, zone) -> "OrderedDict[str, list[dict]]":
     latest = now + timedelta(days=BOOKING_DAYS)
     days: OrderedDict[str, list[dict]] = OrderedDict()
     busy = calendar_busy(now)
+    tz = shop_zone()
     for slot in openings(db, now):
         start = slot.starts_at
         if not earliest <= start <= latest or not fits(db, booking_window(slot, service, zone), busy, mobile=zone is not None):
             continue
-        local = start.astimezone(PHOENIX)
+        local = start.astimezone(tz)
         hour = local.hour % 12 or 12
         days.setdefault(f"{local:%A}, {local:%B} {local.day}", []).append(
             {"id": slot.id, "label": f"{hour}:{local:%M} {local:%p}"})
@@ -654,6 +696,13 @@ def booking_unavailable_reason(db: Session) -> str:
     if calendar_busy(datetime.now(timezone.utc)) is None:
         return "The shop calendar can't be checked right now."
     return ""
+
+
+def _class_words(vehicle_class: str) -> str:
+    """'sedan or compact', 'SUV or crossover': lower case mid-sentence, except a short form like SUV."""
+    label = VEHICLE_CLASSES[vehicle_class]
+    first, _, rest = label.partition(" ")
+    return (first if first.isupper() else first.lower()) + (" " + rest if rest else "")
 
 
 def fleet_booking(db: Session, values: dict, query) -> dict | None:
@@ -800,7 +849,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
             vehicle = find_or_create_vehicle(db, customer, matched, vehicle_details)
         referral_note = referrals.from_website(db, customer, form.get("referral_code"))
         offer_line = launch_offer.claim(db, person["phone"])
-        label = phoenix_label(starts_at)
+        label = phoenix_label(starts_at, shop_zone())
         total = total_price(service, zone, vehicle_class, axles)
         package = ""
         if service.tiers:
@@ -855,7 +904,7 @@ async def book_submit(request: Request, db: Session = Depends(get_db)):
     shown = package_price(service, vehicle_class, axles, mobile=zone is not None)
     price_text = (f"${shown:,.2f}".removesuffix(".00") if zone and not service.tiers and shown is not None
                   else service.price_label) if not service.tiers else (
-        f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({VEHICLE_CLASSES[vehicle_class].lower()})".replace(".00", ""))
+        f"From ${shown:,.2f} for {axles} axle{'s' if axles == 2 else ''} ({_class_words(vehicle_class)})".replace(".00", ""))
     request.session["site_booking"] = {"ref": f"WEB-{order.id}", "service": service.name, "time": label,
                                        "price": price_text, "starting": service.price_type == "starting",
                                        "fee": (zone.fee or 0) if zone else 0, "token": order.public_token,
@@ -984,10 +1033,11 @@ def roadside_page(request: Request, status_code: int = 200, error: str = "", val
 
 @router.get("/roadside", response_class=HTMLResponse)
 def roadside(request: Request):
+    imperial_only()
     return roadside_page(request)
 
 
-@router.post("/roadside", response_class=HTMLResponse)
+@router.post("/roadside", response_class=HTMLResponse, dependencies=[Depends(imperial_only)])
 async def roadside_submit(request: Request, db: Session = Depends(get_db)):
     """A written roadside or tow request. It is never dispatched automatically: the owner confirms it first."""
     form = await request.form()

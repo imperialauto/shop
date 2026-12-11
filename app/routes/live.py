@@ -47,8 +47,9 @@ def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
-def phoenix_label(value: datetime) -> str:
-    local = utc(value).astimezone(PHOENIX)
+def phoenix_label(value: datetime, zone=None) -> str:
+    """Day and time for a customer. zone: the shop's own time zone; Phoenix (Imperial) when not given."""
+    local = utc(value).astimezone(zone or PHOENIX)
     hour = local.hour % 12 or 12
     return f"{local:%a} {local:%b} {local.day}, {hour}:{local:%M} {local:%p}"
 

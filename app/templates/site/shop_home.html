@@ -1,0 +1,34 @@
+{% extends "site/_layout.html" %}
+{% block content %}
+<section class="hero">
+  <div class="wrap">
+    {% if business.area %}<div class="eyebrow">{{ business.area }}</div>{% endif %}
+    <h1>{{ business.name }}</h1>
+    <p class="lead">Book a time online, ask for an estimate{% if instant_quotes_on %}, see an instant price{% endif %} or check on your repair. You get a written estimate before any work starts.</p>
+    <div class="actions">
+      {% if forms_open %}
+      <a class="btn btn-gold" href="/site/book">Book a service</a>
+      <a class="btn btn-outline" href="/site/estimate">Get an estimate</a>
+      {% if instant_quotes_on %}<a class="btn btn-outline" href="/site/quote">Instant price</a>{% endif %}
+      {% elif business.phone_tel %}
+      <a class="btn btn-gold" href="tel:{{ business.phone_tel }}">Call to schedule</a>
+      {% endif %}
+      <a class="btn btn-outline" href="/site/status">Repair status</a>
+    </div>
+  </div>
+</section>
+<section class="section">
+  <div class="wrap split">
+    <div>
+      <h2>Hours</h2>
+      <table class="hours">{% for day, hrs in business.hours %}<tr><td>{{ day }}</td><td>{{ hrs }}</td></tr>{% endfor %}</table>
+    </div>
+    <div class="panel">
+      <h3>Contact</h3>
+      {% if business.street or business.city %}<p>{% if business.street %}{{ business.street }}<br>{% endif %}{{ business.city }}{% if business.city and business.region %}, {% endif %}{{ business.region }} {{ business.postal }}</p>{% endif %}
+      {% if business.phone_tel %}<p><a href="tel:{{ business.phone_tel }}">{{ business.phone_display }}</a></p>{% endif %}
+      {% if business.email %}<p><a href="mailto:{{ business.email }}">{{ business.email }}</a></p>{% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

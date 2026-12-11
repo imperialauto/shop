@@ -20,6 +20,8 @@ from app.routes import developer as developer_routes
 from app import dev_section
 from app.routes import job_deposit_routes
 from app.routes import canned_jobs_page
+from app.routes import instant_quote as instant_quote_routes
+from app.routes import instant_quote_page
 from app.routes import uhaul as uhaul_routes
 from app.routes import port_times as port_times_routes
 from app.routes import inspection_checklists_page
@@ -34,12 +36,15 @@ import os
 import time
 
 from app.security import limiter
-from app.permissions import ROLES, role_gate
+from app.permissions import ROLES, other_shop, role_gate
 from app import customer_estimate, invoice_signoff, line_changes
-from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, public_links
+from app import home_summary, legacy_redirects, next_action, preview_check, preview_receipts_check, preview_scans_check, preview_seed, preview_shops_check, public_links
 from app import tags as tag_store
-from app.public_site import preview_code, indexable, visible_lines, hidden_slugs
+from app.public_site import preview_code, preview_open, indexable, visible_lines, hidden_slugs
 import hashlib
+import html
+import re
+from urllib.parse import quote
 import hmac
 
 app = FastAPI(title="Imperial Auto Care", dependencies=[Depends(role_gate)])
@@ -53,6 +58,8 @@ shop_supplies.register()  # keeps the automatic shop supplies line right; off un
 # The cookie may live as long as "Keep me signed in"; each sign-in's own limit
 # (Security & Privacy "Sign staff out after", or 30 days when kept) is checked in app.auth.
 SESSION_DAYS = REMEMBER_DAYS
+from app.tenancy import ShopMiddleware, all_shops as _all_shops
+app.add_middleware(ShopMiddleware)  # inside SessionMiddleware: reads the signed-in shop
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY, max_age=86400 * SESSION_DAYS, same_site="lax",
                    https_only=bool(os.getenv("RAILWAY_ENVIRONMENT")))
 
@@ -88,6 +95,7 @@ app.include_router(scan_report_routes.router, prefix="/ro", tags=["repair_orders
 app.include_router(scan_report_routes.pages_router, tags=["repair_orders"])
 app.include_router(scan_report_routes.public_router, tags=["public"])
 app.include_router(canned_jobs_page.router, tags=["repair_orders"])
+app.include_router(instant_quote_page.router, tags=["repair_orders"])
 app.include_router(inspection_checklists_page.router, tags=["repair_orders"])
 app.include_router(repair_orders.router, prefix="/ro", tags=["repair_orders"])
 app.include_router(tag_routes.router, prefix="/tags", tags=["tags"])
@@ -102,6 +110,8 @@ app.include_router(mail_routes.router, prefix="/mail", tags=["mail"])
 app.include_router(owner_setup.router, tags=["owner_setup"])
 app.include_router(account_security.router, tags=["security"])
 app.include_router(staff.router, tags=["staff"])
+app.include_router(__import__("app.routes.shops_page", fromlist=["router"]).router, tags=["shops"])
+app.include_router(__import__("app.routes.shop_signup", fromlist=["router"]).router, tags=["shops"])
 app.include_router(business_settings_page.router, tags=["settings"])
 app.include_router(appointment_feed.public_router, tags=["calendar_feed"])
 app.include_router(appointment_feed.owner_router, tags=["calendar_feed"])
@@ -113,6 +123,7 @@ app.include_router(owner_questions_page.router, tags=["questions"])
 app.include_router(suggestions_page.router, tags=["suggestions"])
 app.include_router(developer_routes.router, tags=["developer"])
 app.include_router(shop_board.router, tags=["shop_board"])
+app.include_router(instant_quote_routes.router, tags=["public_site"])
 app.include_router(public_site.router, tags=["public_site"])
 app.include_router(legacy_redirects.router, tags=["public_site"])
 app.include_router(ai_assist.router, prefix="/ai", tags=["ai"])
@@ -227,6 +238,13 @@ PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-widt
                 '<br><button type="submit" style="margin-top:14px;min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#EAD272;border:0;border-radius:10px">Continue</button></form>')
 
 
+def _preview_next(path: str) -> str | None:
+    """A page on this preview to land on after the code: a plain local path, never another site."""
+    if not path or path in ("/", "/preview-access") or not re.fullmatch(r"/(?![/\\])[A-Za-z0-9/_.\-]{0,200}", path):
+        return None
+    return path
+
+
 async def preview_gate(request: Request):
     """Only a disposable preview has a code. Every other deployment skips this."""
     code = preview_code()
@@ -240,17 +258,19 @@ async def preview_gate(request: Request):
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
         return None
     if request.url.path != "/preview-access":
-        gate = "/preview-access?next=/login" if request.url.path == "/login" else "/preview-access"
+        path = request.url.path
+        gate = f"/preview-access?next={quote(path)}" if request.method == "GET" and _preview_next(path) else "/preview-access"
         return RedirectResponse(gate, status_code=303)
 
     form = await request.form() if request.method == "POST" else request.query_params
     staff = form.get("next") == "/login"
-    target = "/login" if staff else "/site/"
+    asked = _preview_next(str(form.get("next") or ""))  # the page they opened, so a link lands where it points
+    target = "/login" if staff else (asked or "/site/")
     page = {
         "title": "Preview staff access" if staff else "Private website preview",
         "help": ("Enter the website preview code first. Then sign in with your preview staff account."
-                 if staff else "Enter the website preview code to try the customer site."),
-        "target": target,
+                 if staff else "Enter the preview code to continue."),
+        "target": html.escape(target, quote=True),
     }
     if request.method == "POST":
         entered = str(form.get("code", ""))
@@ -304,7 +324,9 @@ def startup():
 
     shop_board.register_alert_hooks()  # does nothing unless SHOP_BOARD_ALERTS is on
     preview_seed.seed()
+    preview_seed.seed_test_shop()
     preview_check.start()
+    preview_shops_check.start()
     preview_receipts_check.start()  # does nothing unless PREVIEW_RUN_RECEIPTS_CHECK is on in a preview
     preview_scans_check.start()  # does nothing unless PREVIEW_RUN_SCANS_CHECK is on in a preview
     audit = database_audit()
@@ -457,12 +479,45 @@ def root(request: Request):
     return RedirectResponse("/site/", status_code=302)  # customers land on the website; staff use its login button
 
 
+def _every_shop():
+    """Logins from every shop where shops exist; a plain block where they don't."""
+    try:
+        from app.tenancy import all_shops
+    except ImportError:
+        import contextlib
+        return contextlib.nullcontext()
+    return all_shops()
+
+
+def _preview_logins(db):
+    """Test copy only: the active logins to offer as one-tap buttons."""
+    if not preview_open():
+        return []
+    with _every_shop():
+        users = db.query(User).filter(User.is_active.isnot(False)).order_by(User.id).all()
+    return [{"id": u.id, "username": u.username, "role": u.role, "shop_id": getattr(u, "shop_id", None) or 1} for u in users]
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, db: Session = Depends(get_db)):
     home = account_security.signed_in_home(request, db)
     if home:  # already signed in (e.g. the code was sent twice): go straight in
         return RedirectResponse(home, status_code=302)
-    return templates.TemplateResponse("login.html", {"request": request})
+    return templates.TemplateResponse("login.html", {"request": request, "preview_logins": _preview_logins(db)})
+
+
+@app.post("/preview-signin")
+def preview_signin(request: Request, user_id: int = Form(...), db: Session = Depends(get_db)):
+    """Test copy only (PREVIEW_OPEN_ACCESS on a preview): sign in as a test login with one tap."""
+    if not preview_open():
+        raise HTTPException(404)
+    with _every_shop():
+        user = db.query(User).filter(User.id == user_id).first()
+    if not user or user.is_active is False:
+        raise HTTPException(404)
+    request.session.clear()
+    login_user(request, user)
+    return RedirectResponse("/my-day" if user.role == "tech" else "/dashboard", status_code=303)
 
 
 _TIMING_HASH: list[str] = []
@@ -483,7 +538,8 @@ def login_submit(request: Request, username: str = Form(...), password: str = Fo
     keys = (f"user:{username.strip().lower()}", account_security.client_key(request))
     if limiter.locked(*keys):
         return templates.TemplateResponse("login.html", {"request": request, "error": "Too many tries. Wait a few minutes, then try again."}, status_code=429)
-    user = db.query(User).filter(User.username == username).first()
+    with _all_shops():  # user names are unique across every shop
+        user = db.query(User).filter(User.username == username).first()
     # Check a password either way, so a missing username answers no faster than a wrong password.
     password_ok = verify_password(password, user.password_hash if user else _timing_hash())
     from app import tech_links  # a links-only tech gets jobs by text and has no login
@@ -690,6 +746,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
         jobs = None
     context = _home_context(request, db, user, "open", jobs=jobs)
     context["board"] = shop_board.snapshot(db, user, jobs=jobs)
+    other = other_shop(user)  # another shop: its Home leaves out Imperial's bills goal, U-Haul and questions
+    if other:
+        context["board"]["show_money"] = False
     if context["board"]["show_money"]:
         from app.routes.finance import home_goal
         context["goal_bar"] = home_goal(db)
@@ -701,9 +760,9 @@ def dashboard(request: Request, view: str = "", db: Session = Depends(get_db)):
     context["queue_total"] = len(context["dispatch_items"])
     context["dispatch_items"] = context["dispatch_items"][:HOME_QUEUE_ROWS]
     from app import uhaul
-    context["uhaul_home"] = uhaul.home_summary(db)
+    context["uhaul_home"] = None if other else uhaul.home_summary(db)
     context["questions"] = None
-    if user.role == "owner" and imperial_tasks.enabled():  # Claude's questions waiting on him, oldest first
+    if user.role == "owner" and imperial_tasks.enabled() and not other:  # Claude's questions waiting on him, oldest first
         from app import owner_questions
         context["questions"] = owner_questions.home_card(db)
     return templates.TemplateResponse("dashboard.html", context)
@@ -824,6 +883,8 @@ def _settings(request: Request, db: Session, user: User, **extra):
         "user_error": (request.session.pop("team_note", None) if query.get("user_error") == "note"
                        else staff.ERRORS.get(query.get("user_error"))),
         "must_change": bool(user.must_change_password), "push_state": _push_state(),
+        "multi_shop": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) == 1,
+        "own_shop_setup": __import__("app.tenancy", fromlist=["enabled"]).enabled() and user.role == "owner" and (user.shop_id or 1) != 1,
         **_push_devices(db, user), **_tech_cells(db, user), **_guide_team(db, user),
         **({} if dev_section.enabled() else developer_routes.assistant_keys(db, user, request)),
         "dev_section_on": dev_section.enabled(), "agent_keys_on": agent_keys.enabled(), **_calendar_feed(user),
@@ -1014,7 +1075,9 @@ PRIVATE_PAGE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"
 def _status_order(db: Session, token: str):
     from app.models import RepairOrder
     from app.security_controls import link_expired
-    ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first() if token else None
+    # The private link is the access, so it is found whichever shop the job belongs to; the page then runs as that shop.
+    with _all_shops():
+        ro = db.query(RepairOrder).filter(RepairOrder.public_token == token).first() if token else None
     if not ro or link_expired(ro):
         raise HTTPException(status_code=404, detail="Not found")
     return ro
@@ -1048,33 +1111,40 @@ def _greeting_name(customer) -> str:
 
 @app.get("/status/{token}", response_class=HTMLResponse)
 def public_status(request: Request, token: str, db: Session = Depends(get_db)):
+    from app import shop_settings, tenancy
+    from app.public_site import business_for
     from app.routes.live import phoenix_label
     ro = _status_order(db, token)
     # A private status URL already authorizes read access. Keep this reference
     # accessible after navigating away in the same signed browser session.
     request.session["site_recent_status"] = {"ref": f"WEB-{ro.id}", "token": ro.public_token}
-    visit = _next_visit(db, ro)
     from app import customer_links
     from app.routes.repair_orders import require_user
     staff = require_user(request, db) is not None
-    # The job page shows when the customer opened it; staff, ?check= links, previews and agents don't count.
-    if customer_links.counts_as_open(request, ro.id, staff):
-        customer_links.record_open(db, ro.id)
-    # Staff see the page as the customer will once the approval text goes out (nothing is saved).
-    with customer_links.as_sent(db, ro, on=staff) as previewing:
-        return _status_response(request, db, ro, token, visit, staff, previewing)
+    with tenancy.use_shop(ro.shop_id):  # the job's own shop: its name, phone, time zone and files
+        visit = _next_visit(db, ro)
+        # The job page shows when the customer opened it; staff, ?check= links, previews and agents don't count.
+        if customer_links.counts_as_open(request, ro.id, staff):
+            customer_links.record_open(db, ro.id)
+        # Staff see the page as the customer will once the approval text goes out (nothing is saved).
+        with customer_links.as_sent(db, ro, on=staff) as previewing:
+            return _status_response(request, db, ro, token, visit, staff, previewing)
 
 
 def _status_response(request, db, ro, token, visit, staff, previewing):
-    from app import customer_links
+    from app import customer_links, shop_settings, tenancy
+    from app.public_site import business_for
     from app.routes.live import phoenix_label
+    # The job page's pay and contact details are Imperial's own (Zelle, Apple Pay, phone), so another
+    # shop's customers get the plain status page until that shop has its own.
+    own_page = ro.shop_id in (None, tenancy.DEFAULT_SHOP_ID) or not tenancy.enabled()
     return templates.TemplateResponse("public_status.html", {
-        "request": request, "ro": ro, "reference": f"WEB-{ro.id}",
-        "visit": visit, "visit_label": phoenix_label(visit.starts_at) if visit else "",
+        "request": request, "ro": ro, "reference": f"WEB-{ro.id}", "business": business_for(ro.shop_id),
+        "visit": visit, "visit_label": phoenix_label(visit.starts_at, shop_settings.zone(ro.shop_id)) if visit else "",
         "status_url": public_links.public_url(f"/status/{token}"),
         **_status_photos(db, ro.id),
         "customer_docs": ro_evidence.customer_documents(db, ro.id),
-        "cl": customer_links.page(db, ro), "display_name": customer_links.display_name,
+        "cl": customer_links.page(db, ro) if own_page else None, "display_name": customer_links.display_name,
         "scan_when": __import__("app.scan_reports", fromlist=["when"]).when,
         # A name still a placeholder ("Unknown") greets as "Hi there" (Dec 8, Lexus job 34).
         "first_name": _greeting_name(ro.customer),
@@ -1092,8 +1162,10 @@ def _status_response(request, db, ro, token, visit, staff, previewing):
 def public_bill_pdf(token: str, db: Session = Depends(get_db)):
     """The customer's estimate, or their invoice once the job is finished, as a PDF. Only when the shop left
     the PDF switch on for this job."""
-    from app import customer_links, estimate_pdf
+    from app import customer_links, estimate_pdf, tenancy
     ro = _status_order(db, token)
+    if tenancy.enabled() and ro.shop_id not in (None, tenancy.DEFAULT_SHOP_ID):
+        raise HTTPException(status_code=404, detail="Not found")  # the PDF letterhead is Imperial's own
     if not customer_links.settings(db, ro.id)["shows"]["pdf"]:
         raise HTTPException(status_code=404, detail="Not found")
     from app import job_report
@@ -1111,26 +1183,31 @@ def public_bill_pdf(token: str, db: Session = Depends(get_db)):
 @app.get("/status/{token}/visit.ics")
 def public_status_calendar(request: Request, token: str, db: Session = Depends(get_db)):
     """Saves the booking, its reference and the status link to the customer's own calendar."""
-    from app.public_site import BUSINESS
+    import re as _re
+    from app import tenancy
+    from app.public_site import business_for
     ro = _status_order(db, token)
-    visit = _next_visit(db, ro)
+    with tenancy.use_shop(ro.shop_id):
+        visit = _next_visit(db, ro)
     if visit is None:
         raise HTTPException(status_code=404, detail="Not found")
+    shop = business_for(ro.shop_id)
+    file_name = "imperial" if shop["imperial"] else (_re.sub(r"[^a-z0-9]+", "-", shop["name"].lower()).strip("-")[:40] or "shop")
     from app.routes.live import utc
     stamp = lambda d: utc(d).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     esc = lambda t: str(t).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
     link = public_links.public_url(f"/status/{token}")
-    where = (f"{BUSINESS['street']}, {BUSINESS['city']}, {BUSINESS['region']} {BUSINESS['postal']}"
-             if visit.location == "shop" else "Mobile visit at your location")
+    street_line = ", ".join(p for p in (shop["street"], shop["city"], " ".join(p for p in (shop["region"], shop["postal"]) if p)) if p)
+    where = street_line if visit.location == "shop" else "Mobile visit at your location"
     body = "\r\n".join([
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Imperial Auto Care//Booking//EN", "BEGIN:VEVENT",
+        "BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:-//{esc(shop['name'])}//Booking//EN", "BEGIN:VEVENT",
         f"UID:visit-{visit.id}@imperialautocare", f"DTSTAMP:{stamp(datetime.now(timezone.utc))}",
         f"DTSTART:{stamp(visit.starts_at)}", f"DTEND:{stamp(visit.ends_at)}",
-        f"SUMMARY:{esc('Imperial Auto Care visit, WEB-' + str(ro.id))}",
+        f"SUMMARY:{esc(shop['name'] + ' visit, WEB-' + str(ro.id))}",
         f"LOCATION:{esc(where)}",
         f"DESCRIPTION:{esc(f'Reference WEB-{ro.id}. Check status: {link}')}",
         f"URL:{link}", "END:VEVENT", "END:VCALENDAR", ""])
     return Response(body, media_type="text/calendar",
-                    headers={**PRIVATE_PAGE, "Content-Disposition": f'attachment; filename="imperial-WEB-{ro.id}.ics"'})
+                    headers={**PRIVATE_PAGE, "Content-Disposition": f'attachment; filename="{file_name}-WEB-{ro.id}.ics"'})
 
 

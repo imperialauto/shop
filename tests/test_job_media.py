@@ -151,6 +151,15 @@ class WhyNotes(_Estimate):
         self.owner.post("/ro/30/job-notes", data={"job": STRUTS, "why": "  "})
         self.assertEqual(customer_links.settings(self.Session(), 30)["job_notes"], {})
 
+    def test_the_why_note_is_sent_once(self):
+        # The card's own script posts the note and shows "Saved". The in-place page loader must leave the form alone,
+        # or the note goes out twice at once and the page reloads over the "Saved" line.
+        import re
+        page = self.owner.get("/ro/30").text
+        form = re.search(r'<form[^>]*action="/ro/30/job-notes"[^>]*>', page)
+        self.assertIsNotNone(form)
+        self.assertIn("data-no-app", form.group(0))
+
     def test_only_the_office_writes_it_and_only_for_a_job_on_the_estimate(self):
         self.assertEqual(self.tech.post("/ro/30/job-notes", data={"job": STRUTS, "why": "x"}).status_code, 403)
         self.assertEqual(self.owner.post("/ro/30/job-notes", data={"job": "Brakes", "why": "x"}).status_code, 422)

@@ -781,7 +781,10 @@ def snapshot(db: Session, user: User, now: datetime | None = None, jobs: list | 
     from app.routes.imperial_tasks import enabled
 
     now = (now or now_local()).astimezone(PHOENIX)
-    data = {"now": now, "jobs": None, "sales": None, "todos": None, "todos_on": enabled(),
+    from app.permissions import other_shop
+
+    imperial = not other_shop(user)  # to-dos and timers aren't kept per shop yet: Imperial's board only
+    data = {"now": now, "jobs": None, "sales": None, "todos": None, "todos_on": enabled() and imperial,
             "show_money": user.role == "owner", "coming": None, "waiting": None, "parts": None, "timers": None,
             "pickup": None, "on_customer": None}
     try:  # the open jobs, once, for the three parts that list them
@@ -791,7 +794,7 @@ def snapshot(db: Session, user: User, now: datetime | None = None, jobs: list | 
         orders = None
     by_job = (("jobs", lambda: jobs_today(db, now, orders)), ("on_customer", lambda: waiting_on_customer(db, now, orders)),
               ("pickup", lambda: ready_for_pickup(db, orders)))
-    for key, read in (("coming", lambda: coming_in(db, now)), ("timers", lambda: timers(db, now)),
+    for key, read in (("coming", lambda: coming_in(db, now)), ("timers", lambda: timers(db, now) if imperial else None),
                       ("waiting", lambda: waiting_on_you(db)), ("parts", lambda: parts_coming(db))) + (
                           by_job if orders is not None else ()):
         try:
