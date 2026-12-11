@@ -1,0 +1,63 @@
+{# Earlier "Keep an eye on it" / "Needs attention" items for this car (app/inspection_followup.py). Texts nobody. #}
+{% if earlier_inspection %}
+<div class="card mb-4" id="earlier-inspection" style="border-left:3px solid #f59e0b">
+  <h3 class="text-xs text-amber-300 uppercase tracking-wide mb-2">From earlier visits · re-check these</h3>
+  {% if request.query_params.get('earlier_removed') %}<p class="text-sm text-green-400 mb-2">Removed from this car's re-check list. The earlier job didn't change.</p>{% endif %}
+  <ul class="space-y-2" style="list-style:none;padding:0;margin:0">
+    {% for f in earlier_inspection %}
+    <li class="flex flex-wrap gap-2 items-center justify-between" data-earlier="{{ f.id }}" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+      <div style="min-width:0;flex:1 1 220px">
+        <span class="text-sm text-stone-200 font-semibold">{{ f.area }}</span>
+        <span class="text-xs {{ 'text-red-400' if f.condition == 'now' else 'text-amber-300' }}">· {{ f.label }}</span>
+        {% if f.note %}<p class="text-sm text-stone-400" style="margin:2px 0 0">{{ f.note }}</p>{% endif %}
+        <p class="text-xs text-stone-500" style="margin:2px 0 0">Job <a href="/ro/{{ f.job_id }}" style="color:var(--imp-gold)">#{{ f.job_id }}</a> · {{ f.when.strftime('%b %-d, %Y') }}</p>
+      </div>
+      {% if not request.app.state.read_only %}
+      <div class="flex gap-2 flex-wrap">
+        <button type="button" class="btn-secondary" style="min-height:44px" data-recheck="{{ f.area }}">Re-check</button>
+        {% if user.role != 'tech' %}
+        <button type="button" class="btn-secondary" style="min-height:44px" data-estimate="{{ f.estimate_text }}">Add to estimate</button>
+        <form method="post" action="/ro/{{ ro.id }}/earlier-inspection/{{ f.id }}/remove" style="margin:0">
+          <button type="submit" class="btn-secondary" style="min-height:44px">Remove</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="text-stone-500 text-xs mt-2">Re-check opens this job's inspection at that area. Add to estimate fills in the line below for you to price; nothing is added until you save it. Once the area is checked again or on an estimate, it comes off this list. Nothing here texts the customer.</p>
+  <script>
+    (function () {
+      var card = document.getElementById('earlier-inspection');
+      if (!card) return;
+      card.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-recheck], button[data-estimate]');
+        if (!btn) return;
+        if (btn.dataset.estimate !== undefined) {
+          var box = document.getElementById('li-description');
+          if (!box) return;
+          box.value = btn.dataset.estimate;
+          var type = document.getElementById('li-type');
+          if (type) { type.value = 'labor'; type.dispatchEvent(new Event('change')); }
+          box.scrollIntoView({behavior: 'smooth', block: 'center'});
+          box.focus();
+          return;
+        }
+        var area = btn.dataset.recheck, form = document.querySelector('#inspection form');
+        if (!form) return;
+        var target = null;
+        form.querySelectorAll('label[for]').forEach(function (l) {
+          if (!target && l.textContent.trim().toLowerCase() === area.trim().toLowerCase()) target = document.getElementById(l.htmlFor);
+        });
+        if (!target) {
+          var other = form.querySelector('input[name="extra_area"]');
+          if (other && !other.value) { other.value = area; target = form.querySelector('select[name="extra_cond"]'); }
+        }
+        (target || form).scrollIntoView({behavior: 'smooth', block: 'center'});
+        if (target) target.focus();
+      });
+    })();
+  </script>
+</div>
+{% endif %}

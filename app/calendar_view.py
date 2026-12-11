@@ -112,7 +112,8 @@ def actions_for(item: Appointment, now: datetime, may_change: bool, may_mark_mis
     return actions
 
 
-def row(item: Appointment, order, missed: bool, now: datetime, may_change: bool, may_mark_missed: bool) -> dict:
+def row(item: Appointment, order, missed: bool, now: datetime, may_change: bool, may_mark_missed: bool,
+        earlier: int = 0) -> dict:
     customer = order.customer if order else None
     vehicle = order.vehicle if order else None
     status = "missed" if missed else item.status
@@ -138,6 +139,7 @@ def row(item: Appointment, order, missed: bool, now: datetime, may_change: bool,
         "booked_value": float(item.booked_value or 0),
         "past": aware(item.ends_at) <= now,
         "actions": actions_for(item, now, may_change, may_mark_missed),
+        "earlier_items": earlier,  # earlier inspection items to re-check (app/inspection_followup.py)
     }
 
 
@@ -165,12 +167,16 @@ def calendar_sections(db: Session, now: datetime, may_change: bool, may_mark_mis
         .order_by(Appointment.starts_at).limit(400).all()
     jobs = jobs_for(db, items)
     missed = missed_ids(db)
+    from app import inspection_followup
+    active = [jobs.get(i.repair_order_id) for i in items if i.status in ACTIVE and aware(i.ends_at) >= since]
+    earlier = inspection_followup.counts_for(db, active)
     days: dict[date, list] = {}
     open_past, closed = [], []
     for item in items:
         if aware(item.ends_at) < since:
             continue
-        entry = row(item, jobs.get(item.repair_order_id), str(item.id) in missed, now, may_change, may_mark_missed)
+        entry = row(item, jobs.get(item.repair_order_id), str(item.id) in missed, now, may_change, may_mark_missed,
+                    earlier.get(item.repair_order_id, 0))
         if item.status in ACTIVE and aware(item.ends_at) > now:
             days.setdefault(entry["day"], []).append(entry)
         elif item.status in ACTIVE:
