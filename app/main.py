@@ -66,6 +66,8 @@ app.mount("/static", CachedStaticFiles(directory=os.path.join(os.path.dirname(__
 
 # Templates
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(__file__), "templates"))
+# On a test copy "Keep me signed in" starts ticked, so a staff login lasts 30 days on that device.
+templates.env.globals["remember_by_default"] = lambda: bool(preview_code())
 
 # Include routers
 app.include_router(customers.router, prefix="/customers", tags=["customers"])
@@ -227,6 +229,11 @@ PREVIEW_FORM = ('<!doctype html><meta name="viewport" content="width=device-widt
                 '<br><button type="submit" style="margin-top:14px;min-height:48px;padding:0 28px;font-size:16px;font-weight:700;background:#EAD272;border:0;border-radius:10px">Continue</button></form>')
 
 
+def _set_preview_cookie(response, value: str) -> None:
+    """The test copy's code is remembered on that device as long as "Keep me signed in" lasts."""
+    response.set_cookie(PREVIEW_COOKIE, value, max_age=REMEMBER_DAYS * 86400, httponly=True, secure=True, samesite="lax")
+
+
 async def preview_gate(request: Request):
     """Only a disposable preview has a code. Every other deployment skips this."""
     code = preview_code()
@@ -238,6 +245,7 @@ async def preview_gate(request: Request):
         return None
     expected = hashlib.sha256(code.encode()).hexdigest()
     if hmac.compare_digest(request.cookies.get(PREVIEW_COOKIE, ""), expected):
+        request.state.preview_cookie = expected  # recovery_mode renews it, so a device in use never asks again
         return None
     if request.url.path != "/preview-access":
         gate = "/preview-access?next=/login" if request.url.path == "/login" else "/preview-access"
@@ -256,7 +264,7 @@ async def preview_gate(request: Request):
         entered = str(form.get("code", ""))
         if hmac.compare_digest(entered.encode(), code.encode()):
             response = RedirectResponse(target, status_code=303)
-            response.set_cookie(PREVIEW_COOKIE, expected, max_age=7 * 86400, httponly=True, secure=True, samesite="lax")
+            _set_preview_cookie(response, expected)
             return response
         return HTMLResponse(PREVIEW_FORM.format(**page, error="<p>That code did not match.</p>"), status_code=403, headers={"X-Robots-Tag": "noindex, nofollow"})
     return HTMLResponse(PREVIEW_FORM.format(**page, error=""), headers={"X-Robots-Tag": "noindex, nofollow"})
@@ -291,6 +299,9 @@ async def recovery_mode(request: Request, call_next):
     response = await call_next(request)
     if preview_code():
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        renew = getattr(request.state, "preview_cookie", "")
+        if renew and request.method == "GET" and "text/html" in response.headers.get("content-type", ""):
+            _set_preview_cookie(response, renew)  # 30 days from the last visit, not the first
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     from app import security_controls

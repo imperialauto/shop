@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from app.appointment_model import Appointment, BookingSlot  # noqa: F401
 from app.appointments import PHOENIX
-from app.auth import hash_password
+from app.auth import hash_password, verify_password
 from app.database import Base, SessionLocal, engine
 from app.dispatch_model import DispatchAudit  # noqa: F401
 from app.models import Customer, LineItem, RepairOrder, User, Vehicle
@@ -72,8 +72,11 @@ def seed() -> bool:
     with SessionLocal() as db:
         owner = db.query(User).filter(User.username == "preview-owner").first()
         if owner is not None:  # lets a test password be replaced without rebuilding the data
-            owner.password_hash = hash_password(password)
-            db.commit()
+            # Only a changed password is re-saved: a fresh hash on every restart signed everyone out
+            # of the test copy, because each sign-in is tied to the stored password hash.
+            if not verify_password(password, owner.password_hash or ""):
+                owner.password_hash = hash_password(password)
+                db.commit()
             seed_uhaul()
             seed_uhaul_mail()
             seed_mobile()
