@@ -21,7 +21,7 @@ NOT_A_SCREEN = {
     "/mail/t/{thread_id}", "/owner-setup", "/robots.txt", "/sitemap.xml", "/settings/security-privacy/review/{key}",
     "/sign/invoice/{invoice_id}", "/site/status/view", "/uhaul/{req_id}", "/site/privacy", "/site/terms", "/site/rentals",
     "/board/panel",  # the piece the shop TV swaps into /board every few seconds, not a page of its own
-    "/app/pulse", "/app/push/key", "/sw.js",  # app version: live-update stream, phone-alert key, offline worker script
+    "/app/pulse", "/app/push/key", "/sw.js", "/ask/requests/{request_id}/state",  # app version: live-update stream, phone-alert key, offline worker script; Ask Imperial draft status (JSON polled by its page)
     "/ro/receipts/unmatched/{receipt_id}",  # the saved AutoZone PDF itself, opened in the browser's own viewer
     "/scans/{scan_id}/file",  # the saved scan report PDF itself, opened in the browser's own viewer
 }
