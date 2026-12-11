@@ -537,7 +537,7 @@ class PreviewGateTests(unittest.TestCase):
             for path in ("/ro/1", "/ro/1/ai-review/1", "/internal/imperial/tasks/open", "/internal/local-node",
                          "/internal/local-nodeX/claim", "/dashboard"):
                 response = self.client.get(path)
-                self.assertEqual((response.status_code, response.headers.get("location")), (303, "/preview-access"), path)
+                self.assertEqual((response.status_code, response.headers.get("location")), (303, f"/preview-access?next={path}"), path)
 
 
 class FeatureOffTests(unittest.TestCase):

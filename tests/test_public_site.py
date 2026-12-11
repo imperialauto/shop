@@ -551,13 +551,25 @@ class PreviewGateTests(unittest.TestCase):
     def test_code_is_required_in_preview(self):
         client = TestClient(app, follow_redirects=False, base_url="https://testserver")
         with patch.dict(os.environ, self.ENV):
-            self.assertEqual(client.get("/site/").headers["location"], "/preview-access")
+            self.assertEqual(client.get("/site/").headers["location"], "/preview-access?next=/site/")
             self.assertEqual(client.get("/healthz").status_code, 200)
             self.assertEqual(client.post("/preview-access", data={"code": "wrong"}).status_code, 403)
             self.assertEqual(client.post("/preview-access", data={"code": "made-up-code"}).status_code, 303)
             page = client.get("/site/")
             self.assertEqual(page.status_code, 200)
             self.assertIn("noindex", page.headers["x-robots-tag"])
+
+    def test_after_the_code_a_link_lands_on_the_page_it_points_to_and_never_another_site(self):
+        client = TestClient(app, follow_redirects=False, base_url="https://testserver")
+        with patch.dict(os.environ, self.ENV):
+            self.assertEqual(client.get("/start-shop").headers["location"], "/preview-access?next=/start-shop")
+            done = client.post("/preview-access", data={"code": "made-up-code", "next": "/start-shop"})
+            self.assertEqual(done.headers["location"], "/start-shop")
+            for bad in ("//evil.example", "https://evil.example", "/\\evil.example", "/preview-access", "/a?b=c"):
+                fresh = TestClient(app, follow_redirects=False, base_url="https://testserver")
+                answer = fresh.post("/preview-access", data={"code": "made-up-code", "next": bad})
+                self.assertEqual(answer.headers["location"], "/site/", bad)
+            self.assertEqual(client.get("/").status_code in (200, 302, 303, 307), True)
 
 
 if __name__ == "__main__":

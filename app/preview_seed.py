@@ -5,11 +5,11 @@ from datetime import datetime, timedelta
 
 from app.appointment_model import Appointment, BookingSlot  # noqa: F401
 from app.appointments import PHOENIX
-from app.auth import hash_password
+from app.auth import hash_password, verify_password
 from app.database import Base, SessionLocal, engine
 from app.dispatch_model import DispatchAudit  # noqa: F401
 from app.models import Customer, LineItem, RepairOrder, User, Vehicle
-from app.public_site import preview_mode
+from app.public_site import preview_mode, preview_open
 from app.security import UserMfa  # noqa: F401
 
 SLOT_HOURS = {5: (12, 14, 15), **{day: (11, 13, 15, 17) for day in range(5)}}
@@ -63,7 +63,9 @@ def seed_costs(text: str | None = None) -> int:
 
 def seed() -> bool:
     password = os.getenv("PREVIEW_OWNER_PASSWORD", "")
-    if not preview_mode() or len(password) < 12:
+    if preview_open() and len(password) < 12:
+        password = ""  # an open test copy signs in with one tap; the owner gets a random password nobody sees
+    elif not preview_mode() or len(password) < 12:
         return False
     from app import business_settings, cost_model, lead_model, port_times, push_model, customer_links, scan_reports  # noqa: F401  register every table for the preview
     Base.metadata.create_all(engine)
@@ -72,8 +74,9 @@ def seed() -> bool:
     with SessionLocal() as db:
         owner = db.query(User).filter(User.username == "preview-owner").first()
         if owner is not None:  # lets a test password be replaced without rebuilding the data
-            owner.password_hash = hash_password(password)
-            db.commit()
+            if password and not verify_password(password, owner.password_hash or ""):
+                owner.password_hash = hash_password(password)  # only a changed password; re-hashing would sign everyone out
+                db.commit()
             seed_uhaul()
             seed_uhaul_mail()
             seed_mobile()
@@ -82,7 +85,8 @@ def seed() -> bool:
             seed_reply_sheet()
             seed_scans()
             return False
-        db.add(User(username="preview-owner", full_name="Preview Owner", password_hash=hash_password(password), role="owner"))
+        db.add(User(username="preview-owner", full_name="Preview Owner", role="owner",
+                    password_hash=hash_password(password or secrets.token_urlsafe(32))))
         for n, (first, last) in enumerate([("Pat", "Sample"), ("Lee", "Testcase"), ("Sam", "Example")], 1):
             customer = Customer(first_name=first, last_name=last, phone=f"(602) 555-010{n}", email=f"{first.lower()}@example.com")
             db.add(customer)

@@ -28,6 +28,10 @@
                 letter-spacing: 0; text-transform: none; color: var(--imp-ink); cursor: pointer; }
     .remember input { width: 22px; height: 22px; min-height: 0; margin: 0; accent-color: var(--imp-gold); }
     .error { background: var(--imp-danger-tint); color: var(--imp-danger); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 16px; }
+    .preview-logins { margin-top: 18px; border-top: 1px solid var(--imp-line); padding-top: 14px; }
+    .preview-note { margin: 0 0 10px; font-size: 13px; color: var(--imp-muted); }
+    .preview-btn { margin-bottom: 8px; background: var(--imp-header); color: var(--imp-ink); border: 1.5px solid var(--imp-gold); }
+    .preview-btn span { font-weight: 500; font-size: 13px; color: var(--imp-muted); }
   </style>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/imperial-brand-public.css">
@@ -53,6 +57,17 @@
         <label class="remember"><input type="checkbox" name="remember" value="on" /> Keep me signed in on this device for 30 days</label>
         <button type="submit">Sign In</button>
       </form>
+      {% if preview_logins %}
+      <div class="preview-logins">
+        <p class="preview-note">Test copy with made-up data. Tap a test login to sign in.</p>
+        {% for login in preview_logins %}
+        <form method="post" action="/preview-signin">
+          <input type="hidden" name="user_id" value="{{ login.id }}" />
+          <button type="submit" class="preview-btn">{{ login.username }} <span>({{ login.role }}, shop {{ login.shop_id }})</span></button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
     </div>
   </div>
 </body>
