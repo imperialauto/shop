@@ -40,6 +40,8 @@ class Jinja2Templates(_Base):
         from app import mail_model
         from app import notifications
         self.env.globals["bell_count"] = notifications.bell_count  # the number on the top bar's bell
+        from app import owner_inbox
+        self.env.globals["questions_count"] = owner_inbox.nav_count  # the number beside Questions for you
         from app import owner_questions
         self.env.globals["owner_name"] = owner_questions.owner_first_name  # "Ask Jae" on a job or customer file
         self.env.globals["mail_enabled"] = mail_model.enabled  # Email in the sidebar once its tables exist

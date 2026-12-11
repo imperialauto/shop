@@ -1,13 +1,13 @@
 """Owner Alert Center: the rules for which texts reach the owner, and quiet hours."""
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from app.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import alert_rules, business_settings
+from app import alert_rules, business_settings, owner_inbox
 from app.auth import get_current_user
 from app.database import get_db
 
@@ -64,3 +64,20 @@ async def update(request: Request, db: Session = Depends(get_db)):
         return page(request, db, user, 503, error="Alert rules can't be saved right now.")
     business_settings.clear_cache()
     return RedirectResponse("/alerts?saved=1", status_code=303)
+
+
+@router.post("/alerts/handled/{send_id}")
+def mark_handled(request: Request, send_id: int, back: str = Form(""), db: Session = Depends(get_db)):
+    """He dealt with a failed or unsent customer text. Takes it off Questions for you; sends nothing."""
+    user = _owner(request, db)
+    try:
+        owner_inbox.mark_handled(db, send_id, f"owner:{user.id}")
+        db.commit()
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, "Couldn't save that just now. Try again.") from None
+    if back == "/questions":
+        return RedirectResponse("/questions?done=send#waiting", status_code=303)
+    return RedirectResponse("/dashboard/inbox#queue", status_code=303)

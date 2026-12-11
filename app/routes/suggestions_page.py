@@ -49,7 +49,7 @@ def approve_all(ids: list[int] = Form(default=[]), db: Session = Depends(get_db)
 
 
 @router.post("/suggestions/{suggestion_id}")
-def decide(suggestion_id: int, move: str = Form(""), note: str = Form(""), area: str = Form(""),
+def decide(suggestion_id: int, move: str = Form(""), note: str = Form(""), area: str = Form(""), back: str = Form(""),
            db: Session = Depends(get_db), user: User = Depends(require_owner),
            _on: bool = Depends(require_tasks_enabled)):
     try:
@@ -58,5 +58,7 @@ def decide(suggestion_id: int, move: str = Form(""), note: str = Form(""), area:
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if back == "/questions":  # tapped on Questions for you: go back there
+        return RedirectResponse(f"/questions?done=suggestion#in-progress", status_code=303)
     keep = f"&area={area}" if area in suggestions.AREAS else ""
     return RedirectResponse(f"/suggestions?saved={SAVED[move]}{keep}#suggestion-{suggestion_id}", status_code=303)

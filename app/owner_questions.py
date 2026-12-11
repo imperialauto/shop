@@ -71,8 +71,9 @@ def _save(task: ImperialTask, data: dict) -> None:
 def _commit(db: Session) -> None:
     """Saves, then drops the cached bell numbers so the change shows on the next page, not a minute later."""
     db.commit()
-    from app import notifications
+    from app import notifications, owner_inbox
     notifications._count_cache.clear()
+    owner_inbox._count_cache.clear()  # the number beside Questions for you
 
 
 def _audit(db: Session, task: ImperialTask, actor: str, action: str) -> None:

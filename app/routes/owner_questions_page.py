@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app import owner_questions
+from app import owner_inbox, owner_questions
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import User
@@ -33,6 +33,10 @@ def require_owner(request: Request, db: Session = Depends(get_db)) -> User:
     if user.role != "owner":
         raise HTTPException(403, "Questions are for the owner.")
     return user
+
+
+DONE = {"suggestion": "Saved. It moved to In progress.", "change": "Saved on the change.",
+        "send": "Marked handled. Nothing was sent."}
 
 
 def require_staff(request: Request, db: Session = Depends(get_db)) -> User:
@@ -59,7 +63,7 @@ def _back(value: str | None) -> str:
 
 
 @router.get("/questions", response_class=HTMLResponse)
-def questions_page(request: Request, saved: int = 0, sent_q: int = 0, db: Session = Depends(get_db),
+def questions_page(request: Request, saved: int = 0, sent_q: int = 0, done: str = "", db: Session = Depends(get_db),
                    user: User = Depends(require_reader), _on: bool = Depends(require_tasks_enabled)):
     now = owner_questions.utc_now()
     if user.role != "owner":
@@ -67,12 +71,26 @@ def questions_page(request: Request, saved: int = 0, sent_q: int = 0, db: Sessio
         return templates.TemplateResponse("questions_staff.html", {
             "request": request, "user": user, "asked": sent_q, "owner_first": owner_questions.owner_first_name(),
             "answered": mine["answered"], "waiting": mine["waiting"],
-            "done": request.query_params.get("done", ""),
+            "done": done,
         })
+    changes = owner_inbox.change_data(fetch=True)
+    questions = [owner_questions.to_json(t, now) for t in owner_questions.waiting(db)]
+    others = owner_inbox.waiting(db, now, changes)
+    groups = []
+    for kind, title in (("Text not sent", "Customer texts that didn't go out"), ("Suggestion", "Ideas to approve or pass"),
+                        ("Change", "Changes waiting on your yes"), ("Review", "Wording to review")):
+        rows = [i for i in others if i["kind"] == kind]
+        if rows:
+            groups.append({"kind": kind, "title": title, "items": rows})
+    answered = [owner_questions.to_json(t, now) for t in owner_questions.recently_answered(db)]
+    saved_q = next((q for q in answered if q["question_id"] == saved), None) if saved else None
     return templates.TemplateResponse("questions.html", {
-        "request": request, "user": user, "saved": saved,
-        "waiting": [owner_questions.to_json(t, now) for t in owner_questions.waiting(db)],
-        "answered": [owner_questions.to_json(t, now) for t in owner_questions.recently_answered(db)],
+        "request": request, "user": user, "saved": saved, "saved_q": saved_q, "done": DONE.get(done, ""),
+        "waiting": questions, "groups": groups, "waiting_total": len(questions) + len(others),
+        "changes_error": (changes or {}).get("error") if changes is not None else "Changes couldn't be loaded.",
+        "in_progress": owner_inbox.in_progress(db, now, changes),
+        "pending": owner_inbox.pending(db, now),
+        "answered": [q for q in answered if q["status"] == "picked_up"],
     })
 
 

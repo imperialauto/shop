@@ -271,7 +271,7 @@
     <div class="nav-section">Owner</div>
     <a href="/questions" class="nav-item {% if request.url.path.startswith('/questions') %}active{% endif %}" onclick="closeSidebar()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      Questions for you
+      Questions for you{% set q_n = questions_count(user) if questions_count is defined else 0 %}{% if q_n %}<span style="margin-left:auto;min-width:20px;padding:1px 7px;border-radius:999px;background:var(--imp-gold);color:#1b1026;font-size:11.5px;font-weight:700;text-align:center;" aria-label="{{ q_n }} waiting">{{ q_n if q_n < 100 else '99+' }}</span>{% endif %}
     </a>
     <a href="/finance/" class="nav-item {% if request.url.path.startswith('/finance') and not request.url.path.startswith('/finance/jobs') and not request.url.path.startswith('/finance/costs') %}active{% endif %}" onclick="closeSidebar()" aria-label="Finance command center">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
