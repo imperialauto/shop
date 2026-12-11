@@ -21,7 +21,7 @@ PAGES = [("dashboard", "/dashboard"), ("dashboard-urgent", "/dashboard?view=urge
          ("site-heavy-duty", "/site/services/heavy-duty"), ("site-contact", "/site/contact"), ("site-book", "/site/book"),
          ("site-book-times", "/site/book?service=diagnostic"), ("site-estimate", "/site/estimate"),
          ("site-mobile", "/site/book?service=battery-charging&where=mobile&zip=85000"), ("site-pricing", "/site/pricing"),
-         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-status", "/site/status"), ("offline", "/offline"),
+         ("site-roadside-service", "/site/services/mobile-roadside"), ("security-privacy", "/settings/security-privacy"), ("site-faq", "/site/faq"), ("site-financing", "/site/financing"), ("site-status", "/site/status"), ("offline", "/offline"),
          # Added Nov 30: every staff page and public page, on a phone and a computer.
          ("shop-tv", "/board"), ("board-manage", "/board/manage"), ("changes", "/changes"), ("customer-import", "/customers/import"),
          ("finance-costs", "/finance/costs"), ("job-profit", "/finance/jobs"), ("job-profit-detail", "/finance/jobs/6"), ("money-owed", "/invoices/owed"),
