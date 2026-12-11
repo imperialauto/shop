@@ -1002,10 +1002,10 @@ def flows(page, device):
         assert box["x"] + box["width"] <= page.viewport_size["width"], "Bring in U-Haul emails is off the screen"
         assert box["height"] >= 40, "Bring in U-Haul emails is too small to tap"
         button.click()
-        page.wait_for_selector("text=Checked 4 U-Haul emails from the last 30 days")
+        page.wait_for_selector("text=Checked 5 U-Haul emails from the last 30 days")
         body = page.inner_text("body")
         # the phone runs first and adds the two older requests; the computer finds them already there
-        assert ("2 new requests added, 1 already here." in body) or ("0 new requests added, 3 already here." in body), body[:600]
+        assert ("2 new requests added, 2 already here." in body) or ("0 new requests added, 4 already here." in body), body[:600]
         assert "478-00555CC" in body, "the older repair PO email did not come in"
         html = page.content()  # the two-day-old roadside offer reads as missed, under the closed Missed list
         assert "Casey Example" in html, "the older roadside email did not come in"
@@ -1022,6 +1022,64 @@ def flows(page, device):
         page.wait_for_url("**/mail/t/*")
         assert "Jordan Sample" in page.inner_text("body"), "the email did not open"
     step("U-Haul: emails land on the U-Haul page", device, uhaul_email_intake)
+
+    def uhaul_bid_step():
+        # Dec 6: U-Haul's email offers need a bid with an ETA in their portal before they award the job. The phone
+        # bids on Jordan Sample and U-Haul "awards" it: one job. The computer bids on Riley Placeholder and loses
+        # it: no job. The old U-Haul alert (Riley, 20 hours old) is closed, not deleted. Made-up data only.
+        name = "Jordan Sample" if device == "phone" else "Riley Placeholder"
+        page.goto(BASE + "/uhaul")
+        link = page.locator("a[href^='/uhaul/']", has_text=name).first  # may sit under the folded Closed list
+        rid = re.search(r"/uhaul/(\d+)", link.get_attribute("href")).group(1)
+        page.goto(BASE + f"/uhaul/{rid}")
+        settle()
+        body = page.inner_text("body")
+        assert "No job is made until U-Haul gives it to you" in body, body[:600]
+        assert "Job #" not in body, "a job exists before any bid"
+        eta = page.locator("#eta")
+        eta.scroll_into_view_if_needed()
+        box = eta.bounding_box()
+        assert box["x"] + box["width"] <= page.viewport_size["width"] and box["height"] >= 40, "ETA box off screen or small"
+        eta.fill("45")
+        bid = page.locator("button[data-act='bid']")
+        assert bid.bounding_box()["height"] >= 40, "I bid is too small to tap"
+        bid.click()
+        page.wait_for_selector("text=Bid saved.")
+        body = page.inner_text("body")
+        assert "with a 45 min eta. waiting on u-haul." in body.lower(), body[:600]  # the heading is shown in capitals
+        assert "Job #" not in body, "a bid made a job"
+        measure(page, "uhaul-bid-sent", device, 200, [])
+        page.goto(BASE + "/uhaul")
+        section = page.locator("#bids")
+        assert section.count() == 1 and name in section.inner_text(), "the bid is not under Waiting on U-Haul"
+        measure(page, "uhaul-waiting-on-uhaul", device, 200, [])
+        page.goto(BASE + "/dashboard")
+        assert "waiting on U-Haul" in page.locator("#uhaul-home").inner_text(), "Home does not show the bid"
+        page.goto(BASE + "/uhaul")
+        row = page.locator(f"#req-{rid}")
+        if device == "phone":
+            row.locator("button[data-act='take']").click()
+            page.wait_for_selector("text=Job opened.")
+            page.goto(BASE + f"/uhaul/{rid}")
+            settle()
+            body = page.inner_text("body")
+            assert "Job #" in body, "We got it did not open a job"
+            assert "Leaving now" in body, body[:600]
+            measure(page, "uhaul-awarded", device, 200, [])
+        else:
+            row.locator("button[data-act='lost']").click()
+            page.wait_for_selector("text=Closed as lost. No job or bill was made.")
+            assert page.locator("#bids").count() == 0, "the lost bid still shows as waiting"
+            page.goto(BASE + f"/uhaul/{rid}")
+            settle()
+            body = page.inner_text("body")
+            assert "Didn't get it" in body and "Job #" not in body, body[:600]
+            assert page.locator("form[action$='/take']").count() == 0, "a lost request can still become a job"
+            measure(page, "uhaul-lost", device, 200, [])
+        # the 20-hour-old U-Haul email alert was closed when the U-Haul page opened; nothing was deleted
+        page.goto(BASE + "/dashboard?view=urgent")
+        assert "Riley Placeholder" not in page.inner_text("body"), "the old U-Haul alert is still open"
+    step("U-Haul: bid with an ETA, then won or lost", device, uhaul_bid_step)
 
     def customer_link_shows_work():
         """The customer's own link, opened with no dashboard sign-in: items, prices, totals, the approve button

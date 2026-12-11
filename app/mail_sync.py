@@ -6,7 +6,7 @@ Needs-you queue as one item per email thread, keyed WEBMAIL<thread id>. Website 
 customer, and these never do either; the owner replies from the Email page.
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
@@ -192,6 +192,31 @@ def close_alert(db: Session, thread: MailThread, actor: str, reason: str) -> int
     return len(rows)
 
 
+UHAUL_ALERT_STALE_AFTER = timedelta(hours=12)  # a U-Haul offer this old has been awarded or gone by now
+
+
+def close_stale_uhaul_alerts(db: Session, now: datetime | None = None) -> int:
+    """Closes U-Haul email alerts whose newest email is over 12 hours old. Marks them closed with a note in the
+    audit; deletes nothing. The request itself stays on the U-Haul page. Returns how many it closed."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - UHAUL_ALERT_STALE_AFTER
+    threads = {t.id: t for t in db.query(MailThread).filter(MailThread.category == "uhaul", MailThread.last_at < cutoff)}
+    if not threads:
+        return 0
+    keys = {alert_key(t): t for t in threads.values()}
+    closed = 0
+    for item in db.query(DispatchItem).filter(DispatchItem.quo_conversation_id.in_(list(keys)),
+                                              DispatchItem.status.in_(OPEN_STATUSES)):
+        thread = keys[item.quo_conversation_id]
+        item.status, item.updated_at = "closed", now
+        thread.urgent = False
+        db.add(DispatchAudit(item_id=item.id, actor="uhaul", action="email_alert_closed",
+                             detail="old U-Haul alert: over 12 hours since the email"))
+        closed += 1
+    db.flush()
+    return closed
+
+
 def _backfill(db: Session, acct: MailAccount, client) -> int:
     profile = client.profile()
     count = 0
@@ -304,6 +329,8 @@ def _scheduled_sync_blocking():
     db = SessionLocal()
     try:
         result = sync(db)
+        if result.get("ok"):
+            close_stale_uhaul_alerts(db)
         db.commit()
         _file_scans(db, log)
         if not result.get("ok"):
