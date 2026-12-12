@@ -73,16 +73,18 @@ class ApprovalSendTruthTests(test_job_flow.JobFlowTests):
             self.assertTrue(db.query(DispatchAudit).filter(
                 DispatchAudit.detail.like("%Send it again%")).count())
 
-    def test_only_the_owner_can_send_it_again(self):
+    def test_owner_and_office_can_send_it_again_tech_cannot(self):
+        # The office coordinator sends estimates herself, so she sees the send state and Send it again too.
         self.press()
         self.set_row(self.rows()[0][0], "sent")
-        self.assertEqual(self.press("resend-link", self.office).status_code, 403)
         self.assertEqual(self.press("resend-link", self.tech).status_code, 403)
         self.assertEqual(len(self.rows()), 1)
-        for client in (self.office, self.tech):
-            page = client.get("/ro/3").text
-            self.assertNotIn('id="approval-text"', page)
-            self.assertNotIn("Send it again", page)
+        page = self.tech.get("/ro/3").text
+        self.assertNotIn('id="approval-text"', page)
+        self.assertNotIn("Send it again", page)
+        self.assertIn('id="approval-text"', self.office.get("/ro/3").text)
+        self.assertEqual(self.press("resend-link", self.office).status_code, 303)
+        self.assertEqual(len(self.rows()), 2)
 
     def test_a_text_the_shop_line_never_answered_counts_as_not_sent(self):
         self.press()

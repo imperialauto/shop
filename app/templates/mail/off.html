@@ -5,6 +5,9 @@
 {% include "mail/_style.html" %}
 <div class="page-body ml-shell" style="max-width:780px;">
   <h1 class="ml-subject">Email</h1>
-  <div class="ml-list"><div class="ml-empty">{{ ic.i('mail', 34) }}<strong style="color:var(--imp-ink);">Email isn't turned on yet</strong><span>The business mailbox comes into the dashboard once its database tables are added and MAIL_INBOX_ENABLED is set to true on Railway. Both wait for your okay.</span></div></div>
+  <div class="ml-list"><div class="ml-empty">{{ ic.i('mail', 34) }}
+  {% if not_connected %}<strong style="color:var(--imp-ink);">The shop mailbox isn't connected yet</strong><span>{{ owner_name() }} connects it from the owner login. Once that's done, the shop's email shows up here.</span>
+  {% elif user.role != 'owner' %}<strong style="color:var(--imp-ink);">Email isn't turned on yet</strong><span>{{ owner_name() }} turns the shop's email on. Once that's done, it shows up here.</span>
+  {% else %}<strong style="color:var(--imp-ink);">Email isn't turned on yet</strong><span>The business mailbox comes into the dashboard once its database tables are added and MAIL_INBOX_ENABLED is set to true on Railway. Both wait for your okay.</span>{% endif %}</div></div>
 </div>
 {% endblock %}

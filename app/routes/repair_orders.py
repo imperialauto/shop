@@ -427,9 +427,9 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
                      offer_snap: str = Form(default="")):
     """Ask for approval.
 
-    Owner or admin: texts the customer their approval link now from the shop line. The press is
-    the owner's yes, so there is no second YES text, and the text is logged on the job.
-    Office staff: marks undecided lines as waiting on the customer and queues the text for the
+    Owner, admin or office: texts the customer their approval link now from the shop line. The
+    press is the yes, so there is no second YES text, and the text is logged on the job.
+    Any other login: marks undecided lines as waiting on the customer and queues the text for the
     owner's YES. Nothing is sent from here for them.
     """
     user = require_user(request, db)
@@ -468,11 +468,13 @@ def request_approval(request: Request, ro_id: int, db: Session = Depends(get_db)
     return RedirectResponse(f"/ro/{ro_id}?asked={len(fresh)}&link={link}", status_code=302)
 
 
-SENDERS = ("owner", "admin")
+# Who may text a customer their approval link straight from the job page. The office coordinator sends
+# estimates herself, so her press goes out the same way the owner's does (no second YES).
+SENDERS = ("owner", "admin", "office")
 
 
 def _approval_send(db: Session, ro: RepairOrder, user) -> dict | None:
-    """The newest approval text's real state and the link to copy, for the owner's job page."""
+    """The newest approval text's real state and the link to copy, for the owner's and office's job page."""
     if user.role not in SENDERS:
         return None
     try:
@@ -487,7 +489,9 @@ def _send_link(db: Session, ro: RepairOrder, user, offer_snap: str, resend: bool
     asked = sum(1 for li in ro.line_items if li.approval is None)
     state, item = approval_links.send_now(db, ro, user.username, user.id, offer_snap=snap_offer.checked(offer_snap),
                                           resend=resend,
-                                          audit_detail=f"owner pressed Send it again, job {ro.id}" if resend else None)
+                                          audit_detail=f"{user.username} pressed Send it again, job {ro.id}" if resend else None)
+    if state in ("sending", "already", "texted"):
+        staff_guide.mark_done(db, user, "quote")
     if state in ("sending", "already") and item is not None:
         state = f"{state}{item.id}"
     return RedirectResponse(f"/ro/{ro.id}?asked={asked}&link={state}#line-items", status_code=303)
@@ -495,9 +499,9 @@ def _send_link(db: Session, ro: RepairOrder, user, offer_snap: str, resend: bool
 
 @router.post("/{ro_id}/text-link-now")
 def text_link_now(request: Request, ro_id: int, db: Session = Depends(get_db), offer_snap: str = Form(default="")):
-    """The owner's own button: texts the customer their one approval link from the shop line.
+    """The owner's and office coordinator's button: texts the customer their one approval link from the shop line.
 
-    Pressing it is the owner's yes, so there is no second YES text. It goes out through the same
+    Pressing it is the yes, so there is no second YES text. It goes out through the same
     send path as a reply approved on the dashboard, which still refuses if the customer has
     texted since the button was pressed.
     """
@@ -505,7 +509,7 @@ def text_link_now(request: Request, ro_id: int, db: Session = Depends(get_db), o
     if not user:
         return RedirectResponse("/login", status_code=302)
     if user.role not in SENDERS:
-        raise HTTPException(403, "Only the owner can text the customer from here.")
+        raise HTTPException(403, "Your login can't text the customer from here.")
     ro = db.get(RepairOrder, ro_id)
     if not ro:
         raise HTTPException(status_code=404)
@@ -514,13 +518,13 @@ def text_link_now(request: Request, ro_id: int, db: Session = Depends(get_db), o
 
 @router.post("/{ro_id}/resend-link")
 def resend_link(request: Request, ro_id: int, db: Session = Depends(get_db), offer_snap: str = Form(default="")):
-    """The owner's "Send it again": texts the approval link even though an earlier one shows as sent
+    """The owner's or office's "Send it again": texts the approval link even though an earlier one shows as sent
     (for when it never reached them). Never doubles a text the shop line is still sending."""
     user = require_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=302)
     if user.role not in SENDERS:
-        raise HTTPException(403, "Only the owner can text the customer from here.")
+        raise HTTPException(403, "Your login can't text the customer from here.")
     ro = db.get(RepairOrder, ro_id)
     if not ro:
         raise HTTPException(status_code=404)

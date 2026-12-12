@@ -73,6 +73,9 @@ def vapid_env():
     return {"VAPID_PUBLIC_KEY": public, "VAPID_PRIVATE_KEY": private, "VAPID_SUBJECT": "mailto:test@example.com"}
 
 
+OWNER_DEVICE = "https://fcm.googleapis.com/fcm/send/made-up-1"
+DESK = "https://fcm.googleapis.com/fcm/send/desk-device"
+
 class CryptoTests(unittest.TestCase):
     def test_encryption_round_trips_through_an_independent_decrypt(self):
         key, p256dh, auth = receiver()
@@ -338,14 +341,15 @@ class LivePushRouteTests(unittest.TestCase):
 
     # ── Hooks ────────────────────────────────────────────────────────────────
 
-    def received(self, device, auth):
-        return [json.loads(decrypt(r.content, device, auth)) for r in self.sent]
+    def received(self, device, auth, endpoint=None):
+        return [json.loads(decrypt(r.content, device, auth)) for r in self.sent if endpoint is None or str(r.url) == endpoint]
 
     def test_owner_devices_hear_about_queue_payments_bookings_and_answers(self):
         owner, desk = self.login("owner"), self.login("desk")
         with mock.patch.dict(os.environ, vapid_env()):
             _, device, auth = self.subscribe(owner)
-            self.subscribe(desk, "https://fcm.googleapis.com/fcm/send/desk-device")  # office logins don't get shop alerts
+            # The office phone hears about customer texts, missed calls and web bookings, nothing else.
+            _, desk_device, desk_auth = self.subscribe(desk, DESK)
             with self.Session() as db:
                 db.add(DispatchItem(quo_conversation_id="c1", customer_phone="+16025550100", customer_id=self.customer,
                                     last_message_id="m1", status="needs_owner",
@@ -380,8 +384,11 @@ class LivePushRouteTests(unittest.TestCase):
                 db.flush()
                 db.rollback()
         endpoints = {str(r.url) for r in self.sent}
-        self.assertEqual(endpoints, {"https://fcm.googleapis.com/fcm/send/made-up-1"})
-        got = self.received(device, auth)
+        self.assertEqual(endpoints, {OWNER_DEVICE, DESK})
+        # Needs-you items, payments and estimate answers stay the owner's; a new web booking reaches the office too.
+        desk_got = [m["title"] for m in self.received(desk_device, desk_auth, DESK)]
+        self.assertEqual(desk_got, ["New web booking: Pat Sample"])
+        got = self.received(device, auth, OWNER_DEVICE)
         titles = [m["title"] for m in got]
         self.assertEqual(titles, ["Text from Pat Sample", "Payment recorded: $125.50", "Deposit recorded: $200.00",
                                   "New web booking: Pat Sample", "Pat Sample answered the estimate",
@@ -523,13 +530,14 @@ class LivePushRouteTests(unittest.TestCase):
                 self.assertEqual(owner.post("/app/push/test", headers=ORIGIN).json()["failed"], 1)
             self.assertIn("Last 1 alert didn&#39;t go through", owner.get("/settings").text)
 
-    def test_every_customer_text_and_missed_call_reaches_the_owner(self):
+    def test_every_customer_text_and_missed_call_reaches_the_owner_and_the_office(self):
         from app.routes import internal_messaging
-        owner = self.login("owner")
+        owner, desk = self.login("owner"), self.login("desk")
         key = "k" * 40
         intake = TestClient(app)
         with mock.patch.dict(os.environ, vapid_env()), mock.patch.object(internal_messaging, "INTERNAL_API_KEY", key):
             _, device, auth = self.subscribe(owner)
+            _, desk_device, desk_auth = self.subscribe(desk, DESK)
             def send(mid, body, conversation="CNa", **extra):
                 r = intake.post("/internal/dispatch/intake", headers={"X-Internal-Key": key}, json=dict(
                     {"conversationId": conversation, "messageId": mid, "phone": "+16025550100", "body": body}, **extra))
@@ -538,15 +546,18 @@ class LivePushRouteTests(unittest.TestCase):
             first = send("m1", "Is my 2016 Ford Focus ready? Call me at 602-555-0100")
             send("m1", "Is my 2016 Ford Focus ready? Call me at 602-555-0100")  # repeat delivery: no second alert
             send("m2", "", conversation="CNb", kind="call", callOutcome="missed")
-        got = self.received(device, auth)
+        got = self.received(device, auth, OWNER_DEVICE)
         self.assertEqual(len(got), 2)
+        desk_got = self.received(desk_device, desk_auth, DESK)
+        self.assertEqual([m["title"] for m in desk_got], [m["title"] for m in got])  # the office phone hears the same two
+        self.assertEqual(desk_got[0]["url"], got[0]["url"])
         self.assertEqual(got[0]["title"], "Text from Pat Sample · 2016 Ford Focus")  # the car on file, as on the sheet
         self.assertIn("Focus ready", got[0]["body"])
         self.assertNotIn("555", json.dumps(got))
         self.assertTrue(got[1]["title"].startswith("Missed call from Pat Sample"), got[1]["title"])
         self.assertEqual(got[0]["url"], f"/dashboard/inbox?reply={first['itemId']}")  # opens that customer's texts
         self.assertIn(TestClient(app).get(got[0]["url"], follow_redirects=False).status_code, (200, 302))
-        self.assertEqual(len(self.sent), 2)  # one alert per text, not one for the text and one for its queue item
+        self.assertEqual(len(self.sent), 4)  # one alert per text per phone, not one for the text and one for its queue item
 
     def test_new_emails_reach_the_owner_but_promotions_and_old_mail_dont(self):
         import mail_fake

@@ -58,14 +58,14 @@ LESSONS = [
         ],
     },
     {
-        "key": "quote", "title": "Send a quote for approval", "done_when": "you press Ask customer to approve",
+        "key": "quote", "title": "Send a quote for approval", "done_when": "you text a customer their approval link",
         "start": "Open a job from Repair Orders to start.", "start_href": "/ro/",
         "steps": [
             {"path": JOB, "sel": "#line-items",
              "text": "Check each job holds its parts and labor, and the total is right."},
-            {"path": JOB, "sel": "form[action$='/request-approval'] button",
-             "text": "Simple parts-and-labor job: press Ask customer to approve. Today the text waits for Jae's yes before it goes out."},
-            {"path": JOB, "sel": "form[action$='/request-approval'] button",
+            {"path": JOB, "sel": "form[action$='/text-link-now'] button, form[action$='/request-approval'] button",
+             "text": "Simple parts-and-labor job: press Text them their approval link now. It goes out right away from the shop line."},
+            {"path": JOB, "sel": "form[action$='/text-link-now'] button, form[action$='/request-approval'] button",
              "text": "Lots of moving pieces: leave Jae a note first, send after his yes."},
             {"path": JOB, "sel": "",
              "text": "Once it goes out, open the link as the customer sees it: items, prices, total, no (null)."},

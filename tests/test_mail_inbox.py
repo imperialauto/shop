@@ -292,14 +292,27 @@ class PageTests(_Setup):
             self.thread_id = db.query(MailThread).filter_by(gmail_thread_id="tp1").one().id
         self.client = self.sign_in()
 
-    def test_office_and_signed_out_cannot_open_email(self):
-        self.assertFalse(allowed("office", "GET", "/mail"))
-        self.assertFalse(allowed("admin", "GET", "/mail/t/1"))
+    def test_office_reads_mail_but_only_the_owner_sets_up_the_mailbox(self):
         self.assertTrue(allowed("owner", "GET", "/mail"))
+        self.assertTrue(allowed("office", "GET", "/mail"))
+        self.assertTrue(allowed("office", "POST", f"/mail/t/{self.thread_id}/reply"))
+        for path in ("/mail/settings", "/mail/connect", "/mail/oauth/callback", "/mail/disconnect"):
+            self.assertFalse(allowed("office", "GET", path), path)
+        self.assertFalse(allowed("tech", "GET", "/mail"))
         office = self.sign_in("office")
-        self.assertIn(office.get("/mail").status_code, (303, 403))
+        self.assertEqual(office.get("/mail").status_code, 200)
+        self.assertEqual(office.get(f"/mail/t/{self.thread_id}").status_code, 200)
+        self.assertEqual(office.get("/mail/settings").status_code, 403)
+        self.assertEqual(office.post("/mail/disconnect").status_code, 403)
+        self.assertNotIn('href="/mail/settings"', office.get("/mail").text)
         anon = TestClient(app, follow_redirects=False)
         self.assertIn(anon.get("/mail").status_code, (303, 401))
+
+    def test_admin_login_still_has_no_email(self):
+        with self.Session() as db:
+            db.add(User(id=9, username="admin", password_hash=hash_password(PASSWORD), role="admin"))
+            db.commit()
+        self.assertEqual(self.sign_in("admin").get("/mail").status_code, 403)
 
     def test_inbox_lists_and_tabs_filter(self):
         page = self.client.get("/mail")
@@ -373,6 +386,18 @@ class PageTests(_Setup):
             thread = db.get(MailThread, self.thread_id)
             self.assertEqual(thread.message_count, 2)
             self.assertEqual(thread.last_from, "Me")
+
+    def test_office_reply_signs_with_her_own_name(self):
+        with self.Session() as db:
+            db.get(User, 2).full_name = "Julie Sample"
+            db.commit()
+        office = self.sign_in("office")
+        resp = office.post(f"/mail/t/{self.thread_id}/reply", data={
+            "to": "jo@example.test", "body": "Hi Jo, we can see you Tuesday.", "sign": "1", "send_key": self._key()})
+        self.assertEqual(resp.status_code, 303, resp.text[:300])
+        body = self.fake.sent[0]["body"]
+        self.assertIn("Julie\nImperial Auto Care\n(480) 914-4144", body)
+        self.assertNotIn("Jae\n", body)
 
     def test_reply_errors_keep_the_draft(self):
         key = self._key()

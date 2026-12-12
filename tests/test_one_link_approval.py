@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app import customer_file
+from app.routes import repair_orders
 from app.auth import hash_password
 from app.database import Base, get_db
 from app.dispatch_model import DispatchAudit, DispatchItem, DispatchOutbound
@@ -112,10 +113,18 @@ class OneLinkTests(unittest.TestCase):
         self.text_now(fetch=newer)
         self.assertEqual(len(self.outbound()), 2)
 
-    def test_only_owner_or_admin_can_text_from_the_page(self):
-        self.assertEqual(self.text_now("office").status_code, 403)
+    def test_tech_cannot_text_from_the_page(self):
         self.assertEqual(self.text_now("tech").status_code, 403)
         self.assertEqual(self.outbound(), [])
+
+    def test_office_press_texts_the_link_like_the_owner(self):
+        # The office coordinator sends estimates herself: her press is the yes, no YES text to the owner.
+        r = self.text_now("office")
+        with self.Session() as db:
+            item = db.query(DispatchItem).one()
+            self.assertEqual(item.status, "approved")
+        self.assertIn(f"link=sending{item.id}", r.headers["location"])
+        self.assertEqual(self.outbound(), [("dashboard_reply", "queued", item.id)])
 
     def test_stopped_texting_sends_nothing(self):
         with self.Session() as db:
@@ -163,8 +172,17 @@ class OneLinkTests(unittest.TestCase):
         self.assertIn("link=in_flight", again.headers["location"])
         self.assertEqual(len(self.outbound()), 1)
 
-    def test_office_ask_for_approval_still_waits_for_the_owner(self):
+    def test_office_ask_for_approval_texts_the_link_straight_away(self):
         with patch.object(customer_file, "_bridge", thread):
+            r = self.client("office").post("/ro/5/request-approval")
+        with self.Session() as db:
+            item = db.query(DispatchItem).one()
+            self.assertEqual(item.status, "approved")
+        self.assertIn(f"link=sending{item.id}", r.headers["location"])
+        self.assertEqual(self.outbound(), [("dashboard_reply", "queued", item.id)])
+
+    def test_login_outside_senders_still_waits_for_the_owner(self):
+        with patch.object(repair_orders, "SENDERS", ("owner", "admin")), patch.object(customer_file, "_bridge", thread):
             r = self.client("office").post("/ro/5/request-approval")
         with self.Session() as db:
             self.assertEqual(db.query(DispatchItem).one().status, "needs_owner")
@@ -199,9 +217,11 @@ class OneLinkTests(unittest.TestCase):
         self.assertIn("link=sending", self.text_now().headers["location"])
         self.assertEqual([s for _, s, _ in self.outbound()], ["failed", "queued"])
 
-    def test_owner_sees_the_button_office_does_not(self):
+    def test_owner_and_office_see_the_button(self):
         self.assertIn("/ro/5/text-link-now", self.client("owner").get("/ro/5").text)
-        self.assertNotIn("/ro/5/text-link-now", self.client("office").get("/ro/5").text)
+        office = self.client("office").get("/ro/5").text
+        self.assertIn("/ro/5/text-link-now", office)
+        self.assertIn("Check every price first", office)  # the office press asks once before it texts
 
     def test_inspection_saves_and_shows_worst_first_on_the_customer_link(self):
         r = self.client("tech").post("/ro/5/inspection", data={

@@ -238,6 +238,7 @@ class SmallerSignInFixes(_Setup):
         self.assertEqual(page.status_code, 200)
         self.assertIn("Asked by: Claude", page.text)
         self.assertIn("If you got here from a link someone sent you, tap Deny", page.text)
-        self.assertIn("turns off the Claude connection you made on", page.text)
+        self.assertIn("Claude connections already working here", page.text)  # names them, so a second account can keep both
+        self.assertIn("Claude connector, made", page.text)
         for scope in agent_keys.OFF_BY_DEFAULT:
             self.assertNotIn(f'value="{scope}" checked', page.text)

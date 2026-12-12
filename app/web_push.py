@@ -24,8 +24,9 @@ What gets sent (to every active owner login's devices), all from one place, the 
 - Railway says the app crashed or a deploy failed (app/deploy_alerts.py opens or reopens its task).
 Each result is logged on uvicorn's logger (web_push_result), so the Railway logs show what Apple or
 Google answered; Settings lists each of the person's devices and whether its last alerts went through.
-And one alert that goes to someone else: when the owner answers a staff question, the asker's own devices
-get it, not the owner's.
+And alerts that go to someone else: when the owner answers a staff question, the asker's own devices
+get it, not the owner's; and office logins' devices also get customer texts, missed calls and new web
+bookings (STAFF_KINDS), the intake and reply work the office coordinator does.
 Alerts carry a name and a short summary; phone numbers and email addresses are scrubbed out.
 Sending happens in one background thread after the change commits; it never raises into the caller.
 """
@@ -450,6 +451,21 @@ def active_subs(db: Session, user_id: int | None = None) -> list:
     return q.order_by(PushSubscription.id).all()
 
 
+# What an office coordinator's phone gets besides answers to her own questions: customers texting or
+# calling the shop line, and new web bookings. That's her intake and reply work. Money, email, U-Haul,
+# app problems and questions for the owner stay on the owner's devices only.
+STAFF_KINDS = ("text", "booking")
+STAFF_ROLES = ("office",)
+
+
+def staff_subs(db: Session) -> list:
+    """Working devices of active office logins."""
+    from app.models import User
+    return (db.query(PushSubscription).join(User, User.id == PushSubscription.user_id)
+            .filter(PushSubscription.disabled_at.is_(None), User.is_active.isnot(False), User.role.in_(STAFF_ROLES))
+            .order_by(PushSubscription.id).all())
+
+
 def _factory():
     if session_factory is not None:
         return session_factory
@@ -514,6 +530,10 @@ def _run(events: list[dict]) -> None:
             subs = active_subs(db) if alerts else []
             for data, urgency in alerts if subs else []:
                 deliver(db, subs, data, urgency)
+            staff_events = [e for e in events if e["kind"] in STAFF_KINDS]
+            staff = staff_subs(db) if staff_events else []
+            for data, urgency in build_alerts(db, staff_events) if staff else []:
+                deliver(db, staff, data, urgency)
             db.commit()
         except Exception:  # noqa: BLE001
             db.rollback()
