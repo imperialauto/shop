@@ -302,3 +302,101 @@ class SendApprovalToolTests(_Flow):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JobVehicleAndScanToolTests(_Flow):
+    """A job opened on the wrong one of a customer's cars moves to the right one, and a scan waiting for a job
+    goes on it. Made-up cars and VINs; nothing is texted."""
+
+    def setUp(self):
+        super().setUp()
+        from app.scan_reports import ScanReport
+        with self.Session() as db:
+            c = Customer(first_name="Dana", last_name="Example")
+            other = Customer(first_name="Lee", last_name="Example")
+            db.add_all([c, other])
+            db.flush()
+            x3 = Vehicle(customer_id=c.id, year=2016, make="BMW", model="X3", vin="5UXTEST0000000003")
+            x1 = Vehicle(customer_id=c.id, year=2016, make="BMW", model="X1", vin="WBXTEST0000000001")
+            theirs = Vehicle(customer_id=other.id, year=2018, make="Ford", model="F-150")
+            db.add_all([x3, x1, theirs])
+            db.flush()
+            ro = RepairOrder(customer_id=c.id, vehicle_id=x3.id, status="waiting_approval", public_token="j" * 40)
+            done = RepairOrder(customer_id=c.id, vehicle_id=x3.id, status="delivered", public_token="k" * 40)
+            db.add_all([ro, done])
+            db.flush()
+            scan = ScanReport(status="needs_job", vin="WBXTEST0000000001", make="BMW", model="X1", year=2016,
+                              codes="[]", fingerprint="f1")
+            wrong = ScanReport(status="needs_job", vin="1G1TEST0000000009", make="CHEVROLET", model="Cruze",
+                               codes="[]", fingerprint="f2")
+            db.add_all([scan, wrong])
+            db.commit()
+            self.ids = dict(x3=x3.id, x1=x1.id, theirs=theirs.id, ro=ro.id, done=done.id, scan=scan.id, wrong=wrong.id)
+
+    def call(self, headers, name, **arguments):
+        return self.rpc(headers, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+
+    def test_job_moves_to_the_customers_other_car_with_a_note(self):
+        headers, _ = self.connect()
+        i = self.ids
+        moved = self.call(headers, "set_job_vehicle", job_id=i["ro"], vehicle_id=i["x1"])
+        self.assertFalse(moved["isError"], moved)
+        self.assertIn('"changed": true', moved["content"][0]["text"])
+        again = self.call(headers, "set_job_vehicle", job_id=i["ro"], vehicle_id=i["x1"])
+        self.assertIn('"changed": false', again["content"][0]["text"])
+        with self.Session() as db:
+            ro = db.get(RepairOrder, i["ro"])
+            self.assertEqual(ro.vehicle_id, i["x1"])
+            self.assertIn("Vehicle changed from 2016 BMW X3 to 2016 BMW X1.", ro.tech_notes)
+            self.assertEqual([a.action for a in db.query(AgentAction).all()], ["job.vehicle"])
+
+    def test_another_customers_car_or_a_closed_job_is_refused(self):
+        headers, _ = self.connect()
+        i = self.ids
+        self.assertTrue(self.call(headers, "set_job_vehicle", job_id=i["ro"], vehicle_id=i["theirs"])["isError"])
+        self.assertTrue(self.call(headers, "set_job_vehicle", job_id=i["done"], vehicle_id=i["x1"])["isError"])
+        with self.Session() as db:
+            self.assertEqual(db.get(RepairOrder, i["ro"]).vehicle_id, i["x3"])
+            self.assertEqual(db.get(RepairOrder, i["done"]).vehicle_id, i["x3"])
+            self.assertEqual(db.query(AgentAction).count(), 0)
+
+    def test_scan_files_only_once_the_job_is_on_the_matching_car(self):
+        from app.scan_reports import ScanReport
+        headers, _ = self.connect()
+        i = self.ids
+        refused = self.call(headers, "file_scan", scan_id=i["scan"], job_id=i["ro"])
+        self.assertTrue(refused["isError"])
+        self.assertIn("doesn't match", refused["content"][0]["text"])
+        self.call(headers, "set_job_vehicle", job_id=i["ro"], vehicle_id=i["x1"])
+        filed = self.call(headers, "file_scan", scan_id=i["scan"], job_id=i["ro"])
+        self.assertFalse(filed["isError"], filed)
+        self.assertIn('"changed": true', filed["content"][0]["text"])
+        again = self.call(headers, "file_scan", scan_id=i["scan"], job_id=i["ro"])
+        self.assertIn('"changed": false', again["content"][0]["text"])
+        elsewhere = self.call(headers, "file_scan", scan_id=i["scan"], job_id=i["done"])
+        self.assertTrue(elsewhere["isError"])
+        self.assertTrue(self.call(headers, "file_scan", scan_id=i["wrong"], job_id=i["ro"])["isError"])
+        with self.Session() as db:
+            scan = db.get(ScanReport, i["scan"])
+            self.assertEqual((scan.status, scan.repair_order_id), ("filed", i["ro"]))
+            self.assertEqual(db.get(ScanReport, i["wrong"]).status, "needs_job")
+            self.assertEqual(sorted(a.action for a in db.query(AgentAction).all()), ["job.vehicle", "scan.filed"])
+
+    def test_a_scan_fills_the_vin_of_a_car_that_has_none(self):
+        from app.scan_reports import ScanReport
+        headers, _ = self.connect()
+        i = self.ids
+        with self.Session() as db:
+            db.get(Vehicle, i["x1"]).vin = None
+            db.get(RepairOrder, i["ro"]).vehicle_id = i["x1"]
+            db.commit()
+        self.assertFalse(self.call(headers, "file_scan", scan_id=i["scan"], job_id=i["ro"])["isError"])
+        with self.Session() as db:
+            self.assertEqual(db.get(Vehicle, i["x1"]).vin, "WBXTEST0000000001")
+            self.assertEqual(db.get(ScanReport, i["scan"]).repair_order_id, i["ro"])
+
+    def test_scopes_keep_the_tools_to_estimate_writers(self):
+        headers, _ = self.connect(scopes=["estimates:read"])
+        names = [t["name"] for t in self.rpc(headers, "tools/list").json()["result"]["tools"]]
+        self.assertNotIn("set_job_vehicle", names)
+        self.assertNotIn("file_scan", names)
