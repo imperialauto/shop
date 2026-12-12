@@ -692,6 +692,72 @@ def _call_job_notes(db, key, a: _JobNotes):
     return agent_api.update_job_notes(job_id, agent_api.JobNotesIn(**data), db, key)
 
 
+class _JobVehicle(BaseModel):
+    job_id: int = Field(gt=0)
+    vehicle_id: int = Field(gt=0, description="One of the same customer's vehicles (get_customer lists them).")
+
+
+def _note(ro, text: str) -> None:
+    from app.shop_board import now_local
+
+    line = f"{now_local().strftime('%b %-d %-I:%M %p')} (Claude): {text}"
+    ro.tech_notes = f"{ro.tech_notes.rstrip()}\n{line}" if (ro.tech_notes or "").strip() else line
+
+
+def _label(v) -> str:
+    return " ".join(str(x) for x in (v.year, v.make, v.model) if x) or f"vehicle {v.id}"
+
+
+def _call_job_vehicle(db, key, a: _JobVehicle):
+    from app.models import RepairOrder, Vehicle
+    from app.ro_status_policy import CLOSED_STATUSES
+
+    ro, vehicle = db.get(RepairOrder, a.job_id), db.get(Vehicle, a.vehicle_id)
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    if vehicle is None or vehicle.customer_id != ro.customer_id:
+        raise HTTPException(422, "That vehicle isn't one of this job's customer's vehicles.")
+    if ro.status in CLOSED_STATUSES or ro.invoices:
+        raise HTTPException(409, "This job is closed or invoiced; its vehicle stays as it is.")
+    if ro.vehicle_id == vehicle.id:
+        return {"id": ro.id, "vehicle_id": vehicle.id, "changed": False}
+    old = db.get(Vehicle, ro.vehicle_id) if ro.vehicle_id else None
+    ro.vehicle_id = vehicle.id
+    _note(ro, f"Vehicle changed from {_label(old) if old else 'none'} to {_label(vehicle)}.")
+    agent_keys.record(db, key, "job.vehicle", "repair_order", ro.id, f"vehicle {old.id if old else None} -> {vehicle.id}")
+    db.commit()
+    return {"id": ro.id, "vehicle_id": vehicle.id, "vehicle": _label(vehicle), "changed": True}
+
+
+class _FileScan(BaseModel):
+    scan_id: int = Field(gt=0)
+    job_id: int = Field(gt=0)
+
+
+def _call_file_scan(db, key, a: _FileScan):
+    from app import scan_reports
+    from app.models import RepairOrder
+
+    scan, ro = db.get(scan_reports.ScanReport, a.scan_id), db.get(RepairOrder, a.job_id)
+    if scan is None:
+        raise HTTPException(404, "Scan not found.")
+    if ro is None:
+        raise HTTPException(404, "Job not found.")
+    if scan.status == "filed" and scan.repair_order_id == ro.id:
+        return {"scan_id": scan.id, "job_id": ro.id, "changed": False}
+    if scan.status == "filed":
+        raise HTTPException(409, f"This scan is already on job {scan.repair_order_id}; move it from that job's page.")
+    have = (ro.vehicle.vin or "").strip().upper() if ro.vehicle is not None else ""
+    if scan.vin and have and have != scan.vin.strip().upper():
+        raise HTTPException(409, "The scan's VIN doesn't match this job's vehicle. Put the job on the right vehicle first.")
+    actor = f"agent:{key.id}"
+    scan_reports.file_to(db, scan, ro, actor, save_vin=True)
+    scan_reports._withdraw(db, scan, actor, "Put on a job by Claude.")
+    agent_keys.record(db, key, "scan.filed", "repair_order", ro.id, f"scan {scan.id}")
+    db.commit()
+    return {"scan_id": scan.id, "job_id": ro.id, "kind": scan.kind, "changed": True}
+
+
 def _call_appointment_change(db, key, a: _AppointmentChange):
     return agent_api.change_appointment(a.appointment_id, agent_api.AppointmentChangeIn(action=a.action), db, key)
 
@@ -878,6 +944,13 @@ TOOLS = {
     "update_job_notes": ("estimates:write", "Add a dated line to a job's tech notes and/or set its concern, as on the "
                          "job page. The tech notes are shop only; for what the customer reads use add_report_item. "
                          "Nothing is sent to anyone.", _JobNotes, _call_job_notes, False),
+    "set_job_vehicle": ("estimates:write", "Put a job on another of the same customer's vehicles, when it was "
+                        "opened on the wrong one. Open jobs only; adds a dated tech note. Nothing is sent to anyone.",
+                        _JobVehicle, _call_job_vehicle, False),
+    "file_scan": ("estimates:write", "Put a scan report waiting in Questions for you on a job, as the scan page's job "
+                  "box does. Saves the scan's VIN on the job's vehicle if it has none; refuses when the vehicle has a "
+                  "different VIN. It shows on the customer's link; nothing is sent to anyone.",
+                  _FileScan, _call_file_scan, False),
     "change_appointment": ("appointments:write", "Cancel a visit or mark a confirmed one completed, as the calendar's "
                            "buttons do. Closes the owner's reminder task. Nothing is sent to the customer.",
                            _AppointmentChange, _call_appointment_change, False),
